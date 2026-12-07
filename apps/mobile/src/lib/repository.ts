@@ -1,0 +1,674 @@
+import {
+  DEFAULT_CATEGORIES,
+  DEFAULT_SHEET_CONFIG,
+  OptimisticConcurrencyError,
+  approveInboxTxSchema,
+  createManualTxSchema,
+  deleteTxSchema,
+  dismissInboxTxSchema,
+  editLoggedTxSchema,
+  type ApproveInboxTxInput,
+  type BudgetTransaction,
+  type CreateManualTxInput,
+  type DeleteTxInput,
+  type DismissInboxTxInput,
+  type EditLoggedTxInput,
+  type Household,
+  type Member,
+  type SyncStatus,
+} from "@budget-app/shared";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { generateUuid, getLocalTodayIso } from "./id";
+
+export interface BudgetRepository {
+  readonly mode: "demo" | "supabase";
+  getHousehold(): Promise<Household>;
+  listMembers(): Promise<Member[]>;
+  listTransactions(): Promise<BudgetTransaction[]>;
+  createManualTx(input: CreateManualTxInput): Promise<BudgetTransaction>;
+  approveInboxTx(input: ApproveInboxTxInput): Promise<BudgetTransaction>;
+  dismissInboxTx(input: DismissInboxTxInput): Promise<BudgetTransaction>;
+  editLoggedTx(input: EditLoggedTxInput): Promise<BudgetTransaction>;
+  deleteTx(input: DeleteTxInput): Promise<BudgetTransaction>;
+  retrySync(transactionId: string): Promise<boolean>;
+  subscribe(onChange: () => void): () => void;
+  simulateApplePayTap?(memberId: string): Promise<BudgetTransaction>;
+}
+
+interface RpcRow {
+  id: string;
+  sheet_seq: number | string;
+  household_id: string;
+  member_id: string;
+  source: "apple_pay_shortcut" | "manual";
+  status: "inbox" | "logged" | "dismissed" | "deleted";
+  tx_date: string;
+  occurred_at: string;
+  merchant_raw: string | null;
+  description: string;
+  category_type: string | null;
+  amount_cents: number | string;
+  card_label: string | null;
+  version: number;
+  sync_status: SyncStatus;
+  sync_error: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function mapTransactionRow(row: RpcRow): BudgetTransaction {
+  return {
+    id: row.id,
+    sheetSeq: Number(row.sheet_seq),
+    householdId: row.household_id,
+    memberId: row.member_id,
+    source: row.source,
+    status: row.status,
+    txDate: row.tx_date,
+    occurredAt: row.occurred_at,
+    merchantRaw: row.merchant_raw,
+    description: row.description,
+    categoryType: row.category_type,
+    amountCents: Number(row.amount_cents),
+    cardLabel: row.card_label,
+    version: Number(row.version),
+    syncStatus: row.sync_status,
+    syncError: row.sync_error,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+function handleVersionedRpcOutcome(
+  data: unknown,
+  actionLabel: string,
+): BudgetTransaction {
+  const res = data as {
+    outcome?: "ok" | "conflict" | "not_found";
+    transaction?: RpcRow | null;
+  };
+  if (res.outcome === "conflict") {
+    throw new OptimisticConcurrencyError(
+      `Someone else updated this transaction before your ${actionLabel}. Review the latest version and try again.`,
+      res.transaction ? mapTransactionRow(res.transaction) : null,
+    );
+  }
+  if (res.outcome === "not_found" || !res.transaction) {
+    throw new Error(`Transaction not found during ${actionLabel}`);
+  }
+  return mapTransactionRow(res.transaction);
+}
+
+export class SupabaseBudgetRepository implements BudgetRepository {
+  readonly mode = "supabase" as const;
+
+  constructor(
+    private readonly client: SupabaseClient,
+    private readonly householdId: string,
+  ) {}
+
+  async getHousehold(): Promise<Household> {
+    const { data, error } = await this.client
+      .from("households")
+      .select("id, name, currency_code, categories, sheet_config, created_at")
+      .eq("id", this.householdId)
+      .single();
+
+    if (error || !data) {
+      throw new Error(`Failed to load household: ${error?.message ?? "not found"}`);
+    }
+    return {
+      id: data.id as string,
+      name: data.name as string,
+      currencyCode: data.currency_code as string,
+      categories: (data.categories as string[]) ?? [...DEFAULT_CATEGORIES],
+      sheetConfig: data.sheet_config,
+      createdAt: data.created_at as string,
+    };
+  }
+
+  async listMembers(): Promise<Member[]> {
+    const { data, error } = await this.client
+      .from("members_public")
+      .select("id, household_id, auth_user_id, display_name, avatar_color, is_active, created_at")
+      .eq("household_id", this.householdId)
+      .eq("is_active", true)
+      .order("created_at", { ascending: true });
+
+    if (error) {
+      throw new Error(`Failed to load members: ${error.message}`);
+    }
+    return (data ?? []).map((m) => ({
+      id: m.id as string,
+      householdId: m.household_id as string,
+      authUserId: (m.auth_user_id as string | null) ?? null,
+      displayName: m.display_name as string,
+      avatarColor: m.avatar_color as string,
+      isActive: Boolean(m.is_active),
+      createdAt: m.created_at as string,
+    }));
+  }
+
+  async listTransactions(): Promise<BudgetTransaction[]> {
+    const { data, error } = await this.client
+      .from("transactions_with_sync")
+      .select("*")
+      .eq("household_id", this.householdId)
+      .in("status", ["inbox", "logged"])
+      .order("tx_date", { ascending: false })
+      .order("created_at", { ascending: false })
+      .limit(500);
+
+    if (error) {
+      throw new Error(`Failed to load transactions: ${error.message}`);
+    }
+    return ((data ?? []) as RpcRow[]).map(mapTransactionRow);
+  }
+
+  async createManualTx(input: CreateManualTxInput): Promise<BudgetTransaction> {
+    const parsed = createManualTxSchema.parse(input);
+    const { data, error } = await this.client.rpc("create_manual_tx", {
+      p_household_id: parsed.householdId,
+      p_member_id: parsed.memberId,
+      p_status: parsed.status,
+      p_tx_date: parsed.txDate,
+      p_description: parsed.description,
+      p_category_type: parsed.categoryType,
+      p_amount_cents: parsed.amountCents,
+      p_card_label: parsed.cardLabel ?? null,
+      p_client_mutation_id: parsed.clientMutationId,
+    });
+    if (error) throw new Error(error.message);
+    return mapTransactionRow((data as { transaction: RpcRow }).transaction);
+  }
+
+  async approveInboxTx(input: ApproveInboxTxInput): Promise<BudgetTransaction> {
+    const parsed = approveInboxTxSchema.parse(input);
+    const { data, error } = await this.client.rpc("approve_inbox_tx", {
+      p_transaction_id: parsed.transactionId,
+      p_expected_version: parsed.expectedVersion,
+      p_tx_date: parsed.txDate,
+      p_description: parsed.description,
+      p_category_type: parsed.categoryType,
+      p_amount_cents: parsed.amountCents,
+      p_idempotency_key: parsed.idempotencyKey,
+    });
+    if (error) throw new Error(error.message);
+    return handleVersionedRpcOutcome(data, "approval");
+  }
+
+  async dismissInboxTx(input: DismissInboxTxInput): Promise<BudgetTransaction> {
+    const parsed = dismissInboxTxSchema.parse(input);
+    const { data, error } = await this.client.rpc("dismiss_inbox_tx", {
+      p_transaction_id: parsed.transactionId,
+      p_expected_version: parsed.expectedVersion,
+      p_idempotency_key: parsed.idempotencyKey,
+    });
+    if (error) throw new Error(error.message);
+    return handleVersionedRpcOutcome(data, "dismissal");
+  }
+
+  async editLoggedTx(input: EditLoggedTxInput): Promise<BudgetTransaction> {
+    const parsed = editLoggedTxSchema.parse(input);
+    const { data, error } = await this.client.rpc("edit_logged_tx", {
+      p_transaction_id: parsed.transactionId,
+      p_expected_version: parsed.expectedVersion,
+      p_tx_date: parsed.txDate,
+      p_description: parsed.description,
+      p_category_type: parsed.categoryType,
+      p_amount_cents: parsed.amountCents,
+      p_idempotency_key: parsed.idempotencyKey,
+    });
+    if (error) throw new Error(error.message);
+    return handleVersionedRpcOutcome(data, "edit");
+  }
+
+  async deleteTx(input: DeleteTxInput): Promise<BudgetTransaction> {
+    const parsed = deleteTxSchema.parse(input);
+    const { data, error } = await this.client.rpc("delete_tx", {
+      p_transaction_id: parsed.transactionId,
+      p_expected_version: parsed.expectedVersion,
+      p_idempotency_key: parsed.idempotencyKey,
+    });
+    if (error) throw new Error(error.message);
+    return handleVersionedRpcOutcome(data, "delete");
+  }
+
+  async retrySync(transactionId: string): Promise<boolean> {
+    if (!UUID_REGEX.test(transactionId)) {
+      throw new Error("Invalid transactionId (expected UUID)");
+    }
+    const { data, error } = await this.client.rpc("retry_failed_outbox_job", {
+      p_transaction_id: transactionId,
+    });
+    if (error) throw new Error(error.message);
+    return Boolean(data);
+  }
+
+  subscribe(onChange: () => void): () => void {
+    const channel = this.client
+      .channel(`household:${this.householdId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "transactions",
+          filter: `household_id=eq.${this.householdId}`,
+        },
+        onChange,
+      )
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "sheet_sync_outbox",
+          filter: `household_id=eq.${this.householdId}`,
+        },
+        onChange,
+      )
+      .subscribe();
+
+    return () => {
+      void this.client.removeChannel(channel);
+    };
+  }
+}
+
+const DEMO_SAMPLE_MERCHANTS = [
+  { merchant: "Campos Coffee", cents: 580, card: "Apple Pay · Everyday Visa" },
+  { merchant: "Woolworths Metro", cents: 3420, card: "Apple Pay · Shared Card" },
+  { merchant: "Opal Transport", cents: 472, card: "Apple Pay · Express Transit" },
+  { merchant: "Chemist Warehouse", cents: 2195, card: "Apple Pay · Everyday Visa" },
+  { merchant: "Guzman y Gomez", cents: 1890, card: "Apple Pay · Shared Card" },
+];
+
+/**
+ * In-memory repository mirroring the exact idempotency + optimistic-concurrency
+ * contract of the Postgres RPCs so the app works immediately in Expo Go before
+ * Supabase secrets are provisioned.
+ */
+export class DemoBudgetRepository implements BudgetRepository {
+  readonly mode = "demo" as const;
+
+  private readonly household: Household = {
+    id: "00000000-0000-4000-8000-000000000001",
+    name: "Household Budget",
+    currencyCode: "AUD",
+    categories: [...DEFAULT_CATEGORIES],
+    sheetConfig: { ...DEFAULT_SHEET_CONFIG },
+    createdAt: "2026-12-01T00:00:00Z",
+  };
+
+  private readonly members: Member[] = [
+    {
+      id: "00000000-0000-4000-8000-000000000010",
+      householdId: "00000000-0000-4000-8000-000000000001",
+      authUserId: null,
+      displayName: "Andy",
+      avatarColor: "#0F766E",
+      isActive: true,
+      createdAt: "2026-12-01T00:00:00Z",
+    },
+    {
+      id: "00000000-0000-4000-8000-000000000011",
+      householdId: "00000000-0000-4000-8000-000000000001",
+      authUserId: null,
+      displayName: "Partner",
+      avatarColor: "#2563EB",
+      isActive: true,
+      createdAt: "2026-12-01T00:01:00Z",
+    },
+  ];
+
+  private txs: Map<string, BudgetTransaction>;
+  private clientMutationIndex = new Map<string, string>();
+  private idempotencyIndex = new Map<
+    string,
+    { txId: string; action: "approve" | "dismiss" | "edit" | "delete" }
+  >();
+  private seq = 10;
+  private sampleCursor = 0;
+
+  constructor() {
+    const today = getLocalTodayIso();
+    const monthPrefix = today.slice(0, 7);
+    const seed: BudgetTransaction[] = [
+      {
+        id: "00000000-0000-4000-8000-000000001001",
+        sheetSeq: 1,
+        householdId: this.household.id,
+        memberId: this.members[0]!.id,
+        source: "apple_pay_shortcut",
+        status: "inbox",
+        txDate: today,
+        occurredAt: new Date().toISOString(),
+        merchantRaw: "WOOLWORTHS 1124 METRO",
+        description: "WOOLWORTHS 1124 METRO",
+        categoryType: null,
+        amountCents: 4680,
+        cardLabel: "Everyday Visa",
+        version: 1,
+        syncStatus: "not_synced",
+        syncError: null,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      },
+      {
+        id: "00000000-0000-4000-8000-000000001002",
+        sheetSeq: 2,
+        householdId: this.household.id,
+        memberId: this.members[1]!.id,
+        source: "apple_pay_shortcut",
+        status: "inbox",
+        txDate: today,
+        occurredAt: new Date().toISOString(),
+        merchantRaw: "SINGLE O ROASTERS",
+        description: "SINGLE O ROASTERS",
+        categoryType: null,
+        amountCents: 1240,
+        cardLabel: "Shared Mastercard",
+        version: 1,
+        syncStatus: "not_synced",
+        syncError: null,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      },
+      {
+        id: "00000000-0000-4000-8000-000000001003",
+        sheetSeq: 3,
+        householdId: this.household.id,
+        memberId: this.members[0]!.id,
+        source: "apple_pay_shortcut",
+        status: "logged",
+        txDate: `${monthPrefix}-04`,
+        occurredAt: `${monthPrefix}-04T08:15:00Z`,
+        merchantRaw: "COLES SUPERMARKET",
+        description: "Coles Weekly Shop",
+        categoryType: "Groceries",
+        amountCents: 13850,
+        cardLabel: "Shared Mastercard",
+        version: 2,
+        syncStatus: "synced",
+        syncError: null,
+        createdAt: `${monthPrefix}-04T08:15:00Z`,
+        updatedAt: `${monthPrefix}-04T08:20:00Z`,
+      },
+      {
+        id: "00000000-0000-4000-8000-000000001004",
+        sheetSeq: 4,
+        householdId: this.household.id,
+        memberId: this.members[1]!.id,
+        source: "manual",
+        status: "logged",
+        txDate: `${monthPrefix}-02`,
+        occurredAt: `${monthPrefix}-02T12:00:00Z`,
+        merchantRaw: null,
+        description: "AGL Electricity Bill",
+        categoryType: "Bills & Utilities",
+        amountCents: 19400,
+        cardLabel: null,
+        version: 1,
+        syncStatus: "synced",
+        syncError: null,
+        createdAt: `${monthPrefix}-02T12:00:00Z`,
+        updatedAt: `${monthPrefix}-02T12:00:00Z`,
+      },
+      {
+        id: "00000000-0000-4000-8000-000000001005",
+        sheetSeq: 5,
+        householdId: this.household.id,
+        memberId: this.members[1]!.id,
+        source: "apple_pay_shortcut",
+        status: "logged",
+        txDate: `${monthPrefix}-05`,
+        occurredAt: `${monthPrefix}-05T09:10:00Z`,
+        merchantRaw: "THAI POTHONG",
+        description: "Dinner at Thai Pothong",
+        categoryType: "Dining",
+        amountCents: 7850,
+        cardLabel: "Everyday Visa",
+        version: 2,
+        syncStatus: "failed",
+        syncError: "Demo error: simulated Sheets 503 — tap to retry",
+        createdAt: `${monthPrefix}-05T09:10:00Z`,
+        updatedAt: `${monthPrefix}-05T09:12:00Z`,
+      },
+    ];
+    this.txs = new Map(seed.map((t) => [t.id, t]));
+  }
+
+  async getHousehold(): Promise<Household> {
+    return { ...this.household, categories: [...this.household.categories] };
+  }
+
+  async listMembers(): Promise<Member[]> {
+    return this.members.map((m) => ({ ...m }));
+  }
+
+  async listTransactions(): Promise<BudgetTransaction[]> {
+    return Array.from(this.txs.values())
+      .filter((t) => t.status === "inbox" || t.status === "logged")
+      .sort((a, b) =>
+        b.txDate.localeCompare(a.txDate) || b.createdAt.localeCompare(a.createdAt),
+      )
+      .map((t) => ({ ...t }));
+  }
+
+  async createManualTx(input: CreateManualTxInput): Promise<BudgetTransaction> {
+    const parsed = createManualTxSchema.parse(input);
+    const existingId = this.clientMutationIndex.get(parsed.clientMutationId);
+    if (existingId) {
+      return { ...this.txs.get(existingId)! };
+    }
+    const nowIso = new Date().toISOString();
+    const created: BudgetTransaction = {
+      id: generateUuid(),
+      sheetSeq: this.seq++,
+      householdId: parsed.householdId,
+      memberId: parsed.memberId,
+      source: "manual",
+      status: parsed.status,
+      txDate: parsed.txDate,
+      occurredAt: nowIso,
+      merchantRaw: null,
+      description: parsed.description,
+      categoryType: parsed.categoryType,
+      amountCents: parsed.amountCents,
+      cardLabel: parsed.cardLabel ?? null,
+      version: 1,
+      syncStatus: parsed.status === "logged" ? "synced" : "not_synced",
+      syncError: null,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    this.txs.set(created.id, created);
+    this.clientMutationIndex.set(parsed.clientMutationId, created.id);
+    return { ...created };
+  }
+
+  async approveInboxTx(input: ApproveInboxTxInput): Promise<BudgetTransaction> {
+    const parsed = approveInboxTxSchema.parse(input);
+    const prior = this.idempotencyIndex.get(parsed.idempotencyKey);
+    if (prior) {
+      if (prior.txId !== parsed.transactionId || prior.action !== "approve") {
+        throw new Error("idempotency_key reused for a different transaction or action");
+      }
+      return { ...this.txs.get(prior.txId)! };
+    }
+    const current = this.txs.get(parsed.transactionId);
+    if (!current) throw new Error("Transaction not found");
+    if (current.status !== "inbox" || current.version !== parsed.expectedVersion) {
+      throw new OptimisticConcurrencyError(
+        "Someone else already sorted or edited this transaction.",
+        { ...current },
+      );
+    }
+    const updated: BudgetTransaction = {
+      ...current,
+      status: "logged",
+      txDate: parsed.txDate,
+      description: parsed.description,
+      categoryType: parsed.categoryType,
+      amountCents: parsed.amountCents,
+      version: current.version + 1,
+      syncStatus: "synced",
+      syncError: null,
+      updatedAt: new Date().toISOString(),
+    };
+    this.txs.set(updated.id, updated);
+    this.idempotencyIndex.set(parsed.idempotencyKey, {
+      txId: updated.id,
+      action: "approve",
+    });
+    return { ...updated };
+  }
+
+  async dismissInboxTx(input: DismissInboxTxInput): Promise<BudgetTransaction> {
+    const parsed = dismissInboxTxSchema.parse(input);
+    const prior = this.idempotencyIndex.get(parsed.idempotencyKey);
+    if (prior) {
+      if (prior.txId !== parsed.transactionId || prior.action !== "dismiss") {
+        throw new Error("idempotency_key reused for a different transaction or action");
+      }
+      return { ...this.txs.get(prior.txId)! };
+    }
+    const current = this.txs.get(parsed.transactionId);
+    if (!current) throw new Error("Transaction not found");
+    if (current.status !== "inbox" || current.version !== parsed.expectedVersion) {
+      throw new OptimisticConcurrencyError(
+        "Transaction was already updated by another member.",
+        { ...current },
+      );
+    }
+    const updated: BudgetTransaction = {
+      ...current,
+      status: "dismissed",
+      version: current.version + 1,
+      syncStatus: "not_synced",
+      updatedAt: new Date().toISOString(),
+    };
+    this.txs.set(updated.id, updated);
+    this.idempotencyIndex.set(parsed.idempotencyKey, {
+      txId: updated.id,
+      action: "dismiss",
+    });
+    return { ...updated };
+  }
+
+  async editLoggedTx(input: EditLoggedTxInput): Promise<BudgetTransaction> {
+    const parsed = editLoggedTxSchema.parse(input);
+    const prior = this.idempotencyIndex.get(parsed.idempotencyKey);
+    if (prior) {
+      if (prior.txId !== parsed.transactionId || prior.action !== "edit") {
+        throw new Error("idempotency_key reused for a different transaction or action");
+      }
+      return { ...this.txs.get(prior.txId)! };
+    }
+    const current = this.txs.get(parsed.transactionId);
+    if (!current) throw new Error("Transaction not found");
+    if (current.status !== "logged" || current.version !== parsed.expectedVersion) {
+      throw new OptimisticConcurrencyError(
+        "Another member updated this expense. Latest changes have been loaded.",
+        { ...current },
+      );
+    }
+    const updated: BudgetTransaction = {
+      ...current,
+      txDate: parsed.txDate,
+      description: parsed.description,
+      categoryType: parsed.categoryType,
+      amountCents: parsed.amountCents,
+      version: current.version + 1,
+      syncStatus: "synced",
+      syncError: null,
+      updatedAt: new Date().toISOString(),
+    };
+    this.txs.set(updated.id, updated);
+    this.idempotencyIndex.set(parsed.idempotencyKey, {
+      txId: updated.id,
+      action: "edit",
+    });
+    return { ...updated };
+  }
+
+  async deleteTx(input: DeleteTxInput): Promise<BudgetTransaction> {
+    const parsed = deleteTxSchema.parse(input);
+    const prior = this.idempotencyIndex.get(parsed.idempotencyKey);
+    if (prior) {
+      if (prior.txId !== parsed.transactionId || prior.action !== "delete") {
+        throw new Error("idempotency_key reused for a different transaction or action");
+      }
+      return { ...this.txs.get(prior.txId)! };
+    }
+    const current = this.txs.get(parsed.transactionId);
+    if (!current) throw new Error("Transaction not found");
+    if (current.status === "deleted" || current.version !== parsed.expectedVersion) {
+      throw new OptimisticConcurrencyError(
+        "Transaction changed before deletion.",
+        { ...current },
+      );
+    }
+    const updated: BudgetTransaction = {
+      ...current,
+      status: "deleted",
+      version: current.version + 1,
+      updatedAt: new Date().toISOString(),
+    };
+    this.txs.set(updated.id, updated);
+    this.idempotencyIndex.set(parsed.idempotencyKey, {
+      txId: updated.id,
+      action: "delete",
+    });
+    return { ...updated };
+  }
+
+  async retrySync(transactionId: string): Promise<boolean> {
+    const current = this.txs.get(transactionId);
+    if (!current || current.syncStatus !== "failed") return false;
+    this.txs.set(transactionId, {
+      ...current,
+      syncStatus: "synced",
+      syncError: null,
+      updatedAt: new Date().toISOString(),
+    });
+    return true;
+  }
+
+  subscribe(): () => void {
+    return () => undefined;
+  }
+
+  async simulateApplePayTap(memberId: string): Promise<BudgetTransaction> {
+    const sample =
+      DEMO_SAMPLE_MERCHANTS[this.sampleCursor % DEMO_SAMPLE_MERCHANTS.length]!;
+    this.sampleCursor += 1;
+    const nowIso = new Date().toISOString();
+    const created: BudgetTransaction = {
+      id: generateUuid(),
+      sheetSeq: this.seq++,
+      householdId: this.household.id,
+      memberId,
+      source: "apple_pay_shortcut",
+      status: "inbox",
+      txDate: getLocalTodayIso(),
+      occurredAt: nowIso,
+      merchantRaw: sample.merchant.toUpperCase(),
+      description: sample.merchant,
+      categoryType: null,
+      amountCents: sample.cents,
+      cardLabel: sample.card,
+      version: 1,
+      syncStatus: "not_synced",
+      syncError: null,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    this.txs.set(created.id, created);
+    return { ...created };
+  }
+}

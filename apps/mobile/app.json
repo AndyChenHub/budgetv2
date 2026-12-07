@@ -1,0 +1,28 @@
+{
+  "expo": {
+    "name": "Budget App",
+    "slug": "budget-app",
+    "version": "0.1.0",
+    "scheme": "budgetapp",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "com.household.budgetapp"
+    },
+    "android": {
+      "package": "com.household.budgetapp"
+    },
+    "plugins": [
+      [
+        "expo-router",
+        {
+          "root": "./src/app"
+        }
+      ]
+    ],
+    "experiments": {
+      "typedRoutes": true
+    }
+  }
+}
