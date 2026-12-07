@@ -23,6 +23,8 @@ describe("sanitizeSheetText (AC-007)", () => {
     expect(sanitizeSheetText("@IMPORTXML()")).toBe("'@IMPORTXML()");
     expect(sanitizeSheetText("\t=1+1")).toBe("'\t=1+1");
     expect(sanitizeSheetText("\r=1+1")).toBe("'\r=1+1");
+    expect(sanitizeSheetText("\n=1+1")).toBe("'\n=1+1");
+    expect(sanitizeSheetText("\u00A0=1+1")).toBe("'\u00A0=1+1");
     expect(sanitizeSheetText("   =1+1")).toBe("'=1+1");
   });
 });

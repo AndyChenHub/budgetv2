@@ -21,7 +21,17 @@ describe("Edge Function domain parity with @budget-app/shared", () => {
     for (const raw of ["$14.50", "A$1,234.56", "AUD 42.90", "0.01", 19.99]) {
       expect(edge.parseCurrencyToCents(raw)).toBe(shared.parseCurrencyToCents(raw));
     }
-    for (const txt of ["Woolworths", "=CMD()", "+1", "-2", "@X", "\t=1", "  =2 "]) {
+    for (const txt of [
+      "Woolworths",
+      "=CMD()",
+      "+1",
+      "-2",
+      "@X",
+      "\t=1",
+      "\n=1",
+      "\u00A0=1",
+      "  =2 ",
+    ]) {
       expect(edge.sanitizeSheetText(txt)).toBe(shared.sanitizeSheetText(txt));
     }
     for (const col of ["A", "D", "Z", "AA", "ab"]) {
@@ -146,5 +156,79 @@ describe("createGoogleSheetsGateway HTTP contract", () => {
     await expect(
       gw.deleteRow({ ...BASE_CONFIG, deleteMode: "delete_row" }, 3),
     ).rejects.toThrow("429");
+  });
+
+  it("handles proto3 omitted zero defaults for sheetId=0 and startIndex=0", async () => {
+    const fetchMock = vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          matchedDeveloperMetadata: [
+            {
+              developerMetadata: {
+                metadataId: 5,
+                // Proto3 omits sheetId: 0 and startIndex: 0
+                location: { dimensionRange: { endIndex: 1 } },
+              },
+            },
+          ],
+        }),
+        { status: 200 },
+      ),
+    );
+    const gw = createGoogleSheetsGateway({
+      getAccessToken: async () => "tok",
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    });
+    const found = await gw.findRowBySyncTag(
+      { ...BASE_CONFIG, sheetGid: 0, headerRowCount: 0 },
+      "1",
+    );
+    expect(found).toEqual({ rowIndex: 0, metadataId: 5 });
+  });
+
+  it("validates and rejects malformed sheet_config payloads in parseSheetConfig", () => {
+    expect(() => edge.parseSheetConfig(null)).toThrow();
+    expect(() =>
+      edge.parseSheetConfig({ ...BASE_CONFIG, spreadsheetId: "" }),
+    ).toThrow();
+    expect(() =>
+      edge.parseSheetConfig({ ...BASE_CONFIG, tabName: "" }),
+    ).toThrow();
+    expect(() =>
+      edge.parseSheetConfig({ ...BASE_CONFIG, sheetGid: -1 }),
+    ).toThrow();
+    expect(() =>
+      edge.parseSheetConfig({ ...BASE_CONFIG, headerRowCount: 99 }),
+    ).toThrow();
+    expect(() =>
+      edge.parseSheetConfig({ ...BASE_CONFIG, columns: null }),
+    ).toThrow();
+    expect(() =>
+      edge.parseSheetConfig({
+        ...BASE_CONFIG,
+        columns: { date: "A", transaction: "A", type: "C", amount: "D" },
+      }),
+    ).toThrow("duplicate");
+    expect(() =>
+      edge.parseSheetConfig({
+        ...BASE_CONFIG,
+        columns: { date: "12", transaction: "B", type: "C", amount: "D" },
+      }),
+    ).toThrow();
+    const hidden = edge.parseSheetConfig({
+      ...BASE_CONFIG,
+      headerRowCount: undefined,
+      dateMode: "iso_string",
+      amountSign: "negative",
+      trackingMode: "hidden_column",
+      trackingColumn: "z",
+      deleteMode: "delete_row",
+      verifiedLayout: true,
+    });
+    expect(hidden.headerRowCount).toBe(1);
+    expect(hidden.trackingColumn).toBe("Z");
+    expect(hidden.dateMode).toBe("iso_string");
+    expect(hidden.amountSign).toBe("negative");
+    expect(hidden.deleteMode).toBe("delete_row");
   });
 });

@@ -19,7 +19,10 @@ const repo: IngestRepository = {
       .eq("ingest_token_hash", tokenHash)
       .maybeSingle();
 
-    if (error || !data) return null;
+    if (error) {
+      throw new Error(`member lookup failed: ${error.message}`);
+    }
+    if (!data) return null;
     return {
       id: data.id,
       householdId: data.household_id,

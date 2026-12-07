@@ -34,7 +34,7 @@ export function parseCurrencyToCents(input: string | number): number {
 
   const match = DECIMAL_PATTERN.exec(normalized);
   if (!match) {
-    throw new Error(`Invalid currency amount: "${String(input)}"`);
+    throw new Error("Invalid currency amount");
   }
 
   const wholeStr = match[1] ?? "0";

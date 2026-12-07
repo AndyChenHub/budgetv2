@@ -1,5 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
-import type { SheetConfig } from "../_shared/domain.ts";
+import { parseSheetConfig } from "../_shared/domain.ts";
 import { getGoogleAccessToken } from "../_shared/google-auth.ts";
 import { createGoogleSheetsGateway } from "../_shared/sheets-client.ts";
 import {
@@ -28,7 +28,7 @@ const repo: SyncRepository = {
     if (error) throw new Error(`listHouseholds failed: ${error.message}`);
     return (data ?? []).map((row) => ({
       id: row.id as string,
-      sheetConfig: row.sheet_config as SheetConfig,
+      sheetConfig: parseSheetConfig(row.sheet_config),
     }));
   },
 
@@ -43,10 +43,13 @@ const repo: SyncRepository = {
   },
 
   async releaseLock(spreadsheetId, ownerToken) {
-    await supabase.rpc("release_sheet_sync_lock", {
+    const { error } = await supabase.rpc("release_sheet_sync_lock", {
       p_spreadsheet_id: spreadsheetId,
       p_owner_token: ownerToken,
     });
+    if (error) {
+      console.error("release_sheet_sync_lock failed:", error.message);
+    }
   },
 
   async claimOutboxBatch(householdId, limit) {
@@ -87,10 +90,13 @@ const repo: SyncRepository = {
   },
 
   async failOutboxJob(jobId, errorMsg) {
-    await supabase.rpc("fail_outbox_job", {
+    const { error } = await supabase.rpc("fail_outbox_job", {
       p_job_id: jobId,
       p_error: errorMsg,
     });
+    if (error) {
+      console.error("fail_outbox_job failed:", error.message);
+    }
   },
 };
 

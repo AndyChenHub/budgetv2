@@ -41,8 +41,8 @@ export async function getGoogleAccessToken(
   });
 
   if (!res.ok) {
-    const body = (await res.text()).slice(0, 300);
-    throw new Error(`Google OAuth token exchange failed (${res.status}): ${body}`);
+    await res.body?.cancel().catch(() => undefined);
+    throw new Error(`Google OAuth token exchange failed (HTTP ${res.status})`);
   }
 
   const payload = (await res.json()) as {

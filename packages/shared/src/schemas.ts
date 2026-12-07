@@ -161,6 +161,7 @@ export const createManualTxSchema = z
     categoryType: z
       .string()
       .transform((s) => s.trim())
+      .pipe(z.string().max(80))
       .nullable(),
     amountCents: z.number().int().positive().max(99_999_999_99),
     cardLabel: z.string().trim().max(100).nullable().optional(),

@@ -3,9 +3,11 @@ import {
   buildIngestDedupeInput,
   isValidIsoDate,
   parseCurrencyToCents,
+  readBodyWithLimit,
 } from "./domain.ts";
 
 const MAX_BODY_BYTES = 16_384;
+const MAX_TIMESTAMP_LEN = 64;
 const LEADING_DATE_PATTERN = /^(\d{4}-\d{2}-\d{2})/;
 
 export interface IngestMemberRecord {
@@ -67,7 +69,12 @@ export function createIngestHandler(deps: {
     }
 
     const tokenHash = await sha256Hex(token);
-    const member = await deps.repo.findMemberByTokenHash(tokenHash);
+    let member: IngestMemberRecord | null;
+    try {
+      member = await deps.repo.findMemberByTokenHash(tokenHash);
+    } catch {
+      return jsonResponse({ error: "Internal server error" }, 500);
+    }
     if (
       !member ||
       !member.isActive ||
@@ -76,15 +83,11 @@ export function createIngestHandler(deps: {
       return jsonResponse({ error: "Unauthorized" }, 401);
     }
 
-    const declaredLength = Number(req.headers.get("Content-Length") ?? "0");
-    if (Number.isFinite(declaredLength) && declaredLength > MAX_BODY_BYTES) {
+    const bodyRead = await readBodyWithLimit(req, MAX_BODY_BYTES);
+    if (!bodyRead.ok) {
       return jsonResponse({ error: "Payload too large" }, 413);
     }
-
-    const rawBody = await req.text();
-    if (new TextEncoder().encode(rawBody).byteLength > MAX_BODY_BYTES) {
-      return jsonResponse({ error: "Payload too large" }, 413);
-    }
+    const rawBody = bodyRead.text;
 
     let parsed: Record<string, unknown>;
     try {
@@ -124,7 +127,10 @@ export function createIngestHandler(deps: {
         ? parsed.occurred_at.trim()
         : nowDate.toISOString();
 
-    if (Number.isNaN(Date.parse(occurredAtRaw))) {
+    if (
+      occurredAtRaw.length > MAX_TIMESTAMP_LEN ||
+      Number.isNaN(Date.parse(occurredAtRaw))
+    ) {
       return jsonResponse({ error: "Invalid occurred_at timestamp" }, 400);
     }
 
@@ -160,17 +166,22 @@ export function createIngestHandler(deps: {
     });
     const ingestDedupeKey = await sha256Hex(canonicalInput);
 
-    const result = await deps.repo.ingestApplePayTx({
-      householdId: member.householdId,
-      memberId: member.id,
-      txDate,
-      occurredAt: new Date(Date.parse(occurredAtRaw)).toISOString(),
-      merchantRaw,
-      description: merchantRaw,
-      amountCents,
-      cardLabel,
-      ingestDedupeKey,
-    });
+    let result: { deduplicated: boolean; transaction: Record<string, unknown> };
+    try {
+      result = await deps.repo.ingestApplePayTx({
+        householdId: member.householdId,
+        memberId: member.id,
+        txDate,
+        occurredAt: new Date(Date.parse(occurredAtRaw)).toISOString(),
+        merchantRaw,
+        description: merchantRaw,
+        amountCents,
+        cardLabel,
+        ingestDedupeKey,
+      });
+    } catch {
+      return jsonResponse({ error: "Internal server error" }, 500);
+    }
 
     return jsonResponse(
       {

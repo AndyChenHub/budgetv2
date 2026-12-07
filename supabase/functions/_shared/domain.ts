@@ -6,9 +6,11 @@
 
 const MAX_AMOUNT_CENTS = 99_999_999_99;
 const DECIMAL_PATTERN = /^(\d+)(?:\.(\d{1,2}))?$/;
-const DANGEROUS_FORMULA_PREFIX = /^[=+\-@\t\r]/;
+const DANGEROUS_FORMULA_PREFIX = /^[=+\-@\t\r\n]/;
 const COLUMN_LETTER_PATTERN = /^[A-Za-z]{1,3}$/;
 const ISO_DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SHEETS_EPOCH_UTC_MS = Date.UTC(1899, 11, 30);
 const MS_PER_DAY = 86_400_000;
 
@@ -54,7 +56,7 @@ export function parseCurrencyToCents(input: string | number): number {
   }
 
   const match = DECIMAL_PATTERN.exec(normalized);
-  if (!match) throw new Error(`Invalid currency amount: "${String(input)}"`);
+  if (!match) throw new Error("Invalid currency amount");
 
   const whole = Number(match[1] ?? "0");
   const frac = Number((match[2] ?? "").padEnd(2, "0"));
@@ -83,9 +85,132 @@ export function centsToDecimalNumber(
 export function sanitizeSheetText(raw: string): string {
   const trimmedSpaces = raw.replace(/^ +| +$/g, "");
   if (trimmedSpaces.length === 0) return "";
-  return DANGEROUS_FORMULA_PREFIX.test(trimmedSpaces)
+  return DANGEROUS_FORMULA_PREFIX.test(trimmedSpaces) ||
+    DANGEROUS_FORMULA_PREFIX.test(trimmedSpaces.trimStart())
     ? `'${trimmedSpaces}`
     : trimmedSpaces;
+}
+
+export function isValidUuid(value: string): boolean {
+  return UUID_PATTERN.test(value.trim());
+}
+
+/** Validates and normalizes `households.sheet_config` JSONB at runtime. */
+export function parseSheetConfig(raw: unknown): SheetConfig {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new Error("Invalid sheet_config object");
+  }
+  const obj = raw as Record<string, unknown>;
+  const spreadsheetId =
+    typeof obj.spreadsheetId === "string" ? obj.spreadsheetId.trim() : "";
+  const tabName = typeof obj.tabName === "string" ? obj.tabName.trim() : "";
+  const sheetGid = Number(obj.sheetGid);
+  if (!spreadsheetId || spreadsheetId.length > 128) {
+    throw new Error("sheet_config.spreadsheetId is invalid");
+  }
+  if (!tabName || tabName.length > 100) {
+    throw new Error("sheet_config.tabName is invalid");
+  }
+  if (!Number.isSafeInteger(sheetGid) || sheetGid < 0) {
+    throw new Error("sheet_config.sheetGid must be a non-negative integer");
+  }
+
+  const rawHeader = obj.headerRowCount === undefined ? 1 : Number(obj.headerRowCount);
+  if (!Number.isSafeInteger(rawHeader) || rawHeader < 0 || rawHeader > 50) {
+    throw new Error("sheet_config.headerRowCount must be 0..50");
+  }
+
+  const colsRaw = obj.columns;
+  if (!colsRaw || typeof colsRaw !== "object" || Array.isArray(colsRaw)) {
+    throw new Error("sheet_config.columns is required");
+  }
+  const cols = colsRaw as Record<string, unknown>;
+  const normCol = (v: unknown, name: string): string => {
+    if (typeof v !== "string" || !COLUMN_LETTER_PATTERN.test(v.trim())) {
+      throw new Error(`sheet_config.columns.${name} is invalid`);
+    }
+    return v.trim().toUpperCase();
+  };
+
+  const columns = {
+    date: normCol(cols.date, "date"),
+    transaction: normCol(cols.transaction, "transaction"),
+    type: normCol(cols.type, "type"),
+    amount: normCol(cols.amount, "amount"),
+  };
+
+  const trackingMode =
+    obj.trackingMode === "hidden_column" ? "hidden_column" : "developer_metadata";
+  const trackingColumn =
+    trackingMode === "hidden_column"
+      ? normCol(obj.trackingColumn, "trackingColumn")
+      : undefined;
+
+  const used = new Set<string>([
+    columns.date,
+    columns.transaction,
+    columns.type,
+    columns.amount,
+    ...(trackingColumn ? [trackingColumn] : []),
+  ]);
+  const expectedCount = trackingColumn ? 5 : 4;
+  if (used.size !== expectedCount) {
+    throw new Error("sheet_config contains duplicate column letters");
+  }
+
+  return {
+    spreadsheetId,
+    sheetGid,
+    tabName,
+    headerRowCount: rawHeader,
+    columns,
+    dateMode: obj.dateMode === "iso_string" ? "iso_string" : "serial",
+    amountSign: obj.amountSign === "negative" ? "negative" : "positive",
+    trackingMode,
+    ...(trackingColumn ? { trackingColumn } : {}),
+    deleteMode:
+      obj.deleteMode === "delete_row" ? "delete_row" : "clear_mapped_cells",
+    verifiedLayout: obj.verifiedLayout === true,
+  };
+}
+
+/** Reads a Request body while enforcing a hard streaming byte ceiling. */
+export async function readBodyWithLimit(
+  req: Request,
+  maxBytes: number,
+): Promise<{ ok: true; text: string } | { ok: false }> {
+  const declared = Number(req.headers.get("Content-Length") ?? "0");
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    return { ok: false };
+  }
+  if (!req.body) {
+    return { ok: true, text: "" };
+  }
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        return { ok: false };
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return { ok: true, text: new TextDecoder().decode(merged) };
 }
 
 export function columnLetterToIndex(letter: string): number {

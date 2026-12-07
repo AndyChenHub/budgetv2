@@ -8,7 +8,7 @@ Repeat these steps once on **each household member's iPhone** (about 2 minutes p
 
 - Deployed `ingest-apple-pay` Supabase Edge Function URL:  
   `https://<YOUR_PROJECT_REF>.supabase.co/functions/v1/ingest-apple-pay`
-- Your personal member ingest token (copy from the **Settings** tab or your admin provisioning script; keep private).
+- Your personal member ingest token (generated once during provisioning via PowerShell; keep private — it is never displayed in the app UI).
 
 ## Step-by-Step Automation
 

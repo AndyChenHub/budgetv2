@@ -131,8 +131,9 @@ describe("sheets-client pure batchUpdate builders", () => {
 
 describe("sync-sheets Edge Function handler", () => {
   const secret = "test-sync-worker-secret-32-chars!!";
+  const HH_UUID = "00000000-0000-4000-8000-000000000001";
 
-  function makeAuthRequest(body: unknown = { householdId: "hh-1" }) {
+  function makeAuthRequest(body: unknown = { householdId: HH_UUID }) {
     return new Request("https://example.supabase.co/functions/v1/sync-sheets", {
       method: "POST",
       headers: {
@@ -310,6 +311,121 @@ describe("sync-sheets Edge Function handler", () => {
       "job-1",
       expect.stringContaining("503"),
     );
+    expect(repo.releaseLock).toHaveBeenCalledOnce();
+  });
+
+  it("defers subsequent outbox jobs for the same transaction when an earlier op fails, skips deleted insert, and emits quota warning", async () => {
+    const job1 = makeJob({ jobId: "j1", transactionId: "tx-a", sheetSeq: 3600 });
+    const job2 = makeJob({
+      jobId: "j2",
+      transactionId: "tx-a",
+      op: "update",
+      targetVersion: 3,
+      sheetSeq: 3600,
+    });
+    const job3 = makeJob({
+      jobId: "j3",
+      transactionId: "tx-b",
+      op: "insert",
+      txStatus: "deleted",
+      sheetSeq: 12,
+    });
+    const job4 = makeJob({
+      jobId: "j4",
+      transactionId: "tx-c",
+      op: "update",
+      targetVersion: 2,
+      sheetSeq: 13,
+    });
+
+    const { repo, sheets } = makeMocks(
+      { id: "hh-1", sheetConfig: VERIFIED_CONFIG },
+      [job1, job2, job3, job4],
+    );
+    vi.mocked(sheets.insertRowAtomic)
+      .mockRejectedValueOnce(new Error("boom"))
+      .mockResolvedValueOnce(undefined);
+
+    const handler = createSyncHandler({ syncSecret: secret, repo, sheets });
+    const res = await handler(makeAuthRequest());
+    expect(res.status).toBe(200);
+    const json = (await res.json()) as {
+      results: Array<{
+        processed: number;
+        failed: number;
+        metadataQuotaWarning?: boolean;
+      }>;
+    };
+    expect(json.results[0]).toMatchObject({
+      processed: 2,
+      failed: 2,
+      metadataQuotaWarning: true,
+    });
+    expect(repo.failOutboxJob).toHaveBeenCalledWith(
+      "j2",
+      expect.stringContaining("Deferred"),
+    );
+  });
+
+  it("rejects non-POST (405) and invalid JSON body (400)", async () => {
+    const { repo, sheets } = makeMocks(
+      { id: "hh-1", sheetConfig: VERIFIED_CONFIG },
+      [],
+    );
+    const handler = createSyncHandler({ syncSecret: secret, repo, sheets });
+
+    expect(
+      (
+        await handler(
+          new Request("https://example.supabase.co/functions/v1/sync-sheets", {
+            method: "GET",
+          }),
+        )
+      ).status,
+    ).toBe(405);
+
+    expect(
+      (
+        await handler(
+          new Request("https://example.supabase.co/functions/v1/sync-sheets", {
+            method: "POST",
+            headers: { "X-Sync-Secret": secret },
+            body: "{bad",
+          }),
+        )
+      ).status,
+    ).toBe(400);
+
+    expect(
+      (
+        await handler(makeAuthRequest({ householdId: "not-a-uuid" }))
+      ).status,
+    ).toBe(400);
+  });
+
+  it("renews lease before subsequent jobs and aborts safely if lease is lost mid-batch", async () => {
+    const { repo, sheets } = makeMocks(
+      { id: HH_UUID, sheetConfig: VERIFIED_CONFIG },
+      [
+        makeJob({ jobId: "j1", transactionId: "tx-1", sheetSeq: 1 }),
+        makeJob({ jobId: "j2", transactionId: "tx-2", sheetSeq: 2 }),
+      ],
+    );
+    vi.mocked(repo.acquireLock)
+      .mockResolvedValueOnce(true)  // initial lock
+      .mockResolvedValueOnce(false); // renewal before job 2 fails!
+
+    const handler = createSyncHandler({ syncSecret: secret, repo, sheets });
+    const res = await handler(makeAuthRequest());
+    expect(res.status).toBe(200);
+    const json = (await res.json()) as {
+      results: Array<{ processed: number; skippedReason?: string }>;
+    };
+    expect(json.results[0]).toMatchObject({
+      processed: 1,
+      skippedReason: "lease_lost",
+    });
+    expect(sheets.insertRowAtomic).toHaveBeenCalledTimes(1);
     expect(repo.releaseLock).toHaveBeenCalledOnce();
   });
 });

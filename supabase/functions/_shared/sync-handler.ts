@@ -2,8 +2,14 @@ import { timingSafeEqualText } from "./crypto.ts";
 import {
   DEVELOPER_METADATA_SAFE_ROW_WARN,
   encodeSyncTag,
+  isValidUuid,
+  parseSheetConfig,
+  readBodyWithLimit,
   type SheetConfig,
 } from "./domain.ts";
+
+const MAX_SYNC_SECRET_LEN = 256;
+const MAX_SYNC_BODY_BYTES = 4_096;
 import type { SheetsGateway } from "./sheets-client.ts";
 
 export interface SyncHouseholdRecord {
@@ -205,17 +211,25 @@ export function createSyncHandler(deps: {
     if (
       deps.syncSecret.length === 0 ||
       providedSecret.length === 0 ||
+      providedSecret.length > MAX_SYNC_SECRET_LEN ||
       !(await timingSafeEqualText(providedSecret, deps.syncSecret))
     ) {
       return jsonResponse({ error: "Unauthorized" }, 401);
     }
 
+    const bodyRead = await readBodyWithLimit(req, MAX_SYNC_BODY_BYTES);
+    if (!bodyRead.ok) {
+      return jsonResponse({ error: "Payload too large" }, 413);
+    }
+
     let householdId: string | undefined;
     try {
-      const text = await req.text();
-      if (text.trim().length > 0) {
-        const parsed = JSON.parse(text) as { householdId?: unknown };
-        if (typeof parsed.householdId === "string" && parsed.householdId.trim()) {
+      if (bodyRead.text.trim().length > 0) {
+        const parsed = JSON.parse(bodyRead.text) as { householdId?: unknown };
+        if (parsed.householdId !== undefined) {
+          if (typeof parsed.householdId !== "string" || !isValidUuid(parsed.householdId)) {
+            return jsonResponse({ error: "Invalid householdId (expected UUID)" }, 400);
+          }
           householdId = parsed.householdId.trim();
         }
       }
@@ -223,11 +237,28 @@ export function createSyncHandler(deps: {
       return jsonResponse({ error: "Invalid JSON body" }, 400);
     }
 
-    const households = await deps.repo.listHouseholds(householdId);
+    let households: SyncHouseholdRecord[];
+    try {
+      households = await deps.repo.listHouseholds(householdId);
+    } catch {
+      return jsonResponse({ error: "Internal server error" }, 500);
+    }
     const results: HouseholdSyncSummary[] = [];
 
     for (const hh of households) {
-      const cfg = hh.sheetConfig;
+      let cfg: SheetConfig;
+      try {
+        cfg = parseSheetConfig(hh.sheetConfig);
+      } catch {
+        results.push({
+          householdId: hh.id,
+          processed: 0,
+          failed: 0,
+          skippedReason: "invalid_sheet_config",
+        });
+        continue;
+      }
+
       if (!cfg.verifiedLayout) {
         results.push({
           householdId: hh.id,
@@ -239,11 +270,16 @@ export function createSyncHandler(deps: {
       }
 
       const ownerToken = crypto.randomUUID();
-      const acquired = await deps.repo.acquireLock(
-        cfg.spreadsheetId,
-        ownerToken,
-        leaseTtlSeconds,
-      );
+      let acquired: boolean;
+      try {
+        acquired = await deps.repo.acquireLock(
+          cfg.spreadsheetId,
+          ownerToken,
+          leaseTtlSeconds,
+        );
+      } catch {
+        return jsonResponse({ error: "Internal server error" }, 500);
+      }
       if (!acquired) {
         results.push({
           householdId: hh.id,
@@ -257,11 +293,27 @@ export function createSyncHandler(deps: {
       let processed = 0;
       let failed = 0;
       let metadataQuotaWarning = false;
+      let leaseLost = false;
       const failedTxIds = new Set<string>();
 
       try {
         const jobs = await deps.repo.claimOutboxBatch(hh.id, batchLimit);
-        for (const job of jobs) {
+        for (let idx = 0; idx < jobs.length; idx += 1) {
+          const job = jobs[idx]!;
+          // Renew single-writer lease before each subsequent job so long batches
+          // never outlive TTL and overlap with a second worker.
+          if (idx > 0) {
+            const renewed = await deps.repo.acquireLock(
+              cfg.spreadsheetId,
+              ownerToken,
+              leaseTtlSeconds,
+            );
+            if (!renewed) {
+              leaseLost = true;
+              break;
+            }
+          }
+
           // Preserve per-transaction ordering when an earlier op failed in this batch.
           if (failedTxIds.has(job.transactionId)) {
             await deps.repo.failOutboxJob(
@@ -287,17 +339,20 @@ export function createSyncHandler(deps: {
             failed += 1;
             const message =
               err instanceof Error ? err.message : "Unknown sync worker error";
-            await deps.repo.failOutboxJob(job.jobId, message.slice(0, 1000));
+            await deps.repo.failOutboxJob(job.jobId, message.slice(0, 300));
           }
         }
+      } catch {
+        return jsonResponse({ error: "Internal server error" }, 500);
       } finally {
-        await deps.repo.releaseLock(cfg.spreadsheetId, ownerToken);
+        await deps.repo.releaseLock(cfg.spreadsheetId, ownerToken).catch(() => undefined);
       }
 
       results.push({
         householdId: hh.id,
         processed,
         failed,
+        ...(leaseLost ? { skippedReason: "lease_lost" } : {}),
         ...(metadataQuotaWarning ? { metadataQuotaWarning: true } : {}),
       });
     }

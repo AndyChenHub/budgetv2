@@ -246,8 +246,8 @@ export function createGoogleSheetsGateway(deps: {
       signal: AbortSignal.timeout(15_000),
     });
     if (!res.ok) {
-      const errText = (await res.text()).slice(0, 400);
-      throw new Error(`Google Sheets API error (${res.status}): ${errText}`);
+      await res.body?.cancel().catch(() => undefined);
+      throw new Error(`Google Sheets API error (HTTP ${res.status})`);
     }
     return (await res.json()) as T;
   }
@@ -255,8 +255,11 @@ export function createGoogleSheetsGateway(deps: {
   return {
     async findRowBySyncTag(config, syncTag) {
       if (config.trackingMode === "hidden_column" && config.trackingColumn) {
+        // Validate trackingColumn as an A1 column letter before interpolating into range.
+        columnLetterToIndex(config.trackingColumn);
+        const col = config.trackingColumn.trim().toUpperCase();
         const range = encodeURIComponent(
-          `${quoteSheetTabName(config.tabName)}!${config.trackingColumn}:${config.trackingColumn}`,
+          `${quoteSheetTabName(config.tabName)}!${col}:${col}`,
         );
         const data = await authedJson<{ values?: string[][] }>(
           `${base}/${encodeURIComponent(config.spreadsheetId)}/values/${range}`,
@@ -304,8 +307,12 @@ export function createGoogleSheetsGateway(deps: {
       for (const item of data.matchedDeveloperMetadata ?? []) {
         const meta = item.developerMetadata;
         const dim = meta?.location?.dimensionRange;
-        if (dim?.sheetId === config.sheetGid && typeof dim.startIndex === "number") {
-          return { rowIndex: dim.startIndex, metadataId: meta?.metadataId };
+        if (!dim) continue;
+        // Proto3 JSON omits integer fields equal to 0 (e.g. default first tab gid=0, row 0).
+        const resolvedSheetId = dim.sheetId ?? 0;
+        const resolvedStartIndex = dim.startIndex ?? 0;
+        if (resolvedSheetId === config.sheetGid) {
+          return { rowIndex: resolvedStartIndex, metadataId: meta?.metadataId };
         }
       }
       return null;
@@ -348,7 +355,7 @@ export function createGoogleSheetsGateway(deps: {
       ]);
 
       const sheetMeta = meta.sheets?.find(
-        (s) => s.properties?.sheetId === config.sheetGid,
+        (s) => (s.properties?.sheetId ?? 0) === config.sheetGid,
       );
       if (!sheetMeta) {
         throw new Error(`Sheet gid=${config.sheetGid} not found in spreadsheet`);

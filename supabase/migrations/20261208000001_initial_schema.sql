@@ -66,7 +66,7 @@ create table if not exists public.transactions (
   status             text not null check (status in ('inbox', 'logged', 'dismissed', 'deleted')),
   tx_date            date not null,
   occurred_at        timestamptz not null,
-  merchant_raw       text,
+  merchant_raw       text check (merchant_raw is null or char_length(merchant_raw) <= 200),
   description        text not null check (char_length(btrim(description)) between 1 and 200),
   category_type      text check (category_type is null or char_length(btrim(category_type)) between 1 and 80),
   amount_cents       bigint not null check (amount_cents > 0 and amount_cents <= 9999999999),
@@ -151,6 +151,7 @@ create table if not exists public.sheet_sync_locks (
 create or replace function public.set_updated_at()
 returns trigger
 language plpgsql
+set search_path = public
 as $$
 begin
   new.updated_at := now();
@@ -219,6 +220,7 @@ create or replace function public.tx_json_with_sync(p_tx_id uuid)
 returns jsonb
 language sql
 stable
+set search_path = public
 as $$
   select to_jsonb(v.*)
   from public.transactions_with_sync v
@@ -364,7 +366,12 @@ begin
   if v_tx_id is null then
     select id into v_existing_id
     from public.transactions
-    where client_mutation_id = p_client_mutation_id;
+    where client_mutation_id = p_client_mutation_id
+      and household_id = p_household_id;
+
+    if v_existing_id is null then
+      raise exception 'client_mutation_id already used by another household';
+    end if;
 
     return jsonb_build_object(
       'deduplicated', true,
@@ -418,18 +425,8 @@ begin
     raise exception 'category_type is required to approve a transaction';
   end if;
 
-  select * into v_idem
-  from public.mutation_idempotency_keys
-  where idempotency_key = p_idempotency_key;
-
-  if found then
-    return jsonb_build_object(
-      'outcome', 'ok',
-      'deduplicated', true,
-      'transaction', public.tx_json_with_sync(v_idem.transaction_id)
-    );
-  end if;
-
+  -- Lock transaction row FIRST so concurrent retries carrying the exact same
+  -- idempotency_key serialize before inspecting mutation_idempotency_keys.
   select * into v_row
   from public.transactions
   where id = p_transaction_id
@@ -437,6 +434,21 @@ begin
 
   if not found then
     return jsonb_build_object('outcome', 'not_found');
+  end if;
+
+  select * into v_idem
+  from public.mutation_idempotency_keys
+  where idempotency_key = p_idempotency_key;
+
+  if found then
+    if v_idem.transaction_id <> p_transaction_id or v_idem.action <> 'approve' then
+      raise exception 'idempotency_key reused for a different transaction or action';
+    end if;
+    return jsonb_build_object(
+      'outcome', 'ok',
+      'deduplicated', true,
+      'transaction', public.tx_json_with_sync(v_idem.transaction_id)
+    );
   end if;
 
   if v_row.status <> 'inbox' or v_row.version <> p_expected_version then
@@ -494,18 +506,6 @@ declare
   v_row public.transactions%rowtype;
   v_new_version int;
 begin
-  select * into v_idem
-  from public.mutation_idempotency_keys
-  where idempotency_key = p_idempotency_key;
-
-  if found then
-    return jsonb_build_object(
-      'outcome', 'ok',
-      'deduplicated', true,
-      'transaction', public.tx_json_with_sync(v_idem.transaction_id)
-    );
-  end if;
-
   select * into v_row
   from public.transactions
   where id = p_transaction_id
@@ -513,6 +513,21 @@ begin
 
   if not found then
     return jsonb_build_object('outcome', 'not_found');
+  end if;
+
+  select * into v_idem
+  from public.mutation_idempotency_keys
+  where idempotency_key = p_idempotency_key;
+
+  if found then
+    if v_idem.transaction_id <> p_transaction_id or v_idem.action <> 'dismiss' then
+      raise exception 'idempotency_key reused for a different transaction or action';
+    end if;
+    return jsonb_build_object(
+      'outcome', 'ok',
+      'deduplicated', true,
+      'transaction', public.tx_json_with_sync(v_idem.transaction_id)
+    );
   end if;
 
   if v_row.status <> 'inbox' or v_row.version <> p_expected_version then
@@ -567,18 +582,6 @@ begin
     raise exception 'category_type is required for logged transactions';
   end if;
 
-  select * into v_idem
-  from public.mutation_idempotency_keys
-  where idempotency_key = p_idempotency_key;
-
-  if found then
-    return jsonb_build_object(
-      'outcome', 'ok',
-      'deduplicated', true,
-      'transaction', public.tx_json_with_sync(v_idem.transaction_id)
-    );
-  end if;
-
   select * into v_row
   from public.transactions
   where id = p_transaction_id
@@ -586,6 +589,21 @@ begin
 
   if not found then
     return jsonb_build_object('outcome', 'not_found');
+  end if;
+
+  select * into v_idem
+  from public.mutation_idempotency_keys
+  where idempotency_key = p_idempotency_key;
+
+  if found then
+    if v_idem.transaction_id <> p_transaction_id or v_idem.action <> 'edit' then
+      raise exception 'idempotency_key reused for a different transaction or action';
+    end if;
+    return jsonb_build_object(
+      'outcome', 'ok',
+      'deduplicated', true,
+      'transaction', public.tx_json_with_sync(v_idem.transaction_id)
+    );
   end if;
 
   if v_row.status <> 'logged' or v_row.version <> p_expected_version then
@@ -642,18 +660,6 @@ declare
   v_row public.transactions%rowtype;
   v_new_version int;
 begin
-  select * into v_idem
-  from public.mutation_idempotency_keys
-  where idempotency_key = p_idempotency_key;
-
-  if found then
-    return jsonb_build_object(
-      'outcome', 'ok',
-      'deduplicated', true,
-      'transaction', public.tx_json_with_sync(v_idem.transaction_id)
-    );
-  end if;
-
   select * into v_row
   from public.transactions
   where id = p_transaction_id
@@ -661,6 +667,21 @@ begin
 
   if not found then
     return jsonb_build_object('outcome', 'not_found');
+  end if;
+
+  select * into v_idem
+  from public.mutation_idempotency_keys
+  where idempotency_key = p_idempotency_key;
+
+  if found then
+    if v_idem.transaction_id <> p_transaction_id or v_idem.action <> 'delete' then
+      raise exception 'idempotency_key reused for a different transaction or action';
+    end if;
+    return jsonb_build_object(
+      'outcome', 'ok',
+      'deduplicated', true,
+      'transaction', public.tx_json_with_sync(v_idem.transaction_id)
+    );
   end if;
 
   if v_row.status = 'deleted' or v_row.version <> p_expected_version then
@@ -960,17 +981,19 @@ create policy "mvp_v0_read_transactions" on public.transactions
 create policy "mvp_v0_read_outbox_status" on public.sheet_sync_outbox
   for select to anon, authenticated using (true);
 
--- Production JWT RLS template (uncomment & drop mvp_v0_* policies once auth is enabled):
--- create policy "household_member_select_tx" on public.transactions
---   for select to authenticated
---   using (
---     exists (
---       select 1 from public.members m
---       where m.household_id = transactions.household_id
---         and m.auth_user_id = (select auth.uid())
---         and m.is_active = true
---     )
---   );
+-- Production Auth & RLS Migration Checklist (REQUIRED before public release):
+-- IMPORTANT: Enabling table RLS alone is NOT sufficient because the 6 client
+-- RPCs (`create_manual_tx`, `approve_inbox_tx`, `dismiss_inbox_tx`,
+-- `edit_logged_tx`, `delete_tx`, `retry_failed_outbox_job`) are SECURITY DEFINER
+-- (bypassing RLS), and `members_public` runs as owner to hide `ingest_token_hash`.
+-- When enabling Supabase Auth in a follow-up migration, you MUST:
+--   1. Drop all `mvp_v0_*` policies and add `to authenticated` JWT RLS policies
+--      on `households`, `transactions`, and `sheet_sync_outbox`.
+--   2. Update `members_public` to filter by caller membership:
+--      `where exists (select 1 from public.members me where me.household_id = members.household_id and me.auth_user_id = (select auth.uid()) and me.is_active = true)`
+--   3. REVOKE EXECUTE on all 6 client RPCs from `public, anon` (grant only to `authenticated`),
+--      and add an `auth.uid()` active-household-membership guard inside every RPC
+--      before modifying or returning any row.
 
 -- -----------------------------------------------------------------------------
 -- 6. Realtime Publication

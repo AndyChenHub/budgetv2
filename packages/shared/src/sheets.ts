@@ -1,4 +1,4 @@
-const DANGEROUS_FORMULA_PREFIX = /^[=+\-@\t\r]/;
+const DANGEROUS_FORMULA_PREFIX = /^[=+\-@\t\r\n]/;
 const COLUMN_LETTER_PATTERN = /^[A-Za-z]{1,3}$/;
 const ISO_DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
 const BASE36_PATTERN = /^[0-9a-z]+$/;
@@ -21,7 +21,10 @@ export function sanitizeSheetText(raw: string): string {
   if (trimmedSpaces.length === 0) {
     return "";
   }
-  if (DANGEROUS_FORMULA_PREFIX.test(trimmedSpaces)) {
+  if (
+    DANGEROUS_FORMULA_PREFIX.test(trimmedSpaces) ||
+    DANGEROUS_FORMULA_PREFIX.test(trimmedSpaces.trimStart())
+  ) {
     return `'${trimmedSpaces}`;
   }
   return trimmedSpaces;
