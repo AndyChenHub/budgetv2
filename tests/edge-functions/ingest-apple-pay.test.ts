@@ -1,0 +1,214 @@
+import { describe, expect, it } from "vitest";
+import {
+  createIngestHandler,
+  type IngestMemberRecord,
+  type IngestRepository,
+  type IngestTxParams,
+} from "../../supabase/functions/_shared/ingest-handler";
+import { sha256Hex } from "../../supabase/functions/_shared/crypto";
+
+function makeFakeRepo(members: IngestMemberRecord[]) {
+  const byHash = new Map(members.map((m) => [m.ingestTokenHash, m]));
+  const stored = new Map<string, { id: string; params: IngestTxParams }>();
+  let seq = 1;
+  let outboxWrites = 0;
+
+  const repo: IngestRepository = {
+    async findMemberByTokenHash(tokenHash) {
+      return byHash.get(tokenHash) ?? null;
+    },
+    async ingestApplePayTx(params) {
+      const existing = stored.get(params.ingestDedupeKey);
+      if (existing) {
+        return {
+          deduplicated: true,
+          transaction: {
+            id: existing.id,
+            status: "inbox",
+            tx_date: existing.params.txDate,
+            description: existing.params.description,
+            amount_cents: existing.params.amountCents,
+            member_id: existing.params.memberId,
+          },
+        };
+      }
+      const id = `00000000-0000-4000-8000-${String(seq++).padStart(12, "0")}`;
+      stored.set(params.ingestDedupeKey, { id, params });
+      return {
+        deduplicated: false,
+        transaction: {
+          id,
+          status: "inbox",
+          tx_date: params.txDate,
+          description: params.description,
+          amount_cents: params.amountCents,
+          member_id: params.memberId,
+        },
+      };
+    },
+  };
+
+  return {
+    repo,
+    getRowCount: () => stored.size,
+    getOutboxWrites: () => outboxWrites,
+  };
+}
+
+describe("ingest-apple-pay Edge Function handler", () => {
+  const validToken = "super-secret-member-token-andy-2026";
+  const inactiveToken = "revoked-member-token";
+
+  async function setup() {
+    const activeHash = await sha256Hex(validToken);
+    const inactiveHash = await sha256Hex(inactiveToken);
+    const fake = makeFakeRepo([
+      {
+        id: "00000000-0000-4000-8000-000000000010",
+        householdId: "00000000-0000-4000-8000-000000000001",
+        isActive: true,
+        ingestTokenHash: activeHash,
+      },
+      {
+        id: "00000000-0000-4000-8000-000000000011",
+        householdId: "00000000-0000-4000-8000-000000000001",
+        isActive: false,
+        ingestTokenHash: inactiveHash,
+      },
+    ]);
+    const handler = createIngestHandler({
+      repo: fake.repo,
+      now: () => new Date("2026-12-08T00:30:00+11:00"),
+    });
+    return { handler, fake };
+  }
+
+  it("AC-001: ingests valid Apple Pay Shortcut payload as inbox without writing to outbox", async () => {
+    const { handler, fake } = await setup();
+    const req = new Request("https://example.supabase.co/functions/v1/ingest-apple-pay", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Ingest-Token": validToken,
+      },
+      body: JSON.stringify({
+        merchant: "  Cafe Luna  ",
+        amount: "A$14.50",
+        card_label: "Everyday Visa",
+        occurred_at: "2026-12-08T00:30:00+11:00",
+      }),
+    });
+
+    const res = await handler(req);
+    expect(res.status).toBe(201);
+    const body = (await res.json()) as {
+      deduplicated: boolean;
+      transaction: {
+        id: string;
+        status: string;
+        tx_date: string;
+        description: string;
+        amount_cents: number;
+      };
+    };
+    expect(body.deduplicated).toBe(false);
+    expect(body.transaction.status).toBe("inbox");
+    expect(body.transaction.amount_cents).toBe(1450);
+    expect(body.transaction.description).toBe("Cafe Luna");
+    // Preserves caller's local calendar date (+11:00) instead of shifting to UTC Dec 7.
+    expect(body.transaction.tx_date).toBe("2026-12-08");
+    expect(fake.getRowCount()).toBe(1);
+    expect(fake.getOutboxWrites()).toBe(0);
+  });
+
+  it("AC-002: deduplicates identical retry payloads and returns 200 with same transaction ID", async () => {
+    const { handler, fake } = await setup();
+    const makeReq = (merchant: string, occurredAt: string) =>
+      new Request("https://example.supabase.co/functions/v1/ingest-apple-pay", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Ingest-Token": validToken,
+        },
+        body: JSON.stringify({
+          merchant,
+          amount: "$14.50",
+          card_label: "Everyday Visa",
+          occurred_at: occurredAt,
+        }),
+      });
+
+    const first = await handler(makeReq("Cafe Luna", "2026-12-08T09:15:30+11:00"));
+    const second = await handler(makeReq("CAFE  LUNA", "2026-12-07T22:15:30.400Z"));
+
+    expect(first.status).toBe(201);
+    expect(second.status).toBe(200);
+    const body1 = (await first.json()) as { transaction: { id: string } };
+    const body2 = (await second.json()) as {
+      deduplicated: boolean;
+      transaction: { id: string };
+    };
+    expect(body2.deduplicated).toBe(true);
+    expect(body2.transaction.id).toBe(body1.transaction.id);
+    expect(fake.getRowCount()).toBe(1);
+  });
+
+  it("AC-003: rejects missing, wrong, or inactive tokens with generic 401 and writes zero rows", async () => {
+    const { handler, fake } = await setup();
+    for (const token of [null, "", "wrong-token", inactiveToken]) {
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      if (token !== null) headers["X-Ingest-Token"] = token;
+
+      const res = await handler(
+        new Request("https://example.supabase.co/functions/v1/ingest-apple-pay", {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ merchant: "Coles", amount: "$5.00" }),
+        }),
+      );
+      expect(res.status).toBe(401);
+    }
+    expect(fake.getRowCount()).toBe(0);
+  });
+
+  it("rejects non-POST methods (405), invalid JSON (400), and invalid amounts (400)", async () => {
+    const { handler } = await setup();
+
+    const getRes = await handler(
+      new Request("https://example.supabase.co/functions/v1/ingest-apple-pay", {
+        method: "GET",
+      }),
+    );
+    expect(getRes.status).toBe(405);
+
+    const badJson = await handler(
+      new Request("https://example.supabase.co/functions/v1/ingest-apple-pay", {
+        method: "POST",
+        headers: { "X-Ingest-Token": validToken },
+        body: "{bad",
+      }),
+    );
+    expect(badJson.status).toBe(400);
+
+    const negAmount = await handler(
+      new Request("https://example.supabase.co/functions/v1/ingest-apple-pay", {
+        method: "POST",
+        headers: { "X-Ingest-Token": validToken },
+        body: JSON.stringify({ merchant: "Coles", amount: "-$12.00" }),
+      }),
+    );
+    expect(negAmount.status).toBe(400);
+  });
+
+  it("rejects oversized bodies with 413", async () => {
+    const { handler } = await setup();
+    const res = await handler(
+      new Request("https://example.supabase.co/functions/v1/ingest-apple-pay", {
+        method: "POST",
+        headers: { "X-Ingest-Token": validToken },
+        body: "x".repeat(20_000),
+      }),
+    );
+    expect(res.status).toBe(413);
+  });
+});
