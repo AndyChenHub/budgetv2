@@ -1,0 +1,21 @@
+project_id = "budget-app"
+
+[api]
+enabled = true
+port = 54321
+schemas = ["public"]
+extra_search_path = ["public"]
+max_rows = 1000
+
+[db]
+port = 54322
+major_version = 16
+
+[realtime]
+enabled = true
+
+[functions.ingest-apple-pay]
+verify_jwt = false
+
+[functions.sync-sheets]
+verify_jwt = false

@@ -34,7 +34,7 @@ flowchart LR
      - `edit_logged_tx` — checks `version`, updates fields, increments `version`, enqueues `update` outbox job.
      - `delete_tx` — checks `version`, transitions to `deleted` (soft delete for auditability/idempotency), increments `version`, enqueues `delete` outbox job if previously logged.
      - `retry_failed_outbox_job` — resets a failed outbox row back to `pending`.
-     - `acquire_sheet_sync_lock` / `claim_outbox_batch` / `complete_outbox_job` / `fail_outbox_job` — serialized outbox processing with advisory lock `pg_try_advisory_lock(hashtext(spreadsheet_id))` and exponential backoff (`2^attempt * 15s`, capped at 1 hour, dead-lettered after 8 attempts).
+     - `acquire_sheet_sync_lock` / `release_sheet_sync_lock` / `claim_outbox_batch` / `complete_outbox_job` / `fail_outbox_job` — serialized outbox processing using a PgBouncer-safe TTL lease table (`sheet_sync_locks`) per `spreadsheet_id` and exponential backoff (`2^attempt * 15s`, capped at 1 hour, dead-lettered after 8 attempts).
 
 3. **Supabase Edge Functions (`supabase/functions/`)**
    - `ingest-apple-pay`: verifies `X-Ingest-Token` via SHA-256 lookup against `members.ingest_token_hash`, validates body, normalizes amount to `amount_cents`, computes deterministic `ingest_dedupe_key`, invokes `ingest_apple_pay_tx`. Returns `201` on create, `200` on replay, `401` on invalid token, `400` on validation error.
