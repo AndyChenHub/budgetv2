@@ -1,0 +1,40 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Expo / React Native
+.expo/
+dist/
+web-build/
+expo-env.d.ts
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+*.orig.*
+ios/
+android/
+
+# Environment & Secrets (NEVER commit secrets)
+.env
+.env.local
+.env.*.local
+service-account*.json
+*gcp-key*.json
+
+# Supabase local state
+supabase/.temp/
+supabase/.branches/
+
+# Testing & Coverage
+coverage/
+*.lcov
+
+# Logs & OS artifacts
+*.log
+npm-debug.log*
+pnpm-debug.log*
+.DS_Store
+Thumbs.db
+*.tsbuildinfo
