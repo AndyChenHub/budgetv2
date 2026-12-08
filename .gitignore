@@ -13,8 +13,12 @@ expo-env.d.ts
 *.key
 *.mobileprovision
 *.orig.*
+/apps/mobile/ios/
+/apps/mobile/android/
 ios/
 android/
+!apps/mobile/modules/*/ios/
+!apps/mobile/modules/*/ios/**
 
 # Environment & Secrets (NEVER commit secrets)
 .env
