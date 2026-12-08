@@ -1,15 +1,27 @@
 import type { BudgetTransaction } from "@budget-app/shared";
+import * as Crypto from "expo-crypto";
 import * as Haptics from "expo-haptics";
 import { Stack } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { useMemo, useState } from "react";
+import { Platform } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { AuthScreen } from "../components/AuthScreen";
 import { TransactionEditorModal } from "../components/TransactionEditorModal";
 import { TriageDeckScreen } from "../components/TriageDeckScreen";
 import { BudgetProvider, useBudget } from "../context/BudgetContext";
-import { getLocalTodayIso } from "../lib/id";
+import { getLocalTodayIso, installCryptoRandomProvider } from "../lib/id";
 import { sortRecentTransactions } from "../lib/transactions";
+
+// React Native Hermes omits Web Crypto globals (`globalThis.crypto`) by default.
+// Wire `expo-crypto` (iOS SecRandomCopyBytes / NSUUID) before any mutations run;
+// skip Web where `expo-crypto` delegates back to `globalThis.crypto`.
+if (Platform.OS !== "web") {
+  installCryptoRandomProvider({
+    randomUUID: () => Crypto.randomUUID(),
+    getRandomValues: (array) => Crypto.getRandomValues(array),
+  });
+}
 
 function RootNavigator() {
   const {

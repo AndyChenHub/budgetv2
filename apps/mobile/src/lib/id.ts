@@ -1,14 +1,104 @@
+export type CryptoIntTypedArray =
+  | Int8Array
+  | Uint8Array
+  | Uint8ClampedArray
+  | Int16Array
+  | Uint16Array
+  | Int32Array
+  | Uint32Array;
+
+export interface CryptoRandomProvider {
+  randomUUID?: () => string;
+  getRandomValues?: <T extends CryptoIntTypedArray>(array: T) => T;
+}
+
+interface CryptoLikeGlobal {
+  crypto?: {
+    randomUUID?: () => string;
+    getRandomValues?: <T extends CryptoIntTypedArray>(array: T) => T;
+    [key: string]: unknown;
+  };
+}
+
+let registeredRandomProvider: CryptoRandomProvider | null = null;
+
 /**
- * Generates an RFC 4122 UUID v4 using Web Crypto (works in React Native Hermes
- * and Node 24 without relying on native module stubs during unit tests).
+ * Registers a native CSPRNG provider (e.g. `expo-crypto` on iOS/Android where
+ * Hermes omits Web Crypto `globalThis.crypto`) and backfills missing methods on
+ * `targetGlobal.crypto` so libraries such as `@supabase/supabase-js` work too.
+ *
+ * Only pass `expo-crypto` on native platforms (`Platform.OS !== "web"`), since
+ * its web implementation delegates back to `globalThis.crypto`.
+ */
+export function installCryptoRandomProvider(
+  provider: CryptoRandomProvider | null,
+  targetGlobal: CryptoLikeGlobal = globalThis as unknown as CryptoLikeGlobal,
+): void {
+  registeredRandomProvider = provider;
+  if (!provider) return;
+
+  const existing = targetGlobal.crypto;
+  if (!existing || typeof existing !== "object") {
+    const polyfill: NonNullable<CryptoLikeGlobal["crypto"]> = {};
+    if (typeof provider.getRandomValues === "function") {
+      polyfill.getRandomValues = provider.getRandomValues.bind(provider);
+    }
+    if (typeof provider.randomUUID === "function") {
+      polyfill.randomUUID = provider.randomUUID.bind(provider);
+    }
+    try {
+      Object.defineProperty(targetGlobal, "crypto", {
+        value: polyfill,
+        configurable: true,
+        writable: true,
+        enumerable: true,
+      });
+    } catch {
+      // Frozen globalThis: generateUuid() still reads registeredRandomProvider.
+    }
+    return;
+  }
+
+  if (
+    typeof existing.getRandomValues !== "function" &&
+    typeof provider.getRandomValues === "function"
+  ) {
+    try {
+      existing.getRandomValues = provider.getRandomValues.bind(provider);
+    } catch {
+      // Read-only globalThis.crypto: generateUuid() still reads registeredRandomProvider.
+    }
+  }
+  if (
+    typeof existing.randomUUID !== "function" &&
+    typeof provider.randomUUID === "function"
+  ) {
+    try {
+      existing.randomUUID = provider.randomUUID.bind(provider);
+    } catch {
+      // Read-only globalThis.crypto: generateUuid() still reads registeredRandomProvider.
+    }
+  }
+}
+
+/**
+ * Generates a lowercase RFC 4122 UUID v4 using Web Crypto (Node 24, browsers)
+ * or the registered native CSPRNG provider (`expo-crypto` on React Native
+ * Hermes). Fails closed if no cryptographically secure source is available.
  */
 export function generateUuid(): string {
-  if (typeof globalThis.crypto?.randomUUID === "function") {
-    return globalThis.crypto.randomUUID();
+  const webCrypto = globalThis.crypto;
+  if (typeof webCrypto?.randomUUID === "function") {
+    return webCrypto.randomUUID().toLowerCase();
+  }
+  if (typeof registeredRandomProvider?.randomUUID === "function") {
+    return registeredRandomProvider.randomUUID().toLowerCase();
   }
   const bytes = new Uint8Array(16);
-  if (typeof globalThis.crypto?.getRandomValues === "function") {
-    globalThis.crypto.getRandomValues(bytes);
+  if (typeof webCrypto?.getRandomValues === "function") {
+    webCrypto.getRandomValues(bytes);
+  } else if (typeof registeredRandomProvider?.getRandomValues === "function") {
+    registeredRandomProvider.getRandomValues(bytes);
   } else {
     throw new Error("Cryptographically secure random source unavailable");
   }
