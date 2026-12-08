@@ -9,7 +9,7 @@
 ## Phase 1 — Shared Domain Package (TDD) & Postgres Schema
 - [x] Workspace root `package.json`, `pnpm-workspace.yaml`, `tsconfig.base.json`, `vitest.config.ts`
 - [x] `packages/shared` tests (RED) → implementation (GREEN) with 97%+ coverage
-- [x] `supabase/config.toml`, `supabase/migrations/20261208000001_initial_schema.sql`, `supabase/seed.sql`
+- [x] `supabase/config.toml`, `supabase/migrations/20261208000001_initial_schema.sql`, `20261208000002_monthly_tabs_budgets_refunds.sql`, `20261208000003_outbox_sync_trigger.sql`, `supabase/seed.sql`
 
 ## Phase 2 — Edge Functions & Outbox Sync Tests (TDD)
 - [x] `supabase/functions/_shared/` (`crypto.ts`, `domain.ts`, `google-auth.ts`, `sheets-client.ts`, `ingest-handler.ts`, `sync-handler.ts`)
@@ -28,6 +28,8 @@
 ## Phase 4 — Verification & Review
 - [x] Run `pnpm test:coverage` (>= 80% verified) and `pnpm typecheck` (0 errors)
 - [x] Run parallel ECC `code-reviewer` and `security-reviewer` reviews and fix all HIGH + actionable MEDIUM issues
-- [ ] Before live sync: set `households.sheet_config.verifiedLayout = true` after confirming `budget` tab columns & configure Supabase + GCP Service Account secrets
-- [ ] Before public distribution: enable Supabase Auth, replace `mvp_v0_*` RLS policies, filter `members_public`, revoke `anon` execute on client RPCs, and add `auth.uid()` guards inside all 6 `SECURITY DEFINER` RPCs
-- [ ] Follow-up: upgrade `zod` (`3.x` → `4.6.7+`) & `vitest` (`3.x` → `5.x`) to clear advisory notices (`GHSA-mrhx-c7xc-m3w5` and dev-only `tinypool` advisories) and add pagination beyond 500 transactions in `SupabaseBudgetRepository.listTransactions()`
+- [x] Run live Browser QA (`browser-qa`) on Expo Web (`http://localhost:8089`), fix nested `<button>` console error on failed-sync rows (extract `TransactionRow.tsx`), add missing `accessibilityRole` attributes, and clean duplicate `"Apple Pay ·"` demo card label
+- [x] Upgrade `zod` (`^4.6.7`) & `vitest` / `@vitest/coverage-v8` (`^5.1.2`) and add chunked `.range()` pagination beyond 500 transactions in `SupabaseBudgetRepository.listTransactions()`
+- [x] Add automated outbox trigger migration (`20261208000003_outbox_sync_trigger.sql` via `pg_net` + Vault), opt-in production auth/RLS script (`supabase/hardening/enable_auth_rls.sql`), `docs/CODEMAPS/overview.md`, `docs/growth-log/2026-12-08.md`, and `docs/ecc-agent-sort.md`
+- [ ] Live cloud deployment (requires account credentials): create Supabase project, apply migrations `000001`–`000003` + `seed.sql` (with real SHA-256 `X-Ingest-Token` hashes), store Vault secrets (`budget_sync_function_url`, `budget_sync_worker_secret`), schedule `pg_cron` sweep, share Google Sheet `1MKB4Z9grRqxhlQsW4uMg8wGWnQU_-A0idoMVQaFt1gs` as Editor with GCP Service Account, deploy Edge Functions, and set up iOS Shortcuts on both iPhones
+- [ ] Before any public distribution: add Supabase Auth login screen to `apps/mobile/`, populate `members.auth_user_id`, and apply `supabase/hardening/enable_auth_rls.sql`

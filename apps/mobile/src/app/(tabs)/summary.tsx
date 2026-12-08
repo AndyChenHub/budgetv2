@@ -141,6 +141,7 @@ export default function SummaryScreen() {
             }}
             disabled={monthIdx >= months.length - 1}
             style={styles.monthArrow}
+            accessibilityRole="button"
             accessibilityLabel="Previous month"
           >
             <Ionicons
@@ -159,6 +160,7 @@ export default function SummaryScreen() {
             }}
             disabled={monthIdx <= 0}
             style={styles.monthArrow}
+            accessibilityRole="button"
             accessibilityLabel="Next month"
           >
             <Ionicons
@@ -169,10 +171,13 @@ export default function SummaryScreen() {
           </Pressable>
         </View>
 
-        <View style={styles.segmented}>
+        <View style={styles.segmented} accessibilityRole="tablist">
           <Pressable
             onPress={() => setMemberScope("all")}
             style={[styles.segBtn, memberScope === "all" && styles.segBtnActive]}
+            accessibilityRole="tab"
+            aria-selected={memberScope === "all"}
+            accessibilityState={{ selected: memberScope === "all" }}
           >
             <Text
               style={[
@@ -190,6 +195,9 @@ export default function SummaryScreen() {
                 key={m.id}
                 onPress={() => setMemberScope(m.id)}
                 style={[styles.segBtn, active && styles.segBtnActive]}
+                accessibilityRole="tab"
+                aria-selected={active}
+                accessibilityState={{ selected: active }}
               >
                 <Text style={[styles.segText, active && styles.segTextActive]}>
                   {m.displayName}
@@ -424,6 +432,7 @@ export default function SummaryScreen() {
               <Pressable
                 onPress={() => setEditingCategory(null)}
                 style={styles.modalCancelBtn}
+                accessibilityRole="button"
               >
                 <Text style={styles.modalCancelText}>Cancel</Text>
               </Pressable>
@@ -431,6 +440,7 @@ export default function SummaryScreen() {
                 onPress={() => void saveBudget()}
                 disabled={savingBudget}
                 style={styles.modalSaveBtn}
+                accessibilityRole="button"
               >
                 <Text style={styles.modalSaveText}>
                   {savingBudget ? "Saving..." : "Save"}

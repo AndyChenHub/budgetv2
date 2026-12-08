@@ -72,6 +72,7 @@ export default function SettingsScreen() {
                   onPress={() => void setActiveMemberId(m.id)}
                   style={[styles.memberRow, selected && styles.memberRowActive]}
                   accessibilityRole="radio"
+                  aria-checked={selected}
                   accessibilityState={{ selected }}
                 >
                   <View style={styles.memberLeft}>
@@ -159,6 +160,7 @@ export default function SettingsScreen() {
             <Pressable
               onPress={() => void flushOfflineQueue()}
               style={styles.actionBtn}
+              accessibilityRole="button"
             >
               <Text style={styles.actionBtnText}>Retry Queue Now</Text>
             </Pressable>
@@ -176,6 +178,8 @@ export default function SettingsScreen() {
           <Pressable
             onPress={() => void copy("url", ingestWebhookUrl)}
             style={styles.copyBox}
+            accessibilityRole="button"
+            accessibilityLabel="Copy webhook URL"
           >
             <Text style={styles.copyLabel}>
               {copiedField === "url" ? "Copied Webhook URL" : "Webhook URL (tap to copy)"}
@@ -188,6 +192,8 @@ export default function SettingsScreen() {
           <Pressable
             onPress={() => void copy("json", SHORTCUT_JSON_TEMPLATE)}
             style={styles.copyBox}
+            accessibilityRole="button"
+            accessibilityLabel="Copy JSON payload template"
           >
             <Text style={styles.copyLabel}>
               {copiedField === "json"

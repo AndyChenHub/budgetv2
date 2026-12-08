@@ -26,11 +26,11 @@ Scan the QR code with **Expo Go** on your iPhone.
 
 ## Live Supabase + Google Sheets Setup
 
-1. Create a Supabase project and apply `supabase/migrations/20261208000001_initial_schema.sql` and `supabase/seed.sql`.
+1. Create a Supabase project and apply `supabase/migrations/20261208000001_initial_schema.sql`, `20261208000002_monthly_tabs_budgets_refunds.sql`, `20261208000003_outbox_sync_trigger.sql`, and `supabase/seed.sql` (replacing placeholder member token hashes with real SHA-256 digests and `is_active = true`).
 2. Create a Google Cloud Service Account, enable the **Google Sheets API**, and share spreadsheet `1MKB4Z9grRqxhlQsW4uMg8wGWnQU_-A0idoMVQaFt1gs` as **Editor** with the service account email.
-3. Verify `households.sheet_config` column letters (`A=Date`, `B=Transaction`, `C=Type`, `D=Amount`), date mode, and `categories` list match your `budget` tab (`gid=1364416681`).
-4. Set Edge Function secrets (see `.env.example`) and deploy `ingest-apple-pay` and `sync-sheets`.
-5. Configure the iOS Shortcuts *Transaction* automation on each household member's iPhone following [docs/ios-shortcut-setup.md](docs/ios-shortcut-setup.md).
+3. Set Edge Function secrets (see `.env.example`), deploy `ingest-apple-pay` and `sync-sheets`, enable `pg_net` + `pg_cron`, and add `budget_sync_function_url` and `budget_sync_worker_secret` to Supabase Vault so outbox writes auto-dispatch.
+4. Configure the iOS Shortcuts *Transaction* automation on each household member's iPhone following [docs/ios-shortcut-setup.md](docs/ios-shortcut-setup.md).
+5. Before any public release, enable Supabase Auth in `apps/mobile/`, populate `members.auth_user_id`, and run [supabase/hardening/enable_auth_rls.sql](supabase/hardening/enable_auth_rls.sql).
 
 ## Documentation
 
@@ -40,4 +40,7 @@ Scan the QR code with **Expo Go** on your iPhone.
 - [docs/acceptance-criteria.md](docs/acceptance-criteria.md) — verifiable acceptance criteria (`AC-001`–`AC-008`)
 - [docs/adr/README.md](docs/adr/README.md) — architecture decision records
 - [docs/ios-shortcut-setup.md](docs/ios-shortcut-setup.md) — Apple Pay Shortcuts automation guide
+- [docs/CODEMAPS/overview.md](docs/CODEMAPS/overview.md) — module-by-module architecture codemap
+- [docs/growth-log/2026-12-08.md](docs/growth-log/2026-12-08.md) — reusable engineering patterns captured via ECC
+- [docs/ecc-agent-sort.md](docs/ecc-agent-sort.md) — DAILY vs LIBRARY ECC skill & agent map
 - [docs/tasks.md](docs/tasks.md) — implementation status & checklist

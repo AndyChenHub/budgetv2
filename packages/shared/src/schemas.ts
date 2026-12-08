@@ -79,7 +79,7 @@ export const sheetConfigSchema = z
     if (cfg.trackingMode === "hidden_column") {
       if (!cfg.trackingColumn) {
         ctx.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: "custom",
           message: "trackingColumn is required when trackingMode is hidden_column",
           path: ["trackingColumn"],
         });
@@ -90,7 +90,7 @@ export const sheetConfigSchema = z
     for (const [field, col] of entries) {
       if (used.has(col)) {
         ctx.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: "custom",
           message: `Duplicate column letter "${col}"`,
           path: ["columns", field],
         });
@@ -150,29 +150,29 @@ export const applePayIngestSchema = z.object({
 export type ApplePayIngestPayload = z.infer<typeof applePayIngestSchema>;
 
 export const approveInboxTxSchema = z.object({
-  transactionId: z.string().uuid(),
+  transactionId: z.guid(),
   expectedVersion: z.number().int().positive(),
   txDate: isoDateSchema,
   description: nonEmptyTrimmed("description", 200),
   categoryType: nonEmptyTrimmed("categoryType", 80),
   amountCents: signedAmountCentsSchema,
-  idempotencyKey: z.string().uuid(),
+  idempotencyKey: z.guid(),
 });
 
 export type ApproveInboxTxInput = z.infer<typeof approveInboxTxSchema>;
 
 export const dismissInboxTxSchema = z.object({
-  transactionId: z.string().uuid(),
+  transactionId: z.guid(),
   expectedVersion: z.number().int().positive(),
-  idempotencyKey: z.string().uuid(),
+  idempotencyKey: z.guid(),
 });
 
 export type DismissInboxTxInput = z.infer<typeof dismissInboxTxSchema>;
 
 export const createManualTxSchema = z
   .object({
-    householdId: z.string().uuid(),
-    memberId: z.string().uuid(),
+    householdId: z.guid(),
+    memberId: z.guid(),
     status: z.enum(["inbox", "logged"]).default("logged"),
     txDate: isoDateSchema,
     description: nonEmptyTrimmed("description", 200),
@@ -183,12 +183,12 @@ export const createManualTxSchema = z
       .nullable(),
     amountCents: signedAmountCentsSchema,
     cardLabel: z.string().trim().max(100).nullable().optional(),
-    clientMutationId: z.string().uuid(),
+    clientMutationId: z.guid(),
   })
   .superRefine((val, ctx) => {
     if (val.status === "logged" && (!val.categoryType || val.categoryType.length === 0)) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: "custom",
         message: "categoryType is required when creating a logged transaction",
         path: ["categoryType"],
       });
@@ -198,27 +198,27 @@ export const createManualTxSchema = z
 export type CreateManualTxInput = z.infer<typeof createManualTxSchema>;
 
 export const editLoggedTxSchema = z.object({
-  transactionId: z.string().uuid(),
+  transactionId: z.guid(),
   expectedVersion: z.number().int().positive(),
   txDate: isoDateSchema,
   description: nonEmptyTrimmed("description", 200),
   categoryType: nonEmptyTrimmed("categoryType", 80),
   amountCents: signedAmountCentsSchema,
-  idempotencyKey: z.string().uuid(),
+  idempotencyKey: z.guid(),
 });
 
 export type EditLoggedTxInput = z.infer<typeof editLoggedTxSchema>;
 
 export const deleteTxSchema = z.object({
-  transactionId: z.string().uuid(),
+  transactionId: z.guid(),
   expectedVersion: z.number().int().positive(),
-  idempotencyKey: z.string().uuid(),
+  idempotencyKey: z.guid(),
 });
 
 export type DeleteTxInput = z.infer<typeof deleteTxSchema>;
 
 export const setCategoryBudgetSchema = z.object({
-  memberId: z.string().uuid(),
+  memberId: z.guid(),
   categoryType: nonEmptyTrimmed("categoryType", 80),
   budgetCents: z.number().int().min(0).max(MAX_AMOUNT_CENTS),
 });

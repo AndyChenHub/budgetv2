@@ -14,11 +14,11 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { SyncBadge } from "../../components/SyncBadge";
 import {
   TransactionEditorModal,
   type EditorMode,
 } from "../../components/TransactionEditorModal";
+import { TransactionRow } from "../../components/TransactionRow";
 import { useBudget } from "../../context/BudgetContext";
 import { getCurrentMonthKey } from "../../lib/id";
 import { formatMonthLabel } from "../../lib/summary";
@@ -232,6 +232,7 @@ export default function TransactionsScreen() {
             }}
             disabled={monthIdx >= months.length - 1}
             style={styles.monthArrow}
+            accessibilityRole="button"
             accessibilityLabel="Previous month"
           >
             <Ionicons
@@ -254,6 +255,7 @@ export default function TransactionsScreen() {
             }}
             disabled={monthIdx <= 0}
             style={styles.monthArrow}
+            accessibilityRole="button"
             accessibilityLabel="Next month"
           >
             <Ionicons
@@ -287,6 +289,7 @@ export default function TransactionsScreen() {
                 onPress={() => setStatusFilter(tab.key)}
                 style={[styles.segBtn, active && styles.segBtnActive]}
                 accessibilityRole="tab"
+                aria-selected={active}
                 accessibilityState={{ selected: active }}
               >
                 <Text style={[styles.segText, active && styles.segTextActive]}>
@@ -343,6 +346,7 @@ export default function TransactionsScreen() {
                 onPress={() => setSelectedCategory(cat)}
                 style={[styles.chip, active && styles.chipActive]}
                 accessibilityRole="button"
+                aria-pressed={active}
                 accessibilityState={{ selected: active }}
               >
                 <Text
@@ -435,83 +439,15 @@ export default function TransactionsScreen() {
               ) : null}
             </View>
           }
-          renderItem={({ item }) => {
-            const isRefund = item.amountCents < 0;
-            const isUnsorted = item.status === "inbox";
-
-            if (isUnsorted) {
-              return (
-                <Pressable
-                  onPress={() => openSort(item)}
-                  style={[styles.row, styles.unsortedRow]}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Sort ${item.description} ${formatCents(item.amountCents, household.currencyCode)}`}
-                >
-                  <View style={styles.rowTop}>
-                    <Text style={styles.desc} numberOfLines={1}>
-                      {item.description}
-                    </Text>
-                    <Text
-                      style={[styles.amount, isRefund && styles.amountRefund]}
-                    >
-                      {formatCents(item.amountCents, household.currencyCode)}
-                    </Text>
-                  </View>
-
-                  <View style={styles.rowBottom}>
-                    <Text style={styles.meta} numberOfLines={1}>
-                      {item.txDate}
-                      {item.cardLabel ? ` · ${item.cardLabel}` : ""}
-                      {isRefund ? " · Refund" : ""}
-                    </Text>
-                    <View style={styles.sortPill}>
-                      <Text style={styles.sortPillText}>Sort</Text>
-                      <Ionicons
-                        name="arrow-forward"
-                        size={12}
-                        color={COLORS.primaryText}
-                      />
-                    </View>
-                  </View>
-                </Pressable>
-              );
-            }
-
-            return (
-              <Pressable
-                onPress={() => openEdit(item)}
-                style={styles.row}
-                accessibilityRole="button"
-                accessibilityLabel={`Edit ${item.description} ${formatCents(item.amountCents, household.currencyCode)}`}
-              >
-                <View style={styles.rowTop}>
-                  <Text style={styles.desc} numberOfLines={1}>
-                    {item.description}
-                  </Text>
-                  <Text
-                    style={[styles.amount, isRefund && styles.amountRefund]}
-                  >
-                    {formatCents(item.amountCents, household.currencyCode)}
-                  </Text>
-                </View>
-
-                <View style={styles.rowBottom}>
-                  <Text style={styles.meta} numberOfLines={1}>
-                    {item.txDate} · {item.categoryType ?? "UNCATEGORISED"}
-                    {isRefund ? " · Refund" : ""}
-                  </Text>
-                  <SyncBadge
-                    status={item.syncStatus}
-                    onRetry={
-                      item.syncStatus === "failed"
-                        ? () => void retrySync(item.id)
-                        : undefined
-                    }
-                  />
-                </View>
-              </Pressable>
-            );
-          }}
+          renderItem={({ item }) => (
+            <TransactionRow
+              item={item}
+              currencyCode={household.currencyCode}
+              onSort={openSort}
+              onEdit={openEdit}
+              onRetrySync={(id) => void retrySync(id)}
+            />
+          )}
         />
       )}
 
@@ -748,60 +684,8 @@ const styles = StyleSheet.create({
     color: COLORS.inkSecondary,
     fontVariant: ["tabular-nums"],
   },
-  row: {
-    backgroundColor: COLORS.surface,
-    borderRadius: RADIUS.md,
-    padding: SPACING.md,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    gap: SPACING.sm,
-    marginBottom: SPACING.sm,
-  },
-  unsortedRow: {
-    borderLeftWidth: 3,
-    borderLeftColor: COLORS.primary,
-  },
-  rowTop: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: SPACING.md,
-  },
-  desc: { fontSize: 15, fontWeight: "700", color: COLORS.ink, flex: 1 },
-  amount: {
-    fontSize: 16,
-    fontWeight: "800",
-    color: COLORS.ink,
-    fontVariant: ["tabular-nums"],
-  },
   amountRefund: {
     color: COLORS.success,
-  },
-  rowBottom: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: SPACING.sm,
-  },
-  meta: {
-    fontSize: 12,
-    color: COLORS.inkMuted,
-    flex: 1,
-    fontVariant: ["tabular-nums"],
-  },
-  sortPill: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    backgroundColor: COLORS.primarySoft,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: RADIUS.pill,
-  },
-  sortPillText: {
-    fontSize: 12,
-    fontWeight: "700",
-    color: COLORS.primaryText,
   },
   empty: {
     alignItems: "center",

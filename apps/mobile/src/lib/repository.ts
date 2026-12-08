@@ -131,12 +131,16 @@ function handleVersionedRpcOutcome(
   return mapTransactionRow(res.transaction);
 }
 
+const DEFAULT_TRANSACTION_PAGE_SIZE = 500;
+const MAX_TRANSACTION_PAGES = 20;
+
 export class SupabaseBudgetRepository implements BudgetRepository {
   readonly mode = "supabase" as const;
 
   constructor(
     private readonly client: SupabaseClient,
     private readonly householdId: string,
+    private readonly pageSize = DEFAULT_TRANSACTION_PAGE_SIZE,
   ) {}
 
   async getHousehold(): Promise<Household> {
@@ -176,19 +180,37 @@ export class SupabaseBudgetRepository implements BudgetRepository {
   }
 
   async listTransactions(): Promise<BudgetTransaction[]> {
-    const { data, error } = await this.client
-      .from("transactions_with_sync")
-      .select("*")
-      .eq("household_id", this.householdId)
-      .in("status", ["inbox", "logged"])
-      .order("tx_date", { ascending: false })
-      .order("created_at", { ascending: false })
-      .limit(500);
+    const size = Math.max(1, this.pageSize);
+    const seen = new Map<string, BudgetTransaction>();
 
-    if (error) {
-      throw new Error(`Failed to load transactions: ${error.message}`);
+    for (let page = 0; page < MAX_TRANSACTION_PAGES; page += 1) {
+      const from = page * size;
+      const to = from + size - 1;
+      const { data, error } = await this.client
+        .from("transactions_with_sync")
+        .select("*")
+        .eq("household_id", this.householdId)
+        .in("status", ["inbox", "logged"])
+        .order("tx_date", { ascending: false })
+        .order("created_at", { ascending: false })
+        .order("id", { ascending: false })
+        .range(from, to);
+
+      if (error) {
+        throw new Error(`Failed to load transactions: ${error.message}`);
+      }
+      const rows = (data ?? []) as RpcRow[];
+      for (const row of rows) {
+        if (!seen.has(row.id)) {
+          seen.set(row.id, mapTransactionRow(row));
+        }
+      }
+      if (rows.length < size) {
+        break;
+      }
     }
-    return ((data ?? []) as RpcRow[]).map(mapTransactionRow);
+
+    return Array.from(seen.values());
   }
 
   async createManualTx(input: CreateManualTxInput): Promise<BudgetTransaction> {
@@ -316,11 +338,11 @@ export class SupabaseBudgetRepository implements BudgetRepository {
 }
 
 const DEMO_SAMPLE_MERCHANTS = [
-  { merchant: "Corner Coffee", cents: 550, card: "Apple Pay · Visa" },
-  { merchant: "Local Supermarket", cents: 3240, card: "Apple Pay · Everyday" },
-  { merchant: "Transit Tap", cents: 480, card: "Apple Pay · Express Transit" },
-  { merchant: "Fuel Station", cents: 5400, card: "Apple Pay · Visa" },
-  { merchant: "City Bakery", cents: 1450, card: "Apple Pay · Everyday" },
+  { merchant: "Corner Coffee", cents: 550, card: "Visa" },
+  { merchant: "Local Supermarket", cents: 3240, card: "Everyday" },
+  { merchant: "Transit Tap", cents: 480, card: "Express Transit" },
+  { merchant: "Fuel Station", cents: 5400, card: "Visa" },
+  { merchant: "City Bakery", cents: 1450, card: "Everyday" },
 ];
 
 /**

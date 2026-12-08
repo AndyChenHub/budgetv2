@@ -318,7 +318,9 @@ describe("SupabaseBudgetRepository contract & env detection", () => {
             in: () => ({
               order: () => ({
                 order: () => ({
-                  limit: async () => ({ data: [SAMPLE_RPC_ROW], error: null }),
+                  order: () => ({
+                    range: async () => ({ data: [SAMPLE_RPC_ROW], error: null }),
+                  }),
                 }),
               }),
             }),
@@ -414,6 +416,45 @@ describe("SupabaseBudgetRepository contract & env detection", () => {
     const unsub = repo.subscribe(() => undefined);
     unsub();
     expect(removeChannel).toHaveBeenCalledOnce();
+  });
+
+  it("paginates transactions beyond a single page and deduplicates overlapping offsets", async () => {
+    const row1 = { ...SAMPLE_RPC_ROW, id: "00000000-0000-4000-8000-000000001101" };
+    const row2 = { ...SAMPLE_RPC_ROW, id: "00000000-0000-4000-8000-000000001102" };
+    const row3 = { ...SAMPLE_RPC_ROW, id: "00000000-0000-4000-8000-000000001103" };
+    const range = vi
+      .fn()
+      .mockResolvedValueOnce({ data: [row1, row2], error: null })
+      // Simulate an overlapping row caused by a live insert shifting offsets between pages.
+      .mockResolvedValueOnce({ data: [row2, row3], error: null })
+      .mockResolvedValueOnce({ data: [], error: null });
+
+    const client = {
+      from: vi.fn(() => ({
+        select: () => ({
+          eq: () => ({
+            in: () => ({
+              order: () => ({
+                order: () => ({
+                  order: () => ({ range }),
+                }),
+              }),
+            }),
+          }),
+        }),
+      })),
+    } as unknown as SupabaseClient;
+
+    const repo = new SupabaseBudgetRepository(
+      client,
+      "00000000-0000-4000-8000-000000000001",
+      2,
+    );
+    const txs = await repo.listTransactions();
+    expect(txs.map((t) => t.id)).toEqual([row1.id, row2.id, row3.id]);
+    expect(range).toHaveBeenNthCalledWith(1, 0, 1);
+    expect(range).toHaveBeenNthCalledWith(2, 2, 3);
+    expect(range).toHaveBeenNthCalledWith(3, 4, 5);
   });
 
   it("defaults getAppEnv to demo mode when credentials are absent or placeholders", () => {
