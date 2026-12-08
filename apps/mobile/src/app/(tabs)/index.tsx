@@ -236,8 +236,12 @@ export default function FinanceDashboardScreen() {
     [summary.byCategory],
   );
 
-  const topLegend = donutSlices.slice(0, 4);
+  const topLegend = donutSlices.slice(0, 3);
   const extraSliceCount = Math.max(0, donutSlices.length - topLegend.length);
+  const positiveSpendSum = useMemo(
+    () => donutSlices.reduce((sum, s) => sum + s.valueCents, 0),
+    [donutSlices],
+  );
 
   const goalProgress = useMemo(
     () =>
@@ -407,60 +411,44 @@ export default function FinanceDashboardScreen() {
 
   const hasBudget = summary.totalBudgetCents > 0;
   const isOver = hasBudget && summary.leftToSpendCents < 0;
+  const budgetUsedPct = hasBudget
+    ? Math.min(
+        100,
+        Math.max(
+          summary.totalCents > 0 ? 4 : 0,
+          Math.round((summary.totalCents / summary.totalBudgetCents) * 100),
+        ),
+      )
+    : positiveSpendSum > 0
+      ? 100
+      : 0;
   const balanceDisplay = hasBudget
     ? isOver
       ? `−${formatCents(Math.abs(summary.leftToSpendCents), household.currencyCode)}`
       : formatCents(summary.leftToSpendCents, household.currencyCode)
     : formatCents(summary.totalCents, household.currencyCode);
   const balanceParts = splitFormattedCurrency(balanceDisplay);
-  const avatarInitial = (activeMember?.displayName ?? "B")
-    .slice(0, 1)
-    .toUpperCase();
 
   return (
     <SafeAreaView style={styles.safe} edges={["top"]}>
-      {/* Quiet Single-Line Top Navigation */}
+      {/* Native iOS Large Title Navigation Header */}
       <View style={styles.topHeader}>
-        <View style={styles.identity}>
-          <View
-            style={[
-              styles.avatar,
-              { backgroundColor: activeMember?.avatarColor ?? COLORS.primary },
-            ]}
-          >
-            <Text style={styles.avatarText}>{avatarInitial}</Text>
-          </View>
-          <View style={styles.identityInline}>
-            <Text style={styles.title} numberOfLines={1}>
-              {activeMember?.displayName ?? "Dashboard"}
-            </Text>
-            {mode === "demo" ? (
-              <View style={styles.demoTag}>
-                <Text style={styles.demoTagText}>Demo</Text>
-              </View>
-            ) : null}
-          </View>
+        <View style={styles.identityInline}>
+          <Text style={styles.title} numberOfLines={1}>
+            {activeMember?.displayName ?? "Home"}
+          </Text>
+          {mode === "demo" ? (
+            <View style={styles.demoTag}>
+              <Text style={styles.demoTagText}>Demo</Text>
+            </View>
+          ) : null}
         </View>
 
         <View style={styles.headerActions}>
-          {myUnsortedCount > 0 ? (
-            <Pressable
-              onPress={reopenTriageDeck}
-              style={({ pressed }) => [
-                styles.triageChip,
-                pressed && styles.pressedOpacity,
-              ]}
-              accessibilityRole="button"
-              accessibilityLabel={`Classify ${myUnsortedCount} pending transaction cards`}
-            >
-              <Ionicons name="layers-outline" size={14} color={COLORS.white} />
-              <Text style={styles.triageChipText}>{myUnsortedCount}</Text>
-            </Pressable>
-          ) : null}
-
           <Pressable
             onPress={() => void handlePullSheets()}
             disabled={pullingSheets}
+            hitSlop={4}
             style={({ pressed }) => [
               styles.iconBtn,
               pressed && styles.iconBtnPressed,
@@ -469,27 +457,27 @@ export default function FinanceDashboardScreen() {
             accessibilityLabel="Pull historical months from Google Sheets"
           >
             {pullingSheets ? (
-              <ActivityIndicator size="small" color={COLORS.primary} />
+              <ActivityIndicator size="small" color={COLORS.tint} />
             ) : (
               <Ionicons
                 name="cloud-download-outline"
-                size={18}
-                color={COLORS.primary}
+                size={19}
+                color={COLORS.primaryText}
               />
             )}
           </Pressable>
 
           <Pressable
             onPress={openQuickAdd}
+            hitSlop={4}
             style={({ pressed }) => [
-              styles.addBtn,
+              styles.addCircleBtn,
               pressed && styles.pressedOpacity,
             ]}
             accessibilityRole="button"
             accessibilityLabel="Add transaction"
           >
-            <Ionicons name="add" size={17} color={COLORS.white} />
-            <Text style={styles.addBtnText}>Add</Text>
+            <Ionicons name="add" size={22} color={COLORS.white} />
           </Pressable>
         </View>
       </View>
@@ -577,19 +565,20 @@ export default function FinanceDashboardScreen() {
             horizontalPadding={0}
           />
 
-          {/* 1. HERO BALANCE SURFACE (Deep Harbor Teal — the single bold anchor) */}
+          {/* 1. COMPACT BALANCE CARD */}
           <View style={styles.balanceCard}>
             <View style={styles.balanceTopRow}>
-              <Text style={styles.balanceEyebrow}>
+              <Text style={styles.balanceLabel}>
                 {hasBudget
                   ? isOver
-                    ? "Over monthly budget"
-                    : "Available balance"
-                  : "Monthly spend"}
+                    ? "Over Monthly Budget"
+                    : "Available Balance"
+                  : "Monthly Spend"}
               </Text>
               <View style={styles.scopeToggle} accessibilityRole="tablist">
                 <Pressable
                   onPress={() => setScope("me")}
+                  hitSlop={{ top: 9, bottom: 9, left: 2, right: 2 }}
                   style={[
                     styles.scopeBtn,
                     scope === "me" && styles.scopeBtnActive,
@@ -609,6 +598,7 @@ export default function FinanceDashboardScreen() {
                 </Pressable>
                 <Pressable
                   onPress={() => setScope("all")}
+                  hitSlop={{ top: 9, bottom: 9, left: 2, right: 2 }}
                   style={[
                     styles.scopeBtn,
                     scope === "all" && styles.scopeBtnActive,
@@ -646,7 +636,16 @@ export default function FinanceDashboardScreen() {
                 ) : null}
               </Text>
               {momDelta && prevMonthKey ? (
-                <View style={styles.momPill}>
+                <View
+                  style={[
+                    styles.momPill,
+                    momDelta.direction === "down"
+                      ? styles.momPillDown
+                      : momDelta.direction === "up"
+                        ? styles.momPillUp
+                        : styles.momPillFlat,
+                  ]}
+                >
                   <Ionicons
                     name={
                       momDelta.direction === "down"
@@ -655,13 +654,13 @@ export default function FinanceDashboardScreen() {
                           ? "trending-up"
                           : "remove"
                     }
-                    size={11}
+                    size={12}
                     color={
                       momDelta.direction === "down"
-                        ? COLORS.heroPositive
+                        ? COLORS.success
                         : momDelta.direction === "up"
-                          ? COLORS.heroNegative
-                          : COLORS.heroSub
+                          ? COLORS.danger
+                          : COLORS.inkSecondary
                     }
                   />
                   <Text
@@ -675,9 +674,33 @@ export default function FinanceDashboardScreen() {
                     ]}
                   >
                     {momDelta.direction === "flat"
-                      ? `Flat`
+                      ? "Flat"
                       : `${momDelta.percentChange}% vs ${formatMonthShortLabel(prevMonthKey)}`}
                   </Text>
+                </View>
+              ) : null}
+            </View>
+
+            {/* Multi-segment category spending capacity bar */}
+            <View style={styles.capacityTrack}>
+              {positiveSpendSum > 0 && budgetUsedPct > 0 ? (
+                <View
+                  style={[styles.capacityFill, { width: `${budgetUsedPct}%` }]}
+                >
+                  {donutSlices.map((slice) => (
+                    <View
+                      key={slice.key}
+                      style={[
+                        styles.capacitySeg,
+                        {
+                          flexGrow: Math.max(slice.valueCents, 1),
+                          backgroundColor: isOver
+                            ? COLORS.dangerMark
+                            : slice.color,
+                        },
+                      ]}
+                    />
+                  ))}
                 </View>
               ) : null}
             </View>
@@ -711,33 +734,41 @@ export default function FinanceDashboardScreen() {
             </View>
           </View>
 
-          {/* Compact pending-cards prompt if user skipped the Tinder deck */}
+          {/* Compact pending-cards prompt when launch deck was skipped */}
           {myUnsortedCount > 0 ? (
             <Pressable
               onPress={reopenTriageDeck}
               style={({ pressed }) => [
                 styles.pendingStrip,
-                pressed && styles.pressedOpacity,
+                pressed && styles.rowPressed,
               ]}
               accessibilityRole="button"
+              accessibilityLabel={`Sort ${myUnsortedCount} pending transactions`}
             >
               <View style={styles.pendingStripLeft}>
-                <View style={styles.pendingCoralDot} />
+                <View style={styles.pendingDot} />
                 <Text style={styles.pendingStripText}>
                   {myUnsortedCount} pending transaction
                   {myUnsortedCount === 1 ? "" : "s"} to sort
                 </Text>
               </View>
-              <Text style={styles.pendingStripCta}>Sort</Text>
+              <View style={styles.pendingCtaWrap}>
+                <Text style={styles.pendingStripCta}>Sort</Text>
+                <Ionicons
+                  name="chevron-forward"
+                  size={14}
+                  color={COLORS.primaryText}
+                />
+              </View>
             </Pressable>
           ) : null}
 
-          {/* 2 & 3. UNIFIED SPENDING DONUT + DOCKED SAVINGS GOAL MODULE */}
+          {/* 2 & 3. MONTHLY SPENDING DONUT + DOCKED SAVINGS GOAL */}
           <View style={styles.overviewModule}>
             <View style={styles.overviewTop}>
               <View style={styles.cardHeader}>
                 <View>
-                  <Text style={styles.cardTitle}>Monthly spending</Text>
+                  <Text style={styles.cardTitle}>Monthly Spending</Text>
                   <Text style={styles.cardSub}>
                     {summary.transactionCount} transaction
                     {summary.transactionCount === 1 ? "" : "s"}
@@ -750,19 +781,19 @@ export default function FinanceDashboardScreen() {
                       params: { month: effectiveMonth },
                     })
                   }
-                  hitSlop={8}
+                  hitSlop={10}
                   style={({ pressed }) => [
-                    styles.coralLink,
+                    styles.linkAction,
                     pressed && styles.pressedOpacity,
                   ]}
                   accessibilityRole="button"
                   accessibilityLabel="View historical spending trends"
                 >
-                  <Text style={styles.coralLinkText}>Trends</Text>
+                  <Text style={styles.linkActionText}>Trends</Text>
                   <Ionicons
                     name="chevron-forward"
-                    size={13}
-                    color={COLORS.coralDark}
+                    size={14}
+                    color={COLORS.primaryText}
                   />
                 </Pressable>
               </View>
@@ -770,8 +801,8 @@ export default function FinanceDashboardScreen() {
               <View style={styles.donutBody}>
                 <DonutChart
                   slices={donutSlices}
-                  size={106}
-                  strokeWidth={15}
+                  size={104}
+                  strokeWidth={14}
                   centerValue={formatCompactCents(summary.totalCents)}
                   centerLabel="spent"
                 />
@@ -881,8 +912,8 @@ export default function FinanceDashboardScreen() {
                         100,
                       )}%`,
                       backgroundColor: goalProgress.isComplete
-                        ? COLORS.primary
-                        : COLORS.coral,
+                        ? COLORS.successMark
+                        : COLORS.tint,
                     },
                   ]}
                 />
@@ -946,16 +977,16 @@ export default function FinanceDashboardScreen() {
             }}
           />
 
-          {/* 5. EXPENSE CATEGORIES (calm inset grouped list with distinct radius) */}
+          {/* 5. EXPENSE CATEGORIES (inset-grouped list) */}
           <View style={styles.sectionBlock}>
             <View style={styles.sectionHeader}>
-              <Text style={styles.sectionTitle}>Expense categories</Text>
+              <Text style={styles.sectionTitle}>Categories</Text>
               <Pressable
                 onPress={() => {
                   setDrawerQuery("");
                   setDrawerCategory("ALL");
                 }}
-                hitSlop={8}
+                hitSlop={10}
                 style={({ pressed }) => [pressed && styles.pressedOpacity]}
                 accessibilityRole="button"
                 accessibilityLabel="View all monthly transactions"
@@ -967,7 +998,6 @@ export default function FinanceDashboardScreen() {
             </View>
 
             <View style={styles.catGroupCard}>
-            <View style={styles.catList}>
               {orderedCategories.map((row, idx) => {
                 const vis = getCategoryVisual(row.category);
                 const isLast = idx === orderedCategories.length - 1;
@@ -981,101 +1011,103 @@ export default function FinanceDashboardScreen() {
                 const isCredit = row.totalCents < 0;
 
                 return (
-                  <Pressable
-                    key={row.category}
-                    onPress={() => {
-                      setDrawerQuery("");
-                      setDrawerCategory(row.category);
-                    }}
-                    style={({ pressed }) => [
-                      styles.catRow,
-                      !isLast && styles.catRowBorder,
-                      pressed && styles.catRowPressed,
-                    ]}
-                    accessibilityRole="button"
-                    accessibilityLabel={`${vis.label}: ${formatCents(row.totalCents, household.currencyCode)}`}
-                  >
-                    <View
-                      style={[styles.catIcon, { backgroundColor: vis.bg }]}
+                  <View key={row.category}>
+                    <Pressable
+                      onPress={() => {
+                        setDrawerQuery("");
+                        setDrawerCategory(row.category);
+                      }}
+                      style={({ pressed }) => [
+                        styles.catRow,
+                        pressed && styles.rowPressed,
+                      ]}
+                      accessibilityRole="button"
+                      accessibilityLabel={`${vis.label}: ${formatCents(row.totalCents, household.currencyCode)}`}
                     >
-                      <Ionicons name={vis.icon} size={17} color={vis.color} />
-                    </View>
+                      <View
+                        style={[styles.catIcon, { backgroundColor: vis.bg }]}
+                      >
+                        <Ionicons name={vis.icon} size={18} color={vis.color} />
+                      </View>
 
-                    <View style={styles.catMid}>
-                      <View style={styles.catLabelLine}>
-                        <Text style={styles.catName} numberOfLines={1}>
-                          {vis.label}
+                      <View style={styles.catMid}>
+                        <View style={styles.catLabelLine}>
+                          <Text style={styles.catName} numberOfLines={1}>
+                            {vis.label}
+                          </Text>
+                          {row.count > 0 ? (
+                            <Text style={styles.catCount}>{row.count}</Text>
+                          ) : null}
+                        </View>
+                        <View style={styles.catTrack}>
+                          {barWidth > 0 ? (
+                            <View
+                              style={[
+                                styles.catFill,
+                                {
+                                  width: `${Math.max(barWidth, 3)}%`,
+                                  backgroundColor: isHigh
+                                    ? COLORS.dangerMark
+                                    : vis.color,
+                                },
+                              ]}
+                            />
+                          ) : null}
+                        </View>
+                      </View>
+
+                      <View style={styles.catRight}>
+                        <Text
+                          style={[
+                            styles.catAmt,
+                            row.totalCents === 0 && styles.catAmtZero,
+                            isCredit && styles.catAmtCredit,
+                          ]}
+                        >
+                          {isCredit
+                            ? `+${formatCents(Math.abs(row.totalCents), household.currencyCode)}`
+                            : formatCents(row.totalCents, household.currencyCode)}
                         </Text>
-                        {row.count > 0 ? (
-                          <Text style={styles.catCount}>{row.count}</Text>
-                        ) : null}
+                        <Text
+                          style={[styles.catSubAmt, isHigh && styles.catSubOver]}
+                        >
+                          {row.budgetCents > 0
+                            ? `of ${formatCompactCents(row.budgetCents)}`
+                            : row.totalCents > 0
+                              ? `${row.percent}%`
+                              : "—"}
+                        </Text>
                       </View>
-                      <View style={styles.catTrack}>
-                        {barWidth > 0 ? (
-                          <View
-                            style={[
-                              styles.catFill,
-                              {
-                                width: `${Math.max(barWidth, 3)}%`,
-                                backgroundColor: isHigh
-                                  ? COLORS.coral
-                                  : vis.color,
-                              },
-                            ]}
-                          />
-                        ) : null}
-                      </View>
-                    </View>
 
-                    <View style={styles.catRight}>
-                      <Text
-                        style={[
-                          styles.catAmt,
-                          row.totalCents === 0 && styles.catAmtZero,
-                          isCredit && styles.catAmtCredit,
-                        ]}
-                      >
-                        {isCredit
-                          ? `+${formatCents(Math.abs(row.totalCents), household.currencyCode)}`
-                          : formatCents(row.totalCents, household.currencyCode)}
-                      </Text>
-                      <Text
-                        style={[styles.catSubAmt, isHigh && styles.catSubOver]}
-                      >
-                        {row.budgetCents > 0
-                          ? `of ${formatCompactCents(row.budgetCents)}`
-                          : row.totalCents > 0
-                            ? `${row.percent}%`
-                            : "—"}
-                      </Text>
-                    </View>
-
-                    <Ionicons
-                      name="chevron-forward"
-                      size={14}
-                      color={COLORS.inkSubtle}
-                    />
-                  </Pressable>
+                      <Ionicons
+                        name="chevron-forward"
+                        size={15}
+                        color={COLORS.inkSubtle}
+                      />
+                    </Pressable>
+                    {!isLast ? <View style={styles.catInsetDivider} /> : null}
+                  </View>
                 );
               })}
-            </View>
             </View>
           </View>
 
           {simulateApplePayTap ? (
             <Pressable
               onPress={() => void handleSimulateCard()}
-              style={styles.demoSwipeBtn}
+              style={({ pressed }) => [
+                styles.demoSwipeBtn,
+                pressed && styles.rowPressed,
+              ]}
               accessibilityRole="button"
+              accessibilityLabel="Simulate an Apple Pay transaction and open sorting deck"
             >
               <Ionicons
                 name="layers-outline"
-                size={15}
+                size={16}
                 color={COLORS.primaryText}
               />
-              <Text style={styles.demoSwipeText}>
-                Simulate Apple Pay card &amp; open Tinder review
-              </Text>
+              <Text style={styles.demoSwipeText}>Simulate Apple Pay tap</Text>
             </Pressable>
           ) : null}
         </ScrollView>
@@ -1127,7 +1159,7 @@ export default function FinanceDashboardScreen() {
               value={drawerQuery}
               onChangeText={setDrawerQuery}
               placeholder="Search merchant…"
-              placeholderTextColor={COLORS.inkSubtle}
+              placeholderTextColor={COLORS.inkMuted}
               style={styles.drawerSearchInput}
               accessibilityLabel="Search merchant"
             />
@@ -1232,7 +1264,7 @@ export default function FinanceDashboardScreen() {
                 value={goalNameInput}
                 onChangeText={setGoalNameInput}
                 placeholder="e.g. Emergency Fund, Holiday"
-                placeholderTextColor={COLORS.inkSubtle}
+                placeholderTextColor={COLORS.inkMuted}
                 style={styles.modalTextInput}
                 maxLength={60}
                 accessibilityLabel="Goal name"
@@ -1248,7 +1280,7 @@ export default function FinanceDashboardScreen() {
                 onChangeText={setGoalTargetInput}
                 keyboardType="decimal-pad"
                 placeholder="1000.00"
-                placeholderTextColor={COLORS.inkSubtle}
+                placeholderTextColor={COLORS.inkMuted}
                 style={styles.modalNumInput}
                 accessibilityLabel={`Target amount in ${household.currencyCode}`}
               />
@@ -1305,7 +1337,7 @@ export default function FinanceDashboardScreen() {
                   onChangeText={setGoalSavedInput}
                   keyboardType="decimal-pad"
                   placeholder="0.00"
-                  placeholderTextColor={COLORS.inkSubtle}
+                  placeholderTextColor={COLORS.inkMuted}
                   style={styles.modalNumInput}
                   accessibilityLabel={`Amount saved in ${household.currencyCode}`}
                 />
@@ -1382,104 +1414,72 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     paddingHorizontal: SPACING.lg,
     paddingTop: SPACING.xs + 2,
-    paddingBottom: SPACING.sm,
+    paddingBottom: SPACING.xs,
     gap: SPACING.sm,
     maxWidth: 600,
     width: "100%",
     alignSelf: "center",
+    minHeight: 48,
   },
-  identity: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    flex: 1,
-  },
-  avatar: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  avatarText: { color: COLORS.white, fontSize: 14, fontWeight: "600" },
   identityInline: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 7,
+    gap: 8,
     flex: 1,
     minWidth: 0,
   },
   title: {
-    fontSize: 21,
-    fontWeight: "600",
+    fontSize: 30,
+    fontWeight: "700",
     color: COLORS.ink,
-    letterSpacing: -0.45,
+    letterSpacing: -0.7,
     flexShrink: 1,
   },
   demoTag: {
-    paddingHorizontal: 7,
-    paddingVertical: 2,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
     borderRadius: RADIUS.pill,
-    backgroundColor: COLORS.surfaceSubtle,
+    backgroundColor: COLORS.border,
   },
   demoTagText: {
-    fontSize: 10.5,
+    fontSize: 11,
     fontWeight: "600",
-    color: COLORS.inkMuted,
+    color: COLORS.inkSecondary,
   },
   headerActions: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 7,
-  },
-  triageChip: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    backgroundColor: COLORS.coral,
-    paddingHorizontal: 10,
-    height: 34,
-    borderRadius: RADIUS.pill,
-    ...SHADOWS.pill,
-  },
-  triageChipText: {
-    color: COLORS.white,
-    fontSize: 12,
-    fontWeight: "800",
-    fontVariant: ["tabular-nums"],
+    gap: 8,
   },
   iconBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
     backgroundColor: COLORS.surface,
-    borderWidth: 1,
-    borderColor: COLORS.border,
     alignItems: "center",
     justifyContent: "center",
     ...SHADOWS.pill,
   },
   iconBtnPressed: { backgroundColor: COLORS.surfaceSubtle },
-  addBtn: {
-    flexDirection: "row",
-    alignItems: "center",
+  addCircleBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
     backgroundColor: COLORS.primary,
-    paddingHorizontal: 12,
-    height: 34,
-    borderRadius: RADIUS.pill,
-    gap: 3,
+    alignItems: "center",
+    justifyContent: "center",
     ...SHADOWS.pill,
   },
-  addBtnText: { color: COLORS.white, fontSize: 13, fontWeight: "700" },
-  pressedOpacity: { opacity: 0.85 },
+  pressedOpacity: { opacity: 0.72 },
+  rowPressed: { backgroundColor: COLORS.surfaceMuted },
   toast: {
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
     marginHorizontal: SPACING.lg,
-    marginBottom: 6,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
+    marginBottom: 8,
+    paddingHorizontal: 13,
+    paddingVertical: 8,
     borderRadius: RADIUS.md,
     maxWidth: 568,
     alignSelf: "center",
@@ -1491,7 +1491,7 @@ const styles = StyleSheet.create({
     borderColor: COLORS.primaryBorder,
   },
   toastErr: { backgroundColor: COLORS.dangerSoft },
-  toastText: { flex: 1, fontSize: 12, fontWeight: "700" },
+  toastText: { flex: 1, fontSize: 12.5, fontWeight: "600" },
   toastTextOk: { color: COLORS.primaryText },
   toastTextErr: { color: COLORS.danger },
   center: { flex: 1, alignItems: "center", justifyContent: "center" },
@@ -1499,7 +1499,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: SPACING.lg,
     paddingTop: 2,
     paddingBottom: 28,
-    gap: 12,
+    gap: 11,
     maxWidth: 600,
     width: "100%",
     alignSelf: "center",
@@ -1509,35 +1509,35 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 8,
     backgroundColor: COLORS.warningSoft,
-    padding: 10,
+    padding: 11,
     borderRadius: RADIUS.md,
   },
-  warnText: { flex: 1, fontSize: 12, color: COLORS.warning, fontWeight: "600" },
+  warnText: { flex: 1, fontSize: 12.5, color: COLORS.warning, fontWeight: "600" },
   infoBanner: {
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
     backgroundColor: COLORS.infoSoft,
-    paddingHorizontal: 10,
-    paddingVertical: 7,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
     borderRadius: RADIUS.md,
   },
-  infoText: { fontSize: 11, color: COLORS.info, fontWeight: "600" },
+  infoText: { fontSize: 12, color: COLORS.info, fontWeight: "600" },
   errBanner: {
     backgroundColor: COLORS.dangerSoft,
-    padding: 10,
+    padding: 11,
     borderRadius: RADIUS.md,
   },
-  errText: { fontSize: 12, color: COLORS.danger, fontWeight: "600" },
+  errText: { fontSize: 12.5, color: COLORS.danger, fontWeight: "600" },
 
-  // 1. Deep Harbor Teal Hero Balance Surface (architectural, zero decorative orbs)
+  // 1. Compact White Balance Card (iOS grouped elevation)
   balanceCard: {
-    backgroundColor: COLORS.heroBg,
-    borderRadius: RADIUS.hero,
-    paddingHorizontal: 20,
-    paddingVertical: 17,
+    backgroundColor: COLORS.surface,
+    borderRadius: RADIUS.card,
+    paddingHorizontal: 18,
+    paddingVertical: 14,
     gap: 6,
-    ...SHADOWS.elevated,
+    ...SHADOWS.card,
   },
   balanceTopRow: {
     flexDirection: "row",
@@ -1545,33 +1545,36 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     gap: SPACING.sm,
   },
-  balanceEyebrow: {
-    fontSize: 13,
+  balanceLabel: {
+    fontSize: 14,
     fontWeight: "500",
-    color: COLORS.heroMuted,
+    color: COLORS.inkMuted,
     letterSpacing: -0.1,
   },
   scopeToggle: {
     flexDirection: "row",
-    backgroundColor: COLORS.heroSurface,
-    borderRadius: RADIUS.pill,
+    backgroundColor: COLORS.surfaceSubtle,
+    borderRadius: RADIUS.sm,
     padding: 2,
   },
   scopeBtn: {
-    paddingHorizontal: 11,
-    paddingVertical: 3.5,
-    borderRadius: RADIUS.pill,
+    paddingHorizontal: 12,
+    paddingVertical: 4,
+    borderRadius: 7,
+    minHeight: 26,
+    justifyContent: "center",
   },
   scopeBtnActive: {
-    backgroundColor: COLORS.white,
+    backgroundColor: COLORS.surface,
+    ...SHADOWS.pill,
   },
   scopeText: {
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: "600",
-    color: COLORS.heroSub,
+    color: COLORS.inkMuted,
   },
   scopeTextActive: {
-    color: COLORS.heroBg,
+    color: COLORS.ink,
   },
   balanceValueRow: {
     flexDirection: "row",
@@ -1582,142 +1585,162 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   balanceValue: {
-    fontSize: 38,
-    fontWeight: "600",
-    color: COLORS.white,
-    letterSpacing: -1.35,
+    fontSize: 36,
+    fontWeight: "700",
+    color: COLORS.ink,
+    letterSpacing: -1.3,
     fontVariant: ["tabular-nums"],
   },
   balanceCents: {
-    fontSize: 23,
+    fontSize: 22,
     fontWeight: "500",
-    color: "rgba(255, 255, 255, 0.64)",
-    letterSpacing: -0.4,
+    color: COLORS.inkMuted,
+    letterSpacing: -0.35,
   },
   balanceOverValue: {
-    color: COLORS.heroNegative,
+    color: COLORS.danger,
   },
   momPill: {
     flexDirection: "row",
     alignItems: "center",
     gap: 4,
-    backgroundColor: "rgba(255, 255, 255, 0.09)",
     paddingHorizontal: 9,
     paddingVertical: 4,
     borderRadius: RADIUS.pill,
   },
+  momPillDown: { backgroundColor: COLORS.successSoft },
+  momPillUp: { backgroundColor: COLORS.dangerSoft },
+  momPillFlat: { backgroundColor: COLORS.surfaceSubtle },
   momText: {
-    fontSize: 11,
+    fontSize: 11.5,
     fontWeight: "600",
     fontVariant: ["tabular-nums"],
   },
-  momDown: { color: COLORS.heroPositive },
-  momUp: { color: COLORS.heroNegative },
-  momFlat: { color: COLORS.heroSub },
+  momDown: { color: COLORS.success },
+  momUp: { color: COLORS.danger },
+  momFlat: { color: COLORS.inkSecondary },
+  capacityTrack: {
+    height: 7,
+    borderRadius: 3.5,
+    backgroundColor: COLORS.surfaceSubtle,
+    overflow: "hidden",
+    marginTop: 4,
+  },
+  capacityFill: {
+    flexDirection: "row",
+    height: 7,
+    gap: 1.5,
+    borderRadius: 3.5,
+    overflow: "hidden",
+  },
+  capacitySeg: {
+    height: 7,
+  },
   balanceMetrics: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    marginTop: 10,
-    paddingTop: 12,
+    marginTop: 4,
+    paddingTop: 10,
     borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: "rgba(255, 255, 255, 0.16)",
+    borderTopColor: COLORS.divider,
     gap: SPACING.md,
   },
   metricItem: { flex: 1, gap: 2 },
   metricItemRight: { alignItems: "flex-end", gap: 2 },
   metricLabel: {
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: "400",
-    color: COLORS.heroMuted,
+    color: COLORS.inkMuted,
   },
   metricVal: {
-    fontSize: 13.5,
+    fontSize: 14,
     fontWeight: "600",
-    color: COLORS.white,
+    color: COLORS.inkPrimary,
     fontVariant: ["tabular-nums"],
   },
 
-  // Pending strip when Tinder deck skipped
+  // Pending strip when launch deck skipped
   pendingStrip: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    backgroundColor: COLORS.coralSoft,
-    borderWidth: 1,
-    borderColor: COLORS.coralBorder,
-    paddingHorizontal: 13,
-    paddingVertical: 9,
-    borderRadius: RADIUS.md,
+    backgroundColor: COLORS.surface,
+    paddingHorizontal: 15,
+    paddingVertical: 10,
+    minHeight: 44,
+    borderRadius: RADIUS.lg,
     gap: SPACING.sm,
+    ...SHADOWS.card,
   },
   pendingStripLeft: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 8,
+    gap: 9,
     flex: 1,
   },
-  pendingCoralDot: {
-    width: 7,
-    height: 7,
-    borderRadius: 3.5,
-    backgroundColor: COLORS.coral,
+  pendingDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: COLORS.tint,
   },
   pendingStripText: {
-    fontSize: 12,
-    fontWeight: "700",
-    color: COLORS.coralDark,
+    fontSize: 14,
+    fontWeight: "500",
+    color: COLORS.inkPrimary,
     flex: 1,
   },
+  pendingCtaWrap: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 2,
+  },
   pendingStripCta: {
-    fontSize: 12,
-    fontWeight: "800",
-    color: COLORS.coral,
+    fontSize: 14,
+    fontWeight: "600",
+    color: COLORS.primaryText,
   },
 
-  // Unified Spending + Docked Savings Overview Module (tier-2 radius: 20)
+  // Unified Spending + Docked Savings Overview Module
   overviewModule: {
     backgroundColor: COLORS.surface,
     borderRadius: RADIUS.xl,
-    borderWidth: 1,
-    borderColor: COLORS.divider,
     overflow: "hidden",
     ...SHADOWS.card,
   },
   overviewTop: {
     paddingHorizontal: 18,
-    paddingTop: 16,
-    paddingBottom: 15,
-    gap: 13,
+    paddingTop: 13,
+    paddingBottom: 11,
+    gap: 10,
   },
   sectionBlock: {
-    gap: 8,
-    paddingTop: 4,
+    marginTop: 8,
   },
   sectionHeader: {
     flexDirection: "row",
     alignItems: "baseline",
     justifyContent: "space-between",
-    paddingHorizontal: 2,
+    paddingHorizontal: 4,
+    marginBottom: 8,
   },
   sectionTitle: {
-    fontSize: 18,
-    fontWeight: "600",
+    fontSize: 20,
+    fontWeight: "700",
     color: COLORS.ink,
-    letterSpacing: -0.35,
+    letterSpacing: -0.4,
   },
   sectionAction: {
-    fontSize: 13.5,
+    fontSize: 14.5,
     fontWeight: "500",
-    color: COLORS.inkMuted,
+    color: COLORS.primaryText,
   },
   catGroupCard: {
     backgroundColor: COLORS.surface,
-    borderRadius: RADIUS.lg,
-    paddingHorizontal: 15,
-    paddingVertical: 4,
-    borderWidth: 1,
-    borderColor: COLORS.divider,
+    borderRadius: RADIUS.xl,
+    overflow: "hidden",
+    ...SHADOWS.card,
   },
   cardHeader: {
     flexDirection: "row",
@@ -1726,30 +1749,30 @@ const styles = StyleSheet.create({
     gap: SPACING.sm,
   },
   cardTitle: {
-    fontSize: 16,
+    fontSize: 17,
     fontWeight: "600",
     color: COLORS.ink,
     letterSpacing: -0.25,
   },
   cardSub: {
-    fontSize: 12,
+    fontSize: 12.5,
     color: COLORS.inkMuted,
     marginTop: 1,
   },
-  coralLink: {
+  linkAction: {
     flexDirection: "row",
     alignItems: "center",
     gap: 2,
     paddingVertical: 4,
     paddingLeft: 6,
   },
-  coralLinkText: {
-    fontSize: 13,
-    fontWeight: "600",
-    color: COLORS.coralDark,
+  linkActionText: {
+    fontSize: 14,
+    fontWeight: "500",
+    color: COLORS.primaryText,
   },
 
-  // 2. Compact Donut Chart Card
+  // 2. Compact Donut Chart
   donutBody: {
     flexDirection: "row",
     alignItems: "center",
@@ -1757,12 +1780,13 @@ const styles = StyleSheet.create({
   },
   legendCol: {
     flex: 1,
-    gap: 7,
+    gap: 0,
   },
   legendRow: {
     flexDirection: "row",
     alignItems: "center",
     gap: 7,
+    minHeight: 44,
   },
   legendDot: {
     width: 8,
@@ -1772,30 +1796,30 @@ const styles = StyleSheet.create({
   },
   legendName: {
     flex: 1,
-    fontSize: 12,
-    fontWeight: "600",
-    color: COLORS.ink,
+    fontSize: 12.5,
+    fontWeight: "500",
+    color: COLORS.inkPrimary,
   },
   legendPct: {
-    fontSize: 11,
-    fontWeight: "700",
+    fontSize: 12,
+    fontWeight: "500",
     color: COLORS.inkMuted,
     fontVariant: ["tabular-nums"],
-    width: 30,
+    width: 32,
     textAlign: "right",
   },
   legendAmt: {
-    fontSize: 12,
-    fontWeight: "700",
+    fontSize: 12.5,
+    fontWeight: "600",
     color: COLORS.ink,
     fontVariant: ["tabular-nums"],
     minWidth: 42,
     textAlign: "right",
   },
   legendMore: {
-    fontSize: 11,
+    fontSize: 11.5,
     color: COLORS.inkMuted,
-    fontWeight: "600",
+    fontWeight: "500",
     paddingLeft: 15,
   },
   legendEmpty: {
@@ -1803,38 +1827,38 @@ const styles = StyleSheet.create({
     alignItems: "flex-start",
   },
   legendEmptyText: {
-    fontSize: 12,
+    fontSize: 13,
     color: COLORS.inkMuted,
-    lineHeight: 17,
+    lineHeight: 18,
   },
   pullMiniBtn: {
     backgroundColor: COLORS.primarySoft,
-    paddingHorizontal: 11,
-    paddingVertical: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
     borderRadius: RADIUS.pill,
   },
   pullMiniText: {
-    fontSize: 11,
-    fontWeight: "700",
+    fontSize: 12,
+    fontWeight: "600",
     color: COLORS.primaryText,
   },
 
-  // 3. Docked Savings Goal Band (directly beneath Donut inside Overview module)
+  // 3. Docked Savings Goal Row
   goalDock: {
     backgroundColor: COLORS.surfaceTinted,
     borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: COLORS.border,
+    borderTopColor: COLORS.divider,
     paddingHorizontal: 18,
-    paddingVertical: 12,
-    gap: 7,
+    paddingVertical: 10,
+    gap: 6,
   },
   goalDockPressed: {
     backgroundColor: COLORS.surfaceMuted,
   },
   goalDockTitle: {
-    fontSize: 13.5,
+    fontSize: 14,
     fontWeight: "600",
-    color: COLORS.ink,
+    color: COLORS.inkPrimary,
     flex: 1,
     letterSpacing: -0.1,
   },
@@ -1850,18 +1874,18 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   goalPctText: {
-    fontSize: 12.5,
+    fontSize: 13,
     fontWeight: "600",
-    color: COLORS.coralDark,
+    color: COLORS.primaryText,
     fontVariant: ["tabular-nums"],
   },
   goalPctTextDone: {
-    color: COLORS.primaryText,
+    color: COLORS.success,
   },
   goalTrack: {
     height: 6,
     borderRadius: 3,
-    backgroundColor: COLORS.surfaceSubtle,
+    backgroundColor: COLORS.border,
     overflow: "hidden",
   },
   goalFill: {
@@ -1877,17 +1901,17 @@ const styles = StyleSheet.create({
   goalSaved: {
     fontSize: 12,
     fontWeight: "600",
-    color: COLORS.ink,
+    color: COLORS.inkPrimary,
     fontVariant: ["tabular-nums"],
   },
   goalFootMuted: {
-    fontSize: 11.5,
+    fontSize: 12,
     fontWeight: "400",
     color: COLORS.inkMuted,
     fontVariant: ["tabular-nums"],
   },
 
-  // Failed sync alert card (sibling Retry button)
+  // Failed sync alert card
   failedCard: {
     flexDirection: "row",
     alignItems: "center",
@@ -1895,9 +1919,9 @@ const styles = StyleSheet.create({
     gap: SPACING.sm,
     backgroundColor: COLORS.dangerSoft,
     borderWidth: 1,
-    borderColor: "#F5C2C2",
-    borderRadius: RADIUS.md,
-    paddingHorizontal: 12,
+    borderColor: COLORS.dangerBorder,
+    borderRadius: RADIUS.lg,
+    paddingHorizontal: 13,
     paddingVertical: 10,
   },
   failedInfo: {
@@ -1907,37 +1931,22 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   failedTextCol: { flex: 1, gap: 1 },
-  failedTitle: { fontSize: 12, fontWeight: "700", color: COLORS.ink },
-  failedSub: { fontSize: 11, color: COLORS.danger, fontWeight: "500" },
+  failedTitle: { fontSize: 13, fontWeight: "600", color: COLORS.ink },
+  failedSub: { fontSize: 11.5, color: COLORS.danger, fontWeight: "500" },
 
-  // 4. Expense Categories List
-  allBtn: {
-    backgroundColor: COLORS.surfaceSubtle,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: RADIUS.pill,
-  },
-  allBtnText: {
-    fontSize: 11,
-    fontWeight: "700",
-    color: COLORS.inkSecondary,
-    fontVariant: ["tabular-nums"],
-  },
-  catList: {
-    marginTop: -2,
-  },
+  // 5. Inset-grouped Expense Categories List
   catRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 11,
-    paddingVertical: 9,
+    gap: 12,
+    paddingVertical: 11,
+    paddingHorizontal: 15,
+    minHeight: 56,
   },
-  catRowBorder: {
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: COLORS.divider,
-  },
-  catRowPressed: {
-    opacity: 0.7,
+  catInsetDivider: {
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: COLORS.divider,
+    marginLeft: 63,
   },
   catIcon: {
     width: 36,
@@ -1957,13 +1966,14 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   catName: {
-    fontSize: 14,
-    fontWeight: "700",
-    color: COLORS.ink,
+    fontSize: 15,
+    fontWeight: "500",
+    color: COLORS.inkPrimary,
+    letterSpacing: -0.15,
   },
   catCount: {
-    fontSize: 10,
-    fontWeight: "700",
+    fontSize: 11,
+    fontWeight: "600",
     color: COLORS.inkMuted,
     backgroundColor: COLORS.surfaceSubtle,
     paddingHorizontal: 6,
@@ -1987,45 +1997,44 @@ const styles = StyleSheet.create({
     gap: 1,
   },
   catAmt: {
-    fontSize: 14,
-    fontWeight: "800",
+    fontSize: 14.5,
+    fontWeight: "600",
     color: COLORS.ink,
     fontVariant: ["tabular-nums"],
   },
   catAmtZero: {
-    color: COLORS.inkSubtle,
-    fontWeight: "600",
+    color: COLORS.inkMuted,
+    fontWeight: "400",
   },
   catAmtCredit: {
     color: COLORS.success,
   },
   catSubAmt: {
-    fontSize: 10,
-    fontWeight: "600",
+    fontSize: 11,
+    fontWeight: "400",
     color: COLORS.inkMuted,
     fontVariant: ["tabular-nums"],
   },
   catSubOver: {
-    color: COLORS.coralDark,
-    fontWeight: "700",
+    color: COLORS.danger,
+    fontWeight: "600",
   },
 
   demoSwipeBtn: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    gap: 7,
-    backgroundColor: COLORS.primarySoft,
-    borderWidth: 1,
-    borderColor: COLORS.primaryBorder,
-    borderRadius: RADIUS.pill,
-    paddingVertical: 10,
+    gap: 8,
+    backgroundColor: COLORS.surface,
+    borderRadius: RADIUS.lg,
+    minHeight: 46,
     paddingHorizontal: 16,
-    marginTop: 2,
+    marginTop: 4,
+    ...SHADOWS.pill,
   },
   demoSwipeText: {
-    fontSize: 12,
-    fontWeight: "700",
+    fontSize: 14,
+    fontWeight: "500",
     color: COLORS.primaryText,
   },
 
@@ -2038,44 +2047,44 @@ const styles = StyleSheet.create({
     paddingHorizontal: SPACING.lg,
     paddingVertical: 12,
     backgroundColor: COLORS.surface,
-    borderBottomWidth: 1,
-    borderBottomColor: COLORS.border,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: COLORS.separator,
+    minHeight: 54,
   },
   drawerDone: {
-    fontSize: 15,
-    fontWeight: "700",
-    color: COLORS.primary,
-    minWidth: 46,
+    fontSize: 16,
+    fontWeight: "600",
+    color: COLORS.primaryText,
+    minWidth: 48,
   },
   drawerTitleBlock: { flex: 1, alignItems: "center" },
-  drawerTitle: { fontSize: 16, fontWeight: "800", color: COLORS.ink },
-  drawerSub: { fontSize: 11, color: COLORS.inkMuted },
+  drawerTitle: { fontSize: 17, fontWeight: "600", color: COLORS.ink },
+  drawerSub: { fontSize: 12, color: COLORS.inkMuted },
   drawerSearchWrap: {
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
     marginHorizontal: SPACING.lg,
     marginTop: SPACING.md,
-    backgroundColor: COLORS.surface,
-    borderWidth: 1,
-    borderColor: COLORS.border,
+    backgroundColor: COLORS.surfaceSubtle,
     borderRadius: RADIUS.md,
     paddingHorizontal: 12,
     minHeight: 40,
   },
-  drawerSearchInput: { flex: 1, fontSize: 15, color: COLORS.ink },
+  drawerSearchInput: { flex: 1, fontSize: 16, color: COLORS.ink },
   drawerPrivacyNote: {
-    fontSize: 11,
+    fontSize: 12,
     color: COLORS.inkMuted,
     paddingHorizontal: SPACING.lg,
     paddingTop: 8,
+    lineHeight: 17,
   },
   drawerScroll: {
     paddingHorizontal: SPACING.lg,
     paddingTop: SPACING.sm,
     paddingBottom: 36,
   },
-  dayGroup: { marginBottom: SPACING.xs },
+  dayGroup: { marginBottom: SPACING.sm },
   dayHeader: {
     flexDirection: "row",
     alignItems: "center",
@@ -2085,15 +2094,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: 4,
   },
   dayTitle: {
-    fontSize: 11,
-    fontWeight: "700",
+    fontSize: 13,
+    fontWeight: "600",
     color: COLORS.inkMuted,
-    textTransform: "uppercase",
-    letterSpacing: 0.4,
   },
   dayTotal: {
-    fontSize: 11,
-    fontWeight: "700",
+    fontSize: 12.5,
+    fontWeight: "600",
     color: COLORS.inkSecondary,
     fontVariant: ["tabular-nums"],
   },
@@ -2102,18 +2109,19 @@ const styles = StyleSheet.create({
     paddingVertical: 64,
     gap: 8,
   },
-  drawerEmptyTitle: { fontSize: 16, fontWeight: "700", color: COLORS.ink },
+  drawerEmptyTitle: { fontSize: 17, fontWeight: "600", color: COLORS.ink },
   drawerEmptySub: {
-    fontSize: 13,
+    fontSize: 14,
     color: COLORS.inkMuted,
     textAlign: "center",
     maxWidth: 260,
+    lineHeight: 20,
   },
 
   // Savings Goal Modal
   modalBackdrop: {
     flex: 1,
-    backgroundColor: "rgba(18, 36, 39, 0.48)",
+    backgroundColor: COLORS.scrim,
     alignItems: "center",
     justifyContent: "center",
     padding: SPACING.xl,
@@ -2127,38 +2135,38 @@ const styles = StyleSheet.create({
     gap: SPACING.md,
     ...SHADOWS.elevated,
   },
-  modalTitle: { fontSize: 18, fontWeight: "800", color: COLORS.ink },
-  modalSub: { fontSize: 13, color: COLORS.inkSecondary },
-  modalError: { fontSize: 12, color: COLORS.danger, fontWeight: "600" },
-  modalField: { gap: 5 },
+  modalTitle: { fontSize: 18, fontWeight: "700", color: COLORS.ink },
+  modalSub: { fontSize: 13.5, color: COLORS.inkMuted, lineHeight: 19 },
+  modalError: { fontSize: 13, color: COLORS.danger, fontWeight: "500" },
+  modalField: { gap: 6 },
   modalLabel: {
-    fontSize: 11,
-    fontWeight: "700",
-    color: COLORS.inkMuted,
-    textTransform: "uppercase",
-    letterSpacing: 0.4,
+    fontSize: 13,
+    fontWeight: "600",
+    color: COLORS.inkSecondary,
   },
   modalTextInput: {
     borderWidth: 1,
     borderColor: COLORS.border,
     borderRadius: RADIUS.md,
     paddingHorizontal: 12,
-    paddingVertical: 10,
-    fontSize: 15,
+    paddingVertical: 11,
+    fontSize: 16,
     color: COLORS.ink,
     backgroundColor: COLORS.surfaceMuted,
+    minHeight: 44,
   },
   modalNumInput: {
     borderWidth: 1,
     borderColor: COLORS.border,
     borderRadius: RADIUS.md,
     paddingHorizontal: 12,
-    paddingVertical: 10,
+    paddingVertical: 11,
     fontSize: 20,
-    fontWeight: "700",
+    fontWeight: "600",
     color: COLORS.ink,
     backgroundColor: COLORS.surfaceMuted,
     fontVariant: ["tabular-nums"],
+    minHeight: 48,
   },
   goalModeRow: {
     flexDirection: "row",
@@ -2168,7 +2176,8 @@ const styles = StyleSheet.create({
   },
   goalModeBtn: {
     flex: 1,
-    paddingVertical: 8,
+    minHeight: 36,
+    justifyContent: "center",
     alignItems: "center",
     borderRadius: RADIUS.sm,
   },
@@ -2177,13 +2186,13 @@ const styles = StyleSheet.create({
     ...SHADOWS.pill,
   },
   goalModeText: {
-    fontSize: 12,
-    fontWeight: "600",
+    fontSize: 13,
+    fontWeight: "500",
     color: COLORS.inkMuted,
   },
   goalModeTextActive: {
-    color: COLORS.primary,
-    fontWeight: "700",
+    color: COLORS.ink,
+    fontWeight: "600",
   },
   modalActions: {
     flexDirection: "row",
@@ -2193,19 +2202,21 @@ const styles = StyleSheet.create({
   },
   modalCancelBtn: {
     paddingHorizontal: 14,
-    paddingVertical: 10,
+    minHeight: 44,
+    justifyContent: "center",
     borderRadius: RADIUS.md,
   },
   modalCancelText: {
-    fontSize: 14,
-    fontWeight: "600",
+    fontSize: 15,
+    fontWeight: "500",
     color: COLORS.inkSecondary,
   },
   modalSaveBtn: {
     backgroundColor: COLORS.primary,
     paddingHorizontal: 18,
-    paddingVertical: 10,
+    minHeight: 44,
+    justifyContent: "center",
     borderRadius: RADIUS.md,
   },
-  modalSaveText: { fontSize: 14, fontWeight: "700", color: COLORS.white },
+  modalSaveText: { fontSize: 15, fontWeight: "600", color: COLORS.white },
 });

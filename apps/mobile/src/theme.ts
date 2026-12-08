@@ -1,65 +1,56 @@
 import { Platform } from "react-native";
 
 /**
- * Refined light-mode studio palette grounded in the household budget brief:
- * - Alabaster Linen (`#F8F6F1`) quiet warm-stone canvas
- * - Pure Paper (`#FFFFFF`) elevated primary surface
- * - Warm Chalk (`#EFECE5`) recessed tonal trough (icon wells, tracks, pills)
- * - Deep Harbor Teal (`#0B3B3E`) bold architectural primary surface
- * - Signal Coral (`#E66143`) crisp accent for charts, progress & highlights
- * - Ink Slate (`#0F1D1F`) editorial high-contrast typography
- *
- * All foreground/background pairs verified for WCAG AA contrast.
+ * Native iOS light-mode grouped design tokens.
+ * - Grouped canvas: `#F2F2F7`
+ * - Elevated card surface: `#FFFFFF`
+ * - Neutral fills & separators: `#E5E5EA`, `#EEEEF0`, `#D1D1D6`
+ * - Single system interactive tint: `#007AFF` (graphic/UI marks) and `#0066D6`
+ *   (accessible text links and filled action buttons, >= 4.8:1 WCAG AA contrast).
+ * - Secondary ink `#636366` meets WCAG AA (>= 5.4:1) on both `#FFFFFF` and `#F2F2F7`.
  */
 export const COLORS = {
-  // Alabaster linen canvas & layered warm-stone surfaces
-  bg: "#F8F6F1",
+  // Grouped canvas & layered neutral surfaces
+  bg: "#F2F2F7",
   surface: "#FFFFFF",
-  surfaceSubtle: "#EFECE5",
-  surfaceMuted: "#F4F1EA",
-  surfaceTinted: "#FAF9F6",
-  border: "#E6E1D7",
-  divider: "#EDE9E0",
+  surfaceSubtle: "#EEEEF0",
+  surfaceMuted: "#F6F6F9",
+  surfaceTinted: "#FAFAFC",
+  border: "#E5E5EA",
+  divider: "#E5E5EA",
+  separator: "#D1D1D6",
 
-  // Deep harbor-tinted ink scale
-  ink: "#0F1D1F",
-  inkSecondary: "#455558",
-  inkMuted: "#6A797C",
-  inkSubtle: "#96A2A4",
+  // Label / ink scale
+  ink: "#000000",
+  inkPrimary: "#1C1C1E",
+  inkSecondary: "#48484A",
+  inkMuted: "#636366",
+  /** Non-text decorative cues (chevrons, disabled icons, muted glyphs) only. */
+  inkSubtle: "#8E8E93",
 
-  // Deep Harbor Teal (the single bold architectural surface & primary accent)
-  heroBg: "#0B3B3E",
-  heroSurface: "#124B4F",
-  heroBorder: "#1D5E62",
-  heroMuted: "#9EC2C4",
-  heroSub: "#CEE1E2",
-  heroPositive: "#7EE6B5",
-  heroNegative: "#FFB29E",
+  // System blue interactive tint
+  tint: "#007AFF",
+  primary: "#0066D6",
+  primaryBright: "#007AFF",
+  primarySoft: "#EBF3FF",
+  primaryBorder: "#C2DCFF",
+  primaryText: "#0066D6",
 
-  primary: "#0B3B3E",
-  primaryBright: "#1B6B70",
-  primarySoft: "#E6F0F0",
-  primaryBorder: "#B7D1D2",
-  primaryText: "#0B3B3E",
+  // Semantic statuses (AA-verified on white and paired soft surfaces)
+  danger: "#C41E24",
+  dangerMark: "#FF3B30",
+  dangerSoft: "#FEECEE",
+  dangerBorder: "#F7C5C8",
+  warning: "#9A5100",
+  warningSoft: "#FFF4E5",
+  success: "#1B7A34",
+  successMark: "#30B050",
+  successSoft: "#EAF7ED",
+  info: "#005EA8",
+  infoSoft: "#EAF3FB",
 
-  // Signal Coral for charts, savings progress, pending counts & ignore gesture
-  coral: "#E66143",
-  coralDark: "#C0472C",
-  coralSoft: "#FCEEE9",
-  coralBorder: "#F4C4B6",
-  amber: "#CE8234",
-  amberSoft: "#FBF2E6",
-
-  // Semantic statuses
-  danger: "#C03939",
-  dangerSoft: "#FDECEC",
-  warning: "#A95B16",
-  warningSoft: "#FCF2E2",
-  success: "#176E43",
-  successSoft: "#E6F4EC",
-  info: "#1A5A86",
-  infoSoft: "#E7F1F8",
   white: "#FFFFFF",
+  scrim: "rgba(0, 0, 0, 0.36)",
 } as const;
 
 export const SPACING = {
@@ -73,70 +64,83 @@ export const SPACING = {
   xxxl: 32,
 } as const;
 
-/**
- * Intentional 3-tier structural radius hierarchy (not one radius on everything):
- * `hero` (26) > `xl` primary module (20) > `lg` inset list (16) > `md` control (12) > `sm` chip (9)
- */
 export const RADIUS = {
   xs: 6,
   sm: 9,
   md: 12,
   lg: 16,
   xl: 20,
-  hero: 26,
+  card: 22,
   pill: 999,
 } as const;
 
-/** Quiet editorial depth — subtle shadows reserved strictly for elevated surfaces. */
+/** Soft offset elevation calibrated for iOS grouped surfaces. */
 export const SHADOWS = {
   card: Platform.select({
     ios: {
-      shadowColor: "#0F1D1F",
-      shadowOpacity: 0.04,
+      shadowColor: "#000000",
+      shadowOpacity: 0.05,
       shadowRadius: 12,
-      shadowOffset: { width: 0, height: 3 },
+      shadowOffset: { width: 0, height: 2 },
     },
     android: {
-      elevation: 1,
+      elevation: 2,
     },
     default: {
-      shadowColor: "#0F1D1F",
-      shadowOpacity: 0.04,
+      shadowColor: "#000000",
+      shadowOpacity: 0.05,
       shadowRadius: 14,
       shadowOffset: { width: 0, height: 3 },
     },
   }),
   elevated: Platform.select({
     ios: {
-      shadowColor: "#08292B",
-      shadowOpacity: 0.13,
-      shadowRadius: 24,
-      shadowOffset: { width: 0, height: 10 },
+      shadowColor: "#000000",
+      shadowOpacity: 0.08,
+      shadowRadius: 20,
+      shadowOffset: { width: 0, height: 6 },
     },
     android: {
       elevation: 4,
     },
     default: {
-      shadowColor: "#08292B",
-      shadowOpacity: 0.11,
-      shadowRadius: 24,
-      shadowOffset: { width: 0, height: 10 },
+      shadowColor: "#000000",
+      shadowOpacity: 0.08,
+      shadowRadius: 20,
+      shadowOffset: { width: 0, height: 6 },
+    },
+  }),
+  dock: Platform.select({
+    ios: {
+      shadowColor: "#000000",
+      shadowOpacity: 0.07,
+      shadowRadius: 10,
+      shadowOffset: { width: 0, height: 2 },
+    },
+    android: {
+      elevation: 2,
+    },
+    default: {
+      shadowColor: "#000000",
+      shadowOpacity: 0.065,
+      shadowRadius: 10,
+      shadowOffset: { width: 0, height: 2 },
     },
   }),
   pill: Platform.select({
     ios: {
-      shadowColor: "#0F1D1F",
-      shadowOpacity: 0.05,
-      shadowRadius: 5,
+      shadowColor: "#000000",
+      shadowOpacity: 0.06,
+      shadowRadius: 3,
       shadowOffset: { width: 0, height: 1 },
     },
     android: {
       elevation: 1,
     },
     default: {
-      shadowColor: "#0F1D1F",
-      shadowOpacity: 0.045,
-      shadowRadius: 6,
+      shadowColor: "#000000",
+      shadowOpacity: 0.06,
+      shadowRadius: 4,
       shadowOffset: { width: 0, height: 1 },
     },
   }),

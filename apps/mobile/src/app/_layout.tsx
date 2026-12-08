@@ -9,7 +9,7 @@ import { TransactionEditorModal } from "../components/TransactionEditorModal";
 import { TriageDeckScreen } from "../components/TriageDeckScreen";
 import { BudgetProvider, useBudget } from "../context/BudgetContext";
 import { getLocalTodayIso } from "../lib/id";
-import { COLORS } from "../theme";
+import { sortRecentTransactions } from "../lib/transactions";
 
 function RootNavigator() {
   const {
@@ -33,7 +33,10 @@ function RootNavigator() {
   const [editingTx, setEditingTx] = useState<BudgetTransaction | null>(null);
 
   const pendingItems = useMemo(
-    () => myTransactions.filter((t) => t.status === "inbox"),
+    () =>
+      sortRecentTransactions(
+        myTransactions.filter((t) => t.status === "inbox"),
+      ),
     [myTransactions],
   );
 
@@ -55,8 +58,8 @@ function RootNavigator() {
     }
   }
 
-  // First screen after sign-in (or Demo launch): Tinder-style card stack to classify
-  // pending transactions before proceeding to the Finance Dashboard home screen.
+  // Launch screen after sign-in (or Demo launch): sequential card deck starting
+  // with the most recent pending transaction before showing the budgeting tabs.
   const showTriageGate =
     !loading &&
     activeMember !== null &&
@@ -67,8 +70,6 @@ function RootNavigator() {
     return (
       <>
         <TriageDeckScreen
-          memberName={activeMember.displayName}
-          memberColor={activeMember.avatarColor || COLORS.primary}
           isDemo={mode === "demo"}
           pendingItems={pendingItems}
           categories={household.categories}

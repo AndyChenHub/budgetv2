@@ -2,6 +2,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { formatCents, type BudgetTransaction } from "@budget-app/shared";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { getCategoryVisual } from "../lib/categories";
+import { formatMerchantDisplayName } from "../lib/transactions";
 import { COLORS, RADIUS, SPACING } from "../theme";
 import { SyncBadge } from "./SyncBadge";
 
@@ -31,7 +32,8 @@ export function TransactionRow({
   const isFromSheet = item.source === "sheet_import";
   const formattedAmount = isRefund
     ? `+${formatCents(Math.abs(item.amountCents), currencyCode)}`
-    : formatCents(item.amountCents, currencyCode);
+    : `-${formatCents(item.amountCents, currencyCode)}`;
+  const displayMerchant = formatMerchantDisplayName(item.description);
   const vis = getCategoryVisual(item.categoryType);
 
   const groupedShape = grouped
@@ -53,14 +55,14 @@ export function TransactionRow({
           pressed && styles.pressed,
         ]}
         accessibilityRole="button"
-        accessibilityLabel={`Sort ${item.description} ${formattedAmount}`}
+        accessibilityLabel={`Sort ${displayMerchant} ${formattedAmount}`}
       >
         <View style={[styles.iconCircle, styles.inboxIcon]}>
           <Ionicons name="wallet-outline" size={18} color={COLORS.primary} />
         </View>
         <View style={styles.mid}>
           <Text style={styles.desc} numberOfLines={1}>
-            {item.description}
+            {displayMerchant}
           </Text>
           <Text style={styles.meta} numberOfLines={1}>
             {item.txDate}
@@ -106,14 +108,14 @@ export function TransactionRow({
           onPress={() => onEdit(item)}
           style={({ pressed }) => [styles.rowInner, pressed && styles.pressed]}
           accessibilityRole="button"
-          accessibilityLabel={`Edit ${item.description} ${formattedAmount}`}
+          accessibilityLabel={`Edit ${displayMerchant} ${formattedAmount}`}
         >
           <View style={[styles.iconCircle, { backgroundColor: COLORS.dangerSoft }]}>
             <Ionicons name={vis.icon} size={18} color={COLORS.danger} />
           </View>
           <View style={styles.mid}>
             <Text style={styles.desc} numberOfLines={1}>
-              {item.description}
+              {displayMerchant}
             </Text>
             <Text style={styles.meta} numberOfLines={1}>
               {metaParts.join(" · ")}
@@ -146,7 +148,7 @@ export function TransactionRow({
       onPress={() => onEdit(item)}
       style={({ pressed }) => [...groupedShape, pressed && styles.pressed]}
       accessibilityRole="button"
-      accessibilityLabel={`${isFromSheet ? "View" : "Edit"} ${item.description} ${formattedAmount}`}
+      accessibilityLabel={`${isFromSheet ? "View" : "Edit"} ${displayMerchant} ${formattedAmount}`}
     >
       <View style={styles.rowInner}>
         <View style={[styles.iconCircle, { backgroundColor: vis.bg }]}>
@@ -154,7 +156,7 @@ export function TransactionRow({
         </View>
         <View style={styles.mid}>
           <Text style={styles.desc} numberOfLines={1}>
-            {item.description}
+            {displayMerchant}
           </Text>
           <View style={styles.metaLine}>
             <Text style={styles.meta} numberOfLines={1}>
@@ -169,8 +171,8 @@ export function TransactionRow({
             ) : item.syncStatus === "synced" ? (
               <Ionicons
                 name="checkmark-circle"
-                size={12}
-                color={COLORS.primary}
+                size={13}
+                color={COLORS.tint}
               />
             ) : null}
           </View>
@@ -203,17 +205,12 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.surface,
     paddingHorizontal: 14,
     paddingVertical: 12,
-    borderLeftWidth: 1,
-    borderRightWidth: 1,
-    borderColor: COLORS.border,
   },
   groupedFirst: {
-    borderTopWidth: 1,
     borderTopLeftRadius: RADIUS.lg,
     borderTopRightRadius: RADIUS.lg,
   },
   groupedLast: {
-    borderBottomWidth: 1,
     borderBottomLeftRadius: RADIUS.lg,
     borderBottomRightRadius: RADIUS.lg,
     marginBottom: SPACING.xs,
@@ -232,8 +229,8 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   unsortedRow: {
-    borderLeftWidth: 3,
-    borderLeftColor: COLORS.primary,
+    backgroundColor: COLORS.primarySoft,
+    borderColor: COLORS.primaryBorder,
   },
   failedWrap: {
     gap: SPACING.sm,

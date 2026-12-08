@@ -2,7 +2,7 @@ import { Ionicons } from "@expo/vector-icons";
 import * as Clipboard from "expo-clipboard";
 import Constants from "expo-constants";
 import * as Linking from "expo-linking";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -64,6 +64,13 @@ export default function SettingsScreen() {
   } = useBudget();
 
   const [copiedField, setCopiedField] = useState<string | null>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [pullError, setPullError] = useState<string | null>(null);
@@ -121,8 +128,9 @@ export default function SettingsScreen() {
 
   async function copy(label: string, value: string) {
     await Clipboard.setStringAsync(value);
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
     setCopiedField(label);
-    setTimeout(() => setCopiedField(null), 2000);
+    copyTimerRef.current = setTimeout(() => setCopiedField(null), 2000);
   }
 
   async function handleCheckUpdates() {
@@ -155,15 +163,19 @@ export default function SettingsScreen() {
 
   return (
     <SafeAreaView style={styles.safe} edges={["top"]}>
-      <ScrollView contentContainerStyle={styles.content}>
-        <View style={styles.titleRow}>
-          <Text style={styles.title}>Settings</Text>
-          <View style={styles.modePill}>
-            <Text style={styles.modePillText}>
-              {mode === "demo" ? "Demo" : "Live"}
-            </Text>
-          </View>
+      <View style={styles.titleRow}>
+        <Text style={styles.title}>Settings</Text>
+        <View style={styles.modePill}>
+          <Text style={styles.modePillText}>
+            {mode === "demo" ? "Demo" : "Live"}
+          </Text>
         </View>
+      </View>
+
+      <ScrollView
+        contentContainerStyle={styles.content}
+        showsVerticalScrollIndicator={false}
+      >
 
         {mode === "supabase" ? (
           <View style={styles.card}>
@@ -647,7 +659,8 @@ export default function SettingsScreen() {
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: COLORS.bg },
   content: {
-    padding: SPACING.lg,
+    paddingHorizontal: SPACING.lg,
+    paddingTop: 6,
     gap: SPACING.lg,
     paddingBottom: 44,
     maxWidth: 680,
@@ -658,19 +671,26 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
+    paddingHorizontal: SPACING.lg,
+    paddingTop: SPACING.xs + 2,
+    paddingBottom: SPACING.xs,
     gap: SPACING.sm,
+    maxWidth: 680,
+    width: "100%",
+    alignSelf: "center",
+    minHeight: 48,
   },
   title: {
-    fontSize: 26,
-    fontWeight: "600",
+    fontSize: 30,
+    fontWeight: "700",
     color: COLORS.ink,
-    letterSpacing: -0.6,
+    letterSpacing: -0.7,
   },
   modePill: {
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: RADIUS.pill,
-    backgroundColor: COLORS.surfaceSubtle,
+    backgroundColor: COLORS.border,
   },
   modePillText: {
     fontSize: 11.5,
@@ -679,17 +699,16 @@ const styles = StyleSheet.create({
   },
   card: {
     backgroundColor: COLORS.surface,
-    borderRadius: RADIUS.lg,
+    borderRadius: RADIUS.xl,
     padding: SPACING.lg,
-    borderWidth: 1,
-    borderColor: COLORS.divider,
-    gap: SPACING.sm,
+    gap: SPACING.sm + 2,
+    ...SHADOWS.card,
   },
   cardTitle: {
-    fontSize: 15.5,
+    fontSize: 16.5,
     fontWeight: "600",
     color: COLORS.ink,
-    letterSpacing: -0.2,
+    letterSpacing: -0.25,
   },
   cardSub: { fontSize: 13, color: COLORS.inkSecondary, lineHeight: 19 },
   updateHeaderRow: {
@@ -805,11 +824,9 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     gap: 6,
-    borderWidth: 1,
-    borderColor: COLORS.dangerSoft,
     backgroundColor: COLORS.dangerSoft,
     borderRadius: RADIUS.md,
-    paddingVertical: 10,
+    minHeight: 46,
     marginTop: SPACING.xs,
   },
   signOutBtnText: { color: COLORS.danger, fontSize: 14, fontWeight: "700" },
@@ -860,25 +877,24 @@ const styles = StyleSheet.create({
   actionBtn: {
     backgroundColor: COLORS.primary,
     borderRadius: RADIUS.md,
-    paddingVertical: 12,
+    minHeight: 46,
+    justifyContent: "center",
     alignItems: "center",
     marginTop: SPACING.xs,
   },
-  actionBtnDisabled: { opacity: 0.7 },
-  actionBtnText: { color: COLORS.white, fontWeight: "700", fontSize: 14 },
-  codeInline: { fontWeight: "700", color: COLORS.ink },
+  actionBtnDisabled: { opacity: 0.65 },
+  actionBtnText: { color: COLORS.white, fontWeight: "600", fontSize: 15 },
+  codeInline: { fontWeight: "600", color: COLORS.ink },
   copyBox: {
-    backgroundColor: COLORS.surfaceSubtle,
+    backgroundColor: COLORS.bg,
     borderRadius: RADIUS.md,
     padding: SPACING.md,
     gap: 4,
   },
   copyLabel: {
-    fontSize: 11,
-    fontWeight: "700",
+    fontSize: 12,
+    fontWeight: "600",
     color: COLORS.primaryText,
-    textTransform: "uppercase",
-    letterSpacing: 0.4,
   },
   mono: { fontSize: 12, color: COLORS.ink },
   footnote: { fontSize: 12, color: COLORS.inkMuted, lineHeight: 17 },

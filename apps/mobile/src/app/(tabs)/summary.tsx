@@ -29,7 +29,6 @@ import {
   computeMonthOverMonthDelta,
   computeMonthlySummary,
   computeMonthlyTrend,
-  formatMonthLabel,
   formatMonthShortLabel,
   getAvailableMonths,
 } from "../../lib/summary";
@@ -49,6 +48,7 @@ export default function SummaryScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ month?: string }>();
   const {
+    mode,
     household,
     members,
     activeMember,
@@ -253,12 +253,48 @@ export default function SummaryScreen() {
         Math.round((summary.totalCents / summary.totalBudgetCents) * 100),
       )
     : 0;
-  const overallFillColor = overallOver ? COLORS.heroNegative : COLORS.coral;
+  const overallFillColor = overallOver ? COLORS.dangerMark : COLORS.tint;
 
   return (
     <SafeAreaView style={styles.safe} edges={["top"]}>
+      <View style={styles.topHeader}>
+        <View style={styles.titleCluster}>
+          <Text style={styles.title}>Summary</Text>
+          {mode === "demo" ? (
+            <View style={styles.demoTag}>
+              <Text style={styles.demoTagText}>Demo</Text>
+            </View>
+          ) : null}
+        </View>
+        <Pressable
+          onPress={() => void handlePullSheets()}
+          disabled={pullingSheets}
+          hitSlop={4}
+          style={({ pressed }) => [
+            styles.syncPill,
+            pressed && styles.syncPillPressed,
+          ]}
+          accessibilityRole="button"
+          accessibilityLabel="Pull historical data from Google Sheets"
+        >
+          {pullingSheets ? (
+            <ActivityIndicator size="small" color={COLORS.primary} />
+          ) : (
+            <Ionicons
+              name="cloud-download-outline"
+              size={15}
+              color={COLORS.primaryText}
+            />
+          )}
+          <Text style={styles.syncPillText}>
+            {pullingSheets ? "Syncing…" : "Pull sheets"}
+          </Text>
+        </Pressable>
+      </View>
+
       <ScrollView
         contentContainerStyle={styles.content}
+        showsVerticalScrollIndicator={false}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -267,32 +303,6 @@ export default function SummaryScreen() {
           />
         }
       >
-        <View style={styles.topHeader}>
-          <Text style={styles.title}>Summary</Text>
-          <Pressable
-            onPress={() => void handlePullSheets()}
-            disabled={pullingSheets}
-            style={({ pressed }) => [
-              styles.syncPill,
-              pressed && styles.syncPillPressed,
-            ]}
-            accessibilityRole="button"
-            accessibilityLabel="Pull historical data from Google Sheets"
-          >
-            {pullingSheets ? (
-              <ActivityIndicator size="small" color={COLORS.primary} />
-            ) : (
-              <Ionicons
-                name="cloud-download-outline"
-                size={15}
-                color={COLORS.primaryText}
-              />
-            )}
-            <Text style={styles.syncPillText}>
-              {pullingSheets ? "Syncing…" : "Pull sheets"}
-            </Text>
-          </Pressable>
-        </View>
 
         {toast ? (
           <View
@@ -330,6 +340,7 @@ export default function SummaryScreen() {
         <View style={styles.segmented} accessibilityRole="tablist">
           <Pressable
             onPress={() => setMemberScope("all")}
+            hitSlop={{ top: 3, bottom: 3 }}
             style={[
               styles.segBtn,
               memberScope === "all" && styles.segBtnActive,
@@ -353,6 +364,7 @@ export default function SummaryScreen() {
               <Pressable
                 key={m.id}
                 onPress={() => setMemberScope(m.id)}
+                hitSlop={{ top: 3, bottom: 3 }}
                 style={[styles.segBtn, active && styles.segBtnActive]}
                 accessibilityRole="tab"
                 aria-selected={active}
@@ -385,14 +397,14 @@ export default function SummaryScreen() {
             <View style={styles.pendingLeft}>
               <View style={styles.pendingDot} />
               <Text style={styles.pendingText}>
-                {myUnsortedCount} pending card
-                {myUnsortedCount === 1 ? "" : "s"} waiting to classify
+                Your {myUnsortedCount} pending transaction
+                {myUnsortedCount === 1 ? "" : "s"} to sort
               </Text>
             </View>
             <Ionicons
-              name="arrow-forward"
+              name="chevron-forward"
               size={15}
-              color={COLORS.coral}
+              color={COLORS.primaryText}
             />
           </Pressable>
         ) : null}
@@ -400,7 +412,7 @@ export default function SummaryScreen() {
         <View style={styles.heroCard}>
           <View style={styles.heroTopRow}>
             <Text style={styles.heroLabel}>
-              {scopedMember ? scopedMember.displayName : "Household"} spend
+              {scopedMember ? `${scopedMember.displayName}'s Spend` : "Household Spend"}
             </Text>
             {momDelta && prevMonthKey ? (
               <View
@@ -424,10 +436,10 @@ export default function SummaryScreen() {
                   size={12}
                   color={
                     momDelta.direction === "down"
-                      ? COLORS.heroPositive
+                      ? COLORS.success
                       : momDelta.direction === "up"
-                        ? COLORS.heroNegative
-                        : COLORS.heroSub
+                        ? COLORS.danger
+                        : COLORS.inkSecondary
                   }
                 />
                 <Text
@@ -814,16 +826,19 @@ export default function SummaryScreen() {
               Monthly budget cap ({household.currencyCode}). Enter 0 for no cap.
             </Text>
             {budgetError ? (
-              <Text style={styles.modalError}>{budgetError}</Text>
+              <Text style={styles.modalError} accessibilityRole="alert">
+                {budgetError}
+              </Text>
             ) : null}
             <TextInput
               value={budgetInput}
               onChangeText={setBudgetInput}
               keyboardType="decimal-pad"
               placeholder="0.00"
-              placeholderTextColor={COLORS.inkSubtle}
+              placeholderTextColor={COLORS.inkMuted}
               style={styles.modalInput}
               autoFocus
+              accessibilityLabel={`Monthly budget cap in ${household.currencyCode}`}
             />
             <View style={styles.modalActions}>
               <Pressable
@@ -854,9 +869,10 @@ export default function SummaryScreen() {
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: COLORS.bg },
   content: {
-    padding: SPACING.lg,
-    gap: SPACING.md + 2,
-    paddingBottom: 44,
+    paddingHorizontal: SPACING.lg,
+    paddingTop: 2,
+    gap: SPACING.md,
+    paddingBottom: 36,
     maxWidth: 680,
     width: "100%",
     alignSelf: "center",
@@ -865,29 +881,52 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
+    paddingHorizontal: SPACING.lg,
+    paddingTop: SPACING.xs + 2,
+    paddingBottom: SPACING.xs,
     gap: SPACING.md,
+    maxWidth: 680,
+    width: "100%",
+    alignSelf: "center",
+    minHeight: 48,
+  },
+  titleCluster: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    flexShrink: 1,
   },
   title: {
-    fontSize: 26,
-    fontWeight: "600",
+    fontSize: 30,
+    fontWeight: "700",
     color: COLORS.ink,
-    letterSpacing: -0.6,
+    letterSpacing: -0.7,
+  },
+  demoTag: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: RADIUS.pill,
+    backgroundColor: COLORS.border,
+  },
+  demoTagText: {
+    fontSize: 11,
+    fontWeight: "600",
+    color: COLORS.inkSecondary,
   },
   syncPill: {
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
-    backgroundColor: COLORS.primarySoft,
-    borderWidth: 1,
-    borderColor: COLORS.primaryBorder,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
+    backgroundColor: COLORS.surface,
+    paddingHorizontal: 13,
+    minHeight: 36,
     borderRadius: RADIUS.pill,
+    ...SHADOWS.pill,
   },
-  syncPillPressed: { opacity: 0.8 },
+  syncPillPressed: { backgroundColor: COLORS.surfaceSubtle },
   syncPillText: {
-    fontSize: 12,
-    fontWeight: "700",
+    fontSize: 13,
+    fontWeight: "600",
     color: COLORS.primaryText,
   },
   toast: {
@@ -915,6 +954,7 @@ const styles = StyleSheet.create({
   },
   segBtn: {
     flex: 1,
+    minHeight: 38,
     paddingVertical: 8,
     alignItems: "center",
     justifyContent: "center",
@@ -940,38 +980,38 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    backgroundColor: COLORS.coralSoft,
-    borderWidth: 1,
-    borderColor: COLORS.coralBorder,
-    paddingHorizontal: 14,
-    paddingVertical: 11,
-    borderRadius: RADIUS.md,
+    backgroundColor: COLORS.surface,
+    paddingHorizontal: 15,
+    paddingVertical: 12,
+    minHeight: 46,
+    borderRadius: RADIUS.lg,
     gap: SPACING.sm,
+    ...SHADOWS.card,
   },
   pendingLeft: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 8,
+    gap: 9,
     flex: 1,
   },
   pendingDot: {
-    width: 7,
-    height: 7,
-    borderRadius: 3.5,
-    backgroundColor: COLORS.coral,
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: COLORS.tint,
   },
   pendingText: {
-    fontSize: 13,
-    fontWeight: "700",
-    color: COLORS.coralDark,
+    fontSize: 14,
+    fontWeight: "500",
+    color: COLORS.inkPrimary,
     flex: 1,
   },
   heroCard: {
-    backgroundColor: COLORS.heroBg,
-    borderRadius: RADIUS.hero,
+    backgroundColor: COLORS.surface,
+    borderRadius: RADIUS.card,
     padding: SPACING.xl,
     gap: 6,
-    ...SHADOWS.elevated,
+    ...SHADOWS.card,
   },
   heroTopRow: {
     flexDirection: "row",
@@ -981,46 +1021,46 @@ const styles = StyleSheet.create({
     flexWrap: "wrap",
   },
   heroLabel: {
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: "500",
-    color: COLORS.heroMuted,
+    color: COLORS.inkMuted,
   },
   deltaPill: {
     flexDirection: "row",
     alignItems: "center",
     gap: 4,
     paddingHorizontal: 9,
-    paddingVertical: 3.5,
+    paddingVertical: 4,
     borderRadius: RADIUS.pill,
   },
-  deltaDown: { backgroundColor: "rgba(126, 230, 181, 0.14)" },
-  deltaUp: { backgroundColor: "rgba(255, 178, 158, 0.14)" },
-  deltaFlat: { backgroundColor: COLORS.heroSurface },
+  deltaDown: { backgroundColor: COLORS.successSoft },
+  deltaUp: { backgroundColor: COLORS.dangerSoft },
+  deltaFlat: { backgroundColor: COLORS.surfaceSubtle },
   deltaText: {
-    fontSize: 11,
+    fontSize: 11.5,
     fontWeight: "600",
     fontVariant: ["tabular-nums"],
   },
-  deltaFlatText: { color: COLORS.heroSub },
+  deltaFlatText: { color: COLORS.inkSecondary },
   heroValue: {
-    fontSize: 38,
-    fontWeight: "600",
-    color: COLORS.white,
-    letterSpacing: -1.35,
+    fontSize: 40,
+    fontWeight: "700",
+    color: COLORS.ink,
+    letterSpacing: -1.4,
     fontVariant: ["tabular-nums"],
     marginTop: 2,
   },
   heroCents: {
-    fontSize: 23,
+    fontSize: 24,
     fontWeight: "500",
-    color: "rgba(255, 255, 255, 0.64)",
+    color: COLORS.inkMuted,
     letterSpacing: -0.4,
   },
-  heroSub: { fontSize: 13, color: COLORS.heroSub },
+  heroSub: { fontSize: 13, color: COLORS.inkMuted },
   heroTrack: {
     height: 7,
     borderRadius: 3.5,
-    backgroundColor: COLORS.heroSurface,
+    backgroundColor: COLORS.surfaceSubtle,
     overflow: "hidden",
     marginTop: SPACING.md,
   },
@@ -1033,38 +1073,36 @@ const styles = StyleSheet.create({
     alignItems: "center",
     marginTop: SPACING.md,
     paddingTop: SPACING.md,
-    borderTopWidth: 1,
-    borderTopColor: COLORS.heroBorder,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: COLORS.divider,
   },
   heroStat: { flex: 1, gap: 2 },
   heroStatDivider: {
-    width: 1,
+    width: StyleSheet.hairlineWidth,
     height: 28,
-    backgroundColor: COLORS.heroBorder,
+    backgroundColor: COLORS.divider,
     marginHorizontal: SPACING.sm,
   },
   heroStatLabel: {
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: "400",
-    color: COLORS.heroMuted,
+    color: COLORS.inkMuted,
   },
   heroStatValue: {
     fontSize: 15,
-    fontWeight: "700",
-    color: COLORS.white,
+    fontWeight: "600",
+    color: COLORS.inkPrimary,
     fontVariant: ["tabular-nums"],
   },
-  heroUnder: { color: COLORS.heroPositive },
-  heroOver: { color: COLORS.heroNegative },
+  heroUnder: { color: COLORS.success },
+  heroOver: { color: COLORS.danger },
   historyPrompt: {
     flexDirection: "row",
     alignItems: "center",
     gap: SPACING.md,
     backgroundColor: COLORS.surface,
-    borderRadius: RADIUS.lg,
+    borderRadius: RADIUS.xl,
     padding: SPACING.lg,
-    borderWidth: 1,
-    borderColor: COLORS.border,
     ...SHADOWS.card,
   },
   historyPromptIcon: {
@@ -1080,10 +1118,8 @@ const styles = StyleSheet.create({
   historyPromptSub: { fontSize: 12, color: COLORS.inkMuted, lineHeight: 17 },
   section: {
     backgroundColor: COLORS.surface,
-    borderRadius: RADIUS.lg,
+    borderRadius: RADIUS.xl,
     padding: SPACING.lg,
-    borderWidth: 1,
-    borderColor: COLORS.border,
     gap: SPACING.md,
     ...SHADOWS.card,
   },
@@ -1203,7 +1239,7 @@ const styles = StyleSheet.create({
   },
   modalBackdrop: {
     flex: 1,
-    backgroundColor: "rgba(13, 27, 42, 0.48)",
+    backgroundColor: COLORS.scrim,
     alignItems: "center",
     justifyContent: "center",
     padding: SPACING.xl,
@@ -1239,19 +1275,21 @@ const styles = StyleSheet.create({
   },
   modalCancelBtn: {
     paddingHorizontal: 16,
-    paddingVertical: 10,
+    minHeight: 44,
+    justifyContent: "center",
     borderRadius: RADIUS.md,
   },
   modalCancelText: {
-    fontSize: 14,
-    fontWeight: "600",
+    fontSize: 15,
+    fontWeight: "500",
     color: COLORS.inkSecondary,
   },
   modalSaveBtn: {
     backgroundColor: COLORS.primary,
     paddingHorizontal: 20,
-    paddingVertical: 10,
+    minHeight: 44,
+    justifyContent: "center",
     borderRadius: RADIUS.md,
   },
-  modalSaveText: { fontSize: 14, fontWeight: "700", color: COLORS.white },
+  modalSaveText: { fontSize: 15, fontWeight: "600", color: COLORS.white },
 });

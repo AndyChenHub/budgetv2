@@ -2,13 +2,15 @@ import { Ionicons } from "@expo/vector-icons";
 import { formatCents, type BudgetTransaction } from "@budget-app/shared";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  AccessibilityInfo,
   ActivityIndicator,
   Animated,
-  Dimensions,
+  Easing,
   PanResponder,
   Pressable,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -16,19 +18,15 @@ import {
   getCategoryVisual,
   suggestCategoryForMerchant,
 } from "../lib/categories";
-import { formatFriendlyDateLabel } from "../lib/transactions";
 import {
-  COLORS,
-  RADIUS,
-  SHADOWS,
-  SPACING,
-  splitFormattedCurrency,
-} from "../theme";
+  formatMerchantDisplayName,
+  formatRecentTransactionTimestamp,
+} from "../lib/transactions";
+import { COLORS, RADIUS, SHADOWS, SPACING } from "../theme";
 
 interface TriageDeckScreenProps {
-  memberName: string;
-  memberColor: string;
   isDemo: boolean;
+  /** Pending inbox transactions already sorted newest-first. */
   pendingItems: ReadonlyArray<BudgetTransaction>;
   categories: ReadonlyArray<string>;
   currencyCode: string;
@@ -42,21 +40,19 @@ interface TriageDeckScreenProps {
   onSimulateTap?: (() => Promise<void>) | null;
 }
 
-const SWIPE_THRESHOLD = 90;
-const SCREEN_W = Math.min(Dimensions.get("window").width || 390, 480);
+const SWIPE_THRESHOLD = 88;
+const FLY_OUT_MS = 185;
 
 /**
- * Full-screen Tinder-style transaction card stack shown before the finance
- * dashboard whenever pending transactions are waiting to be classified.
+ * Full-screen sequential transaction card deck presented on launch whenever
+ * pending inbox items are waiting to be categorized (ordered newest-first).
  *
- * - Swipe right (or tap ✓): approves & syncs with the active/suggested category.
- * - Swipe left (or tap ✕): ignores/dismisses the pending transaction.
- * - Tap any of the 8 category chips: flies the card right and classifies in 1 tap.
- * - Tap ✎: opens full edit sheet (amount, description, date, refund flag).
+ * - Tap any of the 8 category chips to classify and advance in one tap.
+ * - Swipe right (or tap checkmark) to log under the suggested category.
+ * - Swipe left (or tap close) to dismiss/ignore the pending tap.
+ * - Tap edit to adjust amount, merchant, date, or refund flag.
  */
 export function TriageDeckScreen({
-  memberName,
-  memberColor,
   isDemo,
   pendingItems,
   categories,
@@ -70,7 +66,12 @@ export function TriageDeckScreen({
   onProceedToHome,
   onSimulateTap,
 }: TriageDeckScreenProps) {
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  const screenW = Math.min(windowWidth || 390, 440);
+  const compactHeight = windowHeight > 0 && windowHeight < 720;
+
   const [busy, setBusy] = useState(false);
+  const [reduceMotion, setReduceMotion] = useState(false);
   const [activeStamp, setActiveStamp] = useState<{
     kind: "approve" | "ignore";
     label: string;
@@ -78,6 +79,7 @@ export function TriageDeckScreen({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const pan = useRef(new Animated.ValueXY()).current;
+  const progressAnim = useRef(new Animated.Value(0)).current;
   const topCard = pendingItems[0] ?? null;
   const secondCard = pendingItems[1] ?? null;
   const thirdCard = pendingItems[2] ?? null;
@@ -94,60 +96,115 @@ export function TriageDeckScreen({
   const mountedRef = useRef(true);
   useEffect(() => {
     mountedRef.current = true;
+    void AccessibilityInfo.isReduceMotionEnabled()
+      .then((enabled) => {
+        if (mountedRef.current) setReduceMotion(Boolean(enabled));
+      })
+      .catch(() => undefined);
+    const sub = AccessibilityInfo.addEventListener?.(
+      "reduceMotionChanged",
+      (enabled) => {
+        if (mountedRef.current) setReduceMotion(Boolean(enabled));
+      },
+    );
     return () => {
       mountedRef.current = false;
       pan.stopAnimation();
+      progressAnim.stopAnimation();
+      sub?.remove?.();
     };
-  }, [pan]);
+  }, [pan, progressAnim]);
 
-  // Reset card position whenever the top transaction changes.
   useEffect(() => {
     pan.setValue({ x: 0, y: 0 });
     setActiveStamp(null);
     setErrorMsg(null);
   }, [topCard?.id, pan]);
 
+  const totalSessionDeck = Math.max(
+    1,
+    classifiedThisSession + pendingItems.length,
+  );
+  const currentCardNumber = topCard
+    ? classifiedThisSession + 1
+    : totalSessionDeck;
+  const targetProgress = topCard
+    ? Math.min(1, currentCardNumber / totalSessionDeck)
+    : 1;
+
+  useEffect(() => {
+    if (reduceMotion) {
+      progressAnim.setValue(targetProgress);
+      return;
+    }
+    Animated.timing(progressAnim, {
+      toValue: targetProgress,
+      duration: 210,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: false,
+    }).start();
+  }, [targetProgress, reduceMotion, progressAnim]);
+
   const busyRef = useRef(busy);
-  busyRef.current = busy;
   const topCardRef = useRef(topCard);
   topCardRef.current = topCard;
+  const dragCardIdRef = useRef<string | null>(null);
   const suggestedRef = useRef(suggestedCategory);
   suggestedRef.current = suggestedCategory;
+  const screenWRef = useRef(screenW);
+  screenWRef.current = screenW;
+  const reduceMotionRef = useRef(reduceMotion);
+  reduceMotionRef.current = reduceMotion;
 
   const flyAndApprove = useCallback(
     async (category: string) => {
       const tx = topCardRef.current;
       if (!tx || busyRef.current) return;
+      busyRef.current = true;
       const vis = getCategoryVisual(category);
       setBusy(true);
       setErrorMsg(null);
-      setActiveStamp({ kind: "approve", label: vis.label });
+      setActiveStamp({ kind: "approve", label: vis.shortLabel });
 
-      await new Promise<void>((resolve) => {
-        Animated.timing(pan, {
-          toValue: { x: SCREEN_W * 1.25, y: 24 },
-          duration: 185,
-          useNativeDriver: false,
-        }).start(() => resolve());
-      });
+      if (!reduceMotionRef.current) {
+        await new Promise<void>((resolve) => {
+          Animated.timing(pan, {
+            toValue: { x: screenWRef.current * 1.25, y: 18 },
+            duration: FLY_OUT_MS,
+            easing: Easing.out(Easing.cubic),
+            useNativeDriver: false,
+          }).start(() => resolve());
+        });
+      }
 
-      if (!mountedRef.current) return;
+      if (!mountedRef.current) {
+        busyRef.current = false;
+        return;
+      }
       try {
         await onApprove(tx, category);
       } catch (err) {
         if (!mountedRef.current) return;
         if (topCardRef.current?.id === tx.id) {
-          Animated.spring(pan, {
-            toValue: { x: 0, y: 0 },
-            useNativeDriver: false,
-            friction: 7,
-          }).start();
+          if (reduceMotionRef.current) {
+            pan.setValue({ x: 0, y: 0 });
+          } else {
+            Animated.spring(pan, {
+              toValue: { x: 0, y: 0 },
+              useNativeDriver: false,
+              friction: 8,
+              tension: 80,
+            }).start();
+          }
           setActiveStamp(null);
           setErrorMsg(
-            err instanceof Error ? err.message : "Could not classify transaction.",
+            err instanceof Error
+              ? err.message
+              : "Could not categorize transaction. Try again.",
           );
         }
       } finally {
+        busyRef.current = false;
         if (mountedRef.current) {
           setBusy(false);
         }
@@ -159,35 +216,50 @@ export function TriageDeckScreen({
   const flyAndDismiss = useCallback(async () => {
     const tx = topCardRef.current;
     if (!tx || busyRef.current) return;
+    busyRef.current = true;
     setBusy(true);
     setErrorMsg(null);
     setActiveStamp({ kind: "ignore", label: "Ignored" });
 
-    await new Promise<void>((resolve) => {
-      Animated.timing(pan, {
-        toValue: { x: -SCREEN_W * 1.25, y: 24 },
-        duration: 185,
-        useNativeDriver: false,
-      }).start(() => resolve());
-    });
+    if (!reduceMotionRef.current) {
+      await new Promise<void>((resolve) => {
+        Animated.timing(pan, {
+          toValue: { x: -screenWRef.current * 1.25, y: 18 },
+          duration: FLY_OUT_MS,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: false,
+        }).start(() => resolve());
+      });
+    }
 
-    if (!mountedRef.current) return;
+    if (!mountedRef.current) {
+      busyRef.current = false;
+      return;
+    }
     try {
       await onDismiss(tx);
     } catch (err) {
       if (!mountedRef.current) return;
       if (topCardRef.current?.id === tx.id) {
-        Animated.spring(pan, {
-          toValue: { x: 0, y: 0 },
-          useNativeDriver: false,
-          friction: 7,
-        }).start();
+        if (reduceMotionRef.current) {
+          pan.setValue({ x: 0, y: 0 });
+        } else {
+          Animated.spring(pan, {
+            toValue: { x: 0, y: 0 },
+            useNativeDriver: false,
+            friction: 8,
+            tension: 80,
+          }).start();
+        }
         setActiveStamp(null);
         setErrorMsg(
-          err instanceof Error ? err.message : "Could not ignore transaction.",
+          err instanceof Error
+            ? err.message
+            : "Could not ignore transaction. Try again.",
         );
       }
     } finally {
+      busyRef.current = false;
       if (mountedRef.current) {
         setBusy(false);
       }
@@ -207,134 +279,169 @@ export function TriageDeckScreen({
           topCardRef.current !== null &&
           Math.abs(g.dx) > 10 &&
           Math.abs(g.dx) > Math.abs(g.dy),
+        onPanResponderGrant: () => {
+          dragCardIdRef.current = topCardRef.current?.id ?? null;
+        },
         onPanResponderMove: (_, g) => {
-          pan.setValue({ x: g.dx, y: g.dy * 0.25 });
+          pan.setValue({ x: g.dx, y: g.dy * 0.2 });
         },
         onPanResponderRelease: (_, g) => {
+          const sameCard =
+            dragCardIdRef.current !== null &&
+            topCardRef.current?.id === dragCardIdRef.current;
+          dragCardIdRef.current = null;
+          if (!sameCard) {
+            pan.setValue({ x: 0, y: 0 });
+            return;
+          }
           if (g.dx > SWIPE_THRESHOLD) {
             void flyAndApproveRef.current(suggestedRef.current);
           } else if (g.dx < -SWIPE_THRESHOLD) {
             void flyAndDismissRef.current();
+          } else if (reduceMotionRef.current) {
+            pan.setValue({ x: 0, y: 0 });
           } else {
             Animated.spring(pan, {
               toValue: { x: 0, y: 0 },
-              friction: 6,
-              tension: 70,
+              friction: 7,
+              tension: 76,
               useNativeDriver: false,
             }).start();
           }
         },
         onPanResponderTerminate: () => {
-          Animated.spring(pan, {
-            toValue: { x: 0, y: 0 },
-            friction: 6,
-            useNativeDriver: false,
-          }).start();
+          dragCardIdRef.current = null;
+          if (reduceMotionRef.current) {
+            pan.setValue({ x: 0, y: 0 });
+          } else {
+            Animated.spring(pan, {
+              toValue: { x: 0, y: 0 },
+              friction: 7,
+              useNativeDriver: false,
+            }).start();
+          }
         },
       }),
     [pan],
   );
 
   const rotate = pan.x.interpolate({
-    inputRange: [-SCREEN_W, 0, SCREEN_W],
-    outputRange: ["-14deg", "0deg", "14deg"],
+    inputRange: [-screenW, 0, screenW],
+    outputRange: ["-11deg", "0deg", "11deg"],
     extrapolate: "clamp",
   });
   const rightStampOpacity = pan.x.interpolate({
-    inputRange: [20, SWIPE_THRESHOLD],
+    inputRange: [24, SWIPE_THRESHOLD],
     outputRange: [0, 1],
     extrapolate: "clamp",
   });
   const leftStampOpacity = pan.x.interpolate({
-    inputRange: [-SWIPE_THRESHOLD, -20],
+    inputRange: [-SWIPE_THRESHOLD, -24],
     outputRange: [1, 0],
     extrapolate: "clamp",
   });
-  const nextCardScale = pan.x.interpolate({
-    inputRange: [-SCREEN_W * 0.7, 0, SCREEN_W * 0.7],
-    outputRange: [1, 0.945, 1],
+  // Scale horizontally only so vertical translateY produces a clean, honest 14pt peek below frontCard.
+  const nextCardScaleX = pan.x.interpolate({
+    inputRange: [-screenW * 0.65, 0, screenW * 0.65],
+    outputRange: [1, 0.935, 1],
     extrapolate: "clamp",
   });
   const nextCardTranslateY = pan.x.interpolate({
-    inputRange: [-SCREEN_W * 0.7, 0, SCREEN_W * 0.7],
-    outputRange: [0, 15, 0],
+    inputRange: [-screenW * 0.65, 0, screenW * 0.65],
+    outputRange: [0, 14, 0],
     extrapolate: "clamp",
   });
+  const nextCardOpacity = pan.x.interpolate({
+    inputRange: [-screenW * 0.65, 0, screenW * 0.65],
+    outputRange: [1, 0.82, 1],
+    extrapolate: "clamp",
+  });
+  const progressWidth = progressAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: ["0%", "100%"],
+  });
 
-  const totalSessionDeck = Math.max(
-    1,
-    classifiedThisSession + pendingItems.length,
-  );
-  const progressPct = Math.min(
-    100,
-    Math.round((classifiedThisSession / totalSessionDeck) * 100),
-  );
-  const initial = (memberName || "B").slice(0, 1).toUpperCase();
+  // Chunk categories into explicit 4-column rows so wrapping stays symmetric.
+  const categoryRows = useMemo(() => {
+    const rows: string[][] = [];
+    for (let i = 0; i < categories.length; i += 4) {
+      rows.push(categories.slice(i, i + 4));
+    }
+    return rows;
+  }, [categories]);
 
-  // Completion celebration screen right after finishing the last pending card!
+  // Completion confirmation once the final pending card finishes.
   if (!topCard) {
     return (
       <SafeAreaView style={styles.safe}>
         <View style={styles.container}>
-          <View style={styles.topBar}>
-            <View style={styles.brandLeft}>
-              <View style={[styles.avatar, { backgroundColor: memberColor }]}>
-                <Text style={styles.avatarText}>{initial}</Text>
-              </View>
-              <View style={styles.headingInline}>
-                <Text style={styles.heading}>All caught up</Text>
+          <View style={styles.topSection}>
+            <View style={styles.topBar}>
+              <View style={styles.titleCluster}>
+                <Text style={styles.title}>All sorted</Text>
                 {isDemo ? (
                   <View style={styles.demoTag}>
                     <Text style={styles.demoTagText}>Demo</Text>
                   </View>
                 ) : null}
               </View>
+              <Pressable
+                onPress={onProceedToHome}
+                style={({ pressed }) => [
+                  styles.skipBtn,
+                  pressed && styles.pressedFade,
+                ]}
+                accessibilityRole="button"
+                accessibilityLabel="Done and open Home"
+              >
+                <Text style={styles.skipText}>Done</Text>
+              </Pressable>
+            </View>
+            <View style={styles.progressTrack}>
+              <View style={[styles.progressFill, { width: "100%" }]} />
             </View>
           </View>
 
-          <View style={styles.doneCard}>
-            <View style={styles.doneBadgeOuter}>
-              <View style={styles.doneBadgeInner}>
-                <Ionicons name="checkmark" size={32} color={COLORS.white} />
+          <View style={styles.doneWrap}>
+            <View style={styles.doneCard}>
+              <View style={styles.doneIconCircle}>
+                <Ionicons name="checkmark" size={28} color={COLORS.white} />
               </View>
-            </View>
-            <Text style={styles.doneTitle}>Deck cleared</Text>
-            <Text style={styles.doneBody}>
-              {classifiedThisSession > 0
-                ? `${classifiedThisSession} transaction${classifiedThisSession === 1 ? "" : "s"} (${formatCents(classifiedTotalCents, currencyCode)}) logged and queued for Google Sheets.`
-                : "No pending transactions waiting to sort."}
-            </Text>
+              <Text style={styles.doneTitle}>All caught up</Text>
+              <Text style={styles.doneBody}>
+                {classifiedThisSession > 0
+                  ? `${classifiedThisSession} transaction${classifiedThisSession === 1 ? "" : "s"} (${formatCents(classifiedTotalCents, currencyCode)}) categorized and queued for Google Sheets.`
+                  : "No pending transactions waiting to sort."}
+              </Text>
 
-            <View style={styles.doneTrack}>
-              <View style={[styles.doneFill, { width: "100%" }]} />
-            </View>
-
-            <Pressable
-              onPress={onProceedToHome}
-              style={({ pressed }) => [
-                styles.proceedBtn,
-                pressed && styles.pressedOpacity,
-              ]}
-              accessibilityRole="button"
-              accessibilityLabel="Continue to finance dashboard"
-            >
-              <Text style={styles.proceedBtnText}>Open dashboard</Text>
-            </Pressable>
-
-            {onSimulateTap ? (
               <Pressable
-                onPress={() => void onSimulateTap()}
-                style={styles.demoMoreBtn}
+                onPress={onProceedToHome}
+                style={({ pressed }) => [
+                  styles.donePrimaryBtn,
+                  pressed && styles.pressedFade,
+                ]}
                 accessibilityRole="button"
+                accessibilityLabel="Continue to budgeting dashboard"
               >
-                <Ionicons
-                  name="add-circle-outline"
-                  size={15}
-                  color={COLORS.primary}
-                />
-                <Text style={styles.demoMoreText}>Simulate another card</Text>
+                <Text style={styles.donePrimaryText}>Open Home</Text>
               </Pressable>
-            ) : null}
+
+              {onSimulateTap ? (
+                <Pressable
+                  onPress={() => void onSimulateTap()}
+                  style={({ pressed }) => [
+                    styles.doneSecondaryBtn,
+                    pressed && styles.pressedFade,
+                  ]}
+                  accessibilityRole="button"
+                  accessibilityLabel="Simulate another Apple Pay transaction"
+                >
+                  <Text style={styles.doneSecondaryText}>
+                    Simulate another tap
+                  </Text>
+                </Pressable>
+              ) : null}
+            </View>
           </View>
         </View>
       </SafeAreaView>
@@ -345,68 +452,72 @@ export function TriageDeckScreen({
   const formattedAmt = isRefund
     ? `+${formatCents(Math.abs(topCard.amountCents), currencyCode)}`
     : formatCents(topCard.amountCents, currencyCode);
-  const amtParts = splitFormattedCurrency(formattedAmt);
-  const friendlyDate = formatFriendlyDateLabel(topCard.txDate, todayIso);
-  const currentCardNumber = classifiedThisSession + 1;
+  const metaTime = formatRecentTransactionTimestamp(topCard, todayIso);
+  const sourceLabel = topCard.cardLabel?.trim() || "Apple Pay";
+  const secondMetaTime = secondCard
+    ? formatRecentTransactionTimestamp(secondCard, todayIso)
+    : "";
 
   return (
     <SafeAreaView style={styles.safe}>
       <View style={styles.container}>
-        {/* Quiet single-line header */}
-        <View style={styles.topBar}>
-          <View style={styles.brandLeft}>
-            <View style={[styles.avatar, { backgroundColor: memberColor }]}>
-              <Text style={styles.avatarText}>{initial}</Text>
-            </View>
-            <View style={styles.headingInline}>
-              <Text style={styles.heading}>Sort transactions</Text>
+        {/* Top-grouped header, progress rail, and transaction card stack */}
+        <View style={styles.upperGroup}>
+          <View style={styles.topSection}>
+          <View style={styles.topBar}>
+            <View style={styles.titleCluster}>
+              <Text style={styles.title}>
+                Sort ({currentCardNumber} of {totalSessionDeck})
+              </Text>
               {isDemo ? (
                 <View style={styles.demoTag}>
                   <Text style={styles.demoTagText}>Demo</Text>
                 </View>
               ) : null}
             </View>
-          </View>
 
-          <Pressable
-            onPress={onProceedToHome}
-            disabled={busy}
-            hitSlop={8}
-            style={({ pressed }) => [
-              styles.skipBtn,
-              busy && { opacity: 0.45 },
-              pressed && styles.pressedOpacity,
-            ]}
-            accessibilityRole="button"
-            accessibilityLabel="Skip to home dashboard"
-            accessibilityState={{ disabled: busy }}
-          >
-            <Text style={styles.skipText}>Dashboard</Text>
-          </Pressable>
-        </View>
-
-        {/* Progress Track */}
-        <View style={styles.progressBlock}>
-          <View style={styles.progressMeta}>
-            <Text style={styles.progressCount}>
-              {currentCardNumber} of {totalSessionDeck}
-            </Text>
-            <Text style={styles.progressLeft}>
-              {pendingItems.length} left
-            </Text>
-          </View>
-          <View style={styles.progressTrack}>
-            <View
-              style={[
-                styles.progressFill,
-                { width: `${Math.max(progressPct, 10)}%` },
+            <Pressable
+              onPress={onProceedToHome}
+              disabled={busy}
+              style={({ pressed }) => [
+                styles.skipBtn,
+                busy && styles.dimmed,
+                pressed && styles.pressedFade,
               ]}
+              accessibilityRole="button"
+              accessibilityLabel="Skip sorting and open Home"
+              accessibilityState={{ disabled: busy }}
+            >
+              <Text style={styles.skipText}>Skip</Text>
+            </Pressable>
+          </View>
+
+          <View
+            style={styles.progressTrack}
+            accessibilityRole="progressbar"
+            accessibilityLabel="Sorting progress"
+            aria-valuemin={0}
+            aria-valuemax={totalSessionDeck}
+            aria-valuenow={currentCardNumber}
+            accessibilityValue={{
+              min: 0,
+              max: totalSessionDeck,
+              now: currentCardNumber,
+            }}
+          >
+            <Animated.View
+              style={[styles.progressFill, { width: progressWidth }]}
             />
           </View>
         </View>
 
-        {/* Layered Tinder Card Stack */}
-        <View style={styles.deckArea}>
+        {/* Centered Transaction Card Stack (newest first) */}
+        <View
+          style={[
+            styles.cardStage,
+            compactHeight && styles.cardStageCompact,
+          ]}
+        >
           {thirdCard ? (
             <View
               pointerEvents="none"
@@ -421,28 +532,57 @@ export function TriageDeckScreen({
                 styles.cardBase,
                 styles.backCardSecond,
                 {
+                  opacity: nextCardOpacity,
                   transform: [
-                    { scale: nextCardScale },
                     { translateY: nextCardTranslateY },
+                    { scaleX: nextCardScaleX },
                   ],
                 },
               ]}
             >
-              <View style={styles.cardTopRow}>
-                <View style={styles.sourcePill}>
-                  <Text style={styles.sourcePillText} numberOfLines={1}>
-                    {secondCard.cardLabel ?? "Apple Pay"}
-                  </Text>
-                </View>
-                <Text style={styles.dateLabel}>
-                  {formatFriendlyDateLabel(secondCard.txDate, todayIso)}
-                </Text>
+              <View
+                style={[
+                  styles.iconCircle,
+                  {
+                    backgroundColor: getCategoryVisual(
+                      suggestCategoryForMerchant(
+                        secondCard.description,
+                        categories,
+                      ),
+                    ).bg,
+                  },
+                ]}
+              >
+                <Ionicons
+                  name={
+                    getCategoryVisual(
+                      suggestCategoryForMerchant(
+                        secondCard.description,
+                        categories,
+                      ),
+                    ).icon
+                  }
+                  size={24}
+                  color={
+                    getCategoryVisual(
+                      suggestCategoryForMerchant(
+                        secondCard.description,
+                        categories,
+                      ),
+                    ).color
+                  }
+                />
               </View>
-              <Text style={styles.backPreviewAmount}>
-                {formatCents(secondCard.amountCents, currencyCode)}
+              <Text style={styles.backAmount} numberOfLines={1}>
+                {secondCard.amountCents < 0
+                  ? `+${formatCents(Math.abs(secondCard.amountCents), currencyCode)}`
+                  : formatCents(secondCard.amountCents, currencyCode)}
               </Text>
-              <Text style={styles.backPreviewName} numberOfLines={1}>
-                {secondCard.description}
+              <Text style={styles.backMerchant} numberOfLines={1}>
+                {formatMerchantDisplayName(secondCard.description)}
+              </Text>
+              <Text style={styles.metaText} numberOfLines={1}>
+                {secondCard.cardLabel?.trim() || "Apple Pay"} · {secondMetaTime}
               </Text>
             </Animated.View>
           ) : null}
@@ -456,12 +596,12 @@ export function TriageDeckScreen({
                 transform: [
                   { translateX: pan.x },
                   { translateY: pan.y },
-                  { rotate },
+                  { rotate: reduceMotion ? "0deg" : rotate },
                 ],
               },
             ]}
           >
-            {/* Dynamic swipe stamp overlays */}
+            {/* Dynamic gesture confirmation stamps (visible only during drag/exit) */}
             <Animated.View
               pointerEvents="none"
               style={[
@@ -474,10 +614,9 @@ export function TriageDeckScreen({
               ]}
             >
               <Text style={styles.stampApproveText}>
-                {(activeStamp?.kind === "approve"
+                {activeStamp?.kind === "approve"
                   ? activeStamp.label
-                  : suggestedVis.shortLabel
-                ).toUpperCase()}
+                  : suggestedVis.shortLabel}
               </Text>
             </Animated.View>
 
@@ -492,182 +631,162 @@ export function TriageDeckScreen({
                 },
               ]}
             >
-              <Text style={styles.stampIgnoreText}>IGNORE</Text>
+              <Text style={styles.stampIgnoreText}>Ignore</Text>
             </Animated.View>
 
-            <View style={styles.cardTopRow}>
-              <View style={styles.sourcePill}>
-                <Ionicons
-                  name={
-                    topCard.source === "apple_pay_shortcut"
-                      ? "wallet-outline"
-                      : "create-outline"
-                  }
-                  size={13}
-                  color={COLORS.primary}
-                />
-                <Text style={styles.sourcePillText} numberOfLines={1}>
-                  {topCard.cardLabel ?? "Apple Pay"}
-                </Text>
-              </View>
-              <View style={styles.datePill}>
-                <Text style={styles.dateLabel}>{friendlyDate}</Text>
-              </View>
+            <View
+              style={[
+                styles.iconCircle,
+                { backgroundColor: suggestedVis.bg },
+              ]}
+            >
+              <Ionicons
+                name={suggestedVis.icon}
+                size={24}
+                color={suggestedVis.color}
+              />
             </View>
 
-            <View style={styles.cardCenter}>
-              <View
-                style={[styles.heroIconRing, { backgroundColor: suggestedVis.bg }]}
-              >
-                <Ionicons
-                  name={suggestedVis.icon}
-                  size={28}
-                  color={suggestedVis.color}
-                />
-              </View>
+            <Text
+              style={[
+                styles.amount,
+                formattedAmt.length > 8 && styles.amountLong,
+                isRefund && styles.refundText,
+              ]}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+            >
+              {formattedAmt}
+            </Text>
 
-              <Text style={[styles.cardAmount, isRefund && styles.refundText]}>
-                {amtParts.whole}
-                {amtParts.cents ? (
-                  <Text
-                    style={[
-                      styles.cardAmountCents,
-                      isRefund && styles.refundText,
-                    ]}
-                  >
-                    {amtParts.cents}
-                  </Text>
-                ) : null}
-              </Text>
+            <Text style={styles.merchant} numberOfLines={2}>
+              {formatMerchantDisplayName(topCard.description)}
+            </Text>
 
-              <Text style={styles.cardMerchant} numberOfLines={2}>
-                {topCard.description}
-              </Text>
-
-              <View style={styles.suggestPill}>
-                <View
-                  style={[
-                    styles.suggestDot,
-                    { backgroundColor: suggestedVis.color },
-                  ]}
-                />
-                <Text style={styles.suggestText}>
-                  Suggested: {suggestedVis.label}
-                </Text>
-              </View>
-            </View>
-
-            <View style={styles.swipeHintRow}>
-              <Text style={styles.hintLeft}>Ignore</Text>
-              <Text style={styles.hintRight}>
-                Log as {suggestedVis.shortLabel}
-              </Text>
-            </View>
+            <Text style={styles.metaText} numberOfLines={1}>
+              {sourceLabel} · {metaTime}
+              {isRefund ? " · Refund" : ""}
+            </Text>
           </Animated.View>
         </View>
-
-        {errorMsg ? (
-          <View style={styles.errorBanner} accessibilityRole="alert">
-            <Ionicons name="alert-circle" size={15} color={COLORS.danger} />
-            <Text style={styles.errorText}>{errorMsg}</Text>
-          </View>
-        ) : null}
-
-        {/* 1-Tap Category Chips (2x4 symmetric grid) */}
-        <View style={styles.chipsSection}>
-          <Text style={styles.chipsTitle}>Tap a category</Text>
-          <View style={styles.grid}>
-            {categories.map((cat) => {
-              const vis = getCategoryVisual(cat);
-              const isSuggested = cat === suggestedCategory;
-              return (
-                <Pressable
-                  key={cat}
-                  onPress={() => void flyAndApprove(cat)}
-                  disabled={busy}
-                  style={({ pressed }) => [
-                    styles.catTile,
-                    isSuggested && styles.catTileSuggested,
-                    pressed && {
-                      backgroundColor: vis.bg,
-                      borderColor: vis.color,
-                    },
-                    busy && styles.dimmed,
-                  ]}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Classify as ${vis.label}`}
-                >
-                  <View
-                    style={[styles.catIconWrap, { backgroundColor: vis.bg }]}
-                  >
-                    <Ionicons name={vis.icon} size={16} color={vis.color} />
-                  </View>
-                  <Text
-                    style={[
-                      styles.catLabel,
-                      isSuggested && styles.catLabelSuggested,
-                    ]}
-                    numberOfLines={1}
-                  >
-                    {vis.shortLabel}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
         </View>
 
-        {/* Tinder Action Dock */}
-        <View style={styles.dock}>
-          <Pressable
-            onPress={() => void flyAndDismiss()}
-            disabled={busy}
-            style={({ pressed }) => [
-              styles.dockBtn,
-              styles.dockIgnore,
-              pressed && styles.pressedScale,
-            ]}
-            accessibilityRole="button"
-            accessibilityLabel="Ignore pending transaction"
-          >
-            <Ionicons name="close" size={26} color={COLORS.coral} />
-          </Pressable>
+        {/* Bottom 1-Tap Category Matrix & Action Dock */}
+        <View style={styles.bottomSection}>
+          {errorMsg ? (
+            <View style={styles.errorBanner} accessibilityRole="alert">
+              <Ionicons
+                name="alert-circle"
+                size={16}
+                color={COLORS.danger}
+              />
+              <Text style={styles.errorText}>{errorMsg}</Text>
+            </View>
+          ) : null}
 
-          <Pressable
-            onPress={() => onEditDetails(topCard)}
-            disabled={busy}
-            style={({ pressed }) => [
-              styles.dockBtn,
-              styles.dockEdit,
-              pressed && styles.pressedScale,
-            ]}
-            accessibilityRole="button"
-            accessibilityLabel="Edit transaction details"
-          >
-            <Ionicons
-              name="create-outline"
-              size={20}
-              color={COLORS.inkSecondary}
-            />
-          </Pressable>
+          <View style={styles.grid}>
+            {categoryRows.map((row, rowIdx) => (
+              <View key={rowIdx} style={styles.gridRow}>
+                {row.map((cat) => {
+                  const vis = getCategoryVisual(cat);
+                  const isSuggested = cat === suggestedCategory;
+                  return (
+                    <Pressable
+                      key={cat}
+                      onPress={() => void flyAndApprove(cat)}
+                      disabled={busy}
+                      style={({ pressed }) => [
+                        styles.chip,
+                        isSuggested && styles.chipActive,
+                        pressed &&
+                          (isSuggested
+                            ? styles.chipActivePressed
+                            : styles.chipPressed),
+                        busy && styles.dimmed,
+                      ]}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Categorize as ${vis.label}${isSuggested ? ", suggested" : ""}`}
+                      accessibilityState={{
+                        disabled: busy,
+                        selected: isSuggested,
+                      }}
+                    >
+                      <Ionicons
+                        name={vis.icon}
+                        size={17}
+                        color={isSuggested ? COLORS.white : vis.color}
+                      />
+                      <Text
+                        style={[
+                          styles.chipLabel,
+                          isSuggested && styles.chipLabelActive,
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {vis.shortLabel}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            ))}
+          </View>
 
-          <Pressable
-            onPress={() => void flyAndApprove(suggestedCategory)}
-            disabled={busy}
-            style={({ pressed }) => [
-              styles.dockBtn,
-              styles.dockApprove,
-              pressed && styles.pressedScale,
-            ]}
-            accessibilityRole="button"
-            accessibilityLabel={`Approve as ${suggestedVis.label}`}
-          >
-            {busy ? (
-              <ActivityIndicator size="small" color={COLORS.white} />
-            ) : (
-              <Ionicons name="checkmark" size={28} color={COLORS.white} />
-            )}
-          </Pressable>
+          <View style={styles.dock}>
+            <Pressable
+              onPress={() => void flyAndDismiss()}
+              disabled={busy}
+              style={({ pressed }) => [
+                styles.dockBtn,
+                pressed && styles.dockBtnPressed,
+                busy && styles.dimmed,
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel="Ignore pending transaction"
+              accessibilityState={{ disabled: busy }}
+            >
+              <Ionicons name="close" size={23} color={COLORS.inkMuted} />
+            </Pressable>
+
+            <Pressable
+              onPress={() => onEditDetails(topCard)}
+              disabled={busy}
+              style={({ pressed }) => [
+                styles.dockBtn,
+                pressed && styles.dockBtnPressed,
+                busy && styles.dimmed,
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel="Edit transaction details"
+              accessibilityState={{ disabled: busy }}
+            >
+              <Ionicons
+                name="create-outline"
+                size={21}
+                color={COLORS.inkMuted}
+              />
+            </Pressable>
+
+            <Pressable
+              onPress={() => void flyAndApprove(suggestedCategory)}
+              disabled={busy}
+              style={({ pressed }) => [
+                styles.dockBtn,
+                styles.dockApprove,
+                pressed && styles.dockApprovePressed,
+                busy && styles.dimmed,
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel={`Approve as ${suggestedVis.label}`}
+              accessibilityState={{ disabled: busy }}
+            >
+              {busy ? (
+                <ActivityIndicator size="small" color={COLORS.white} />
+              ) : (
+                <Ionicons name="checkmark" size={25} color={COLORS.white} />
+              )}
+            </Pressable>
+          </View>
         </View>
       </View>
     </SafeAreaView>
@@ -681,485 +800,351 @@ const styles = StyleSheet.create({
   },
   container: {
     flex: 1,
-    paddingHorizontal: SPACING.lg,
+    paddingHorizontal: 18,
     paddingTop: SPACING.sm,
-    paddingBottom: SPACING.lg,
-    maxWidth: 480,
+    paddingBottom: 24,
+    maxWidth: 440,
     width: "100%",
     alignSelf: "center",
     justifyContent: "space-between",
-    gap: SPACING.md,
+  },
+  upperGroup: {
+    flex: 1,
+    justifyContent: "flex-start",
+  },
+  topSection: {
+    gap: 12,
   },
   topBar: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    gap: SPACING.md,
+    minHeight: 44,
   },
-  brandLeft: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: SPACING.md,
-    flex: 1,
-  },
-  avatar: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  avatarText: {
-    color: COLORS.white,
-    fontSize: 14,
-    fontWeight: "600",
-  },
-  headingInline: {
+  titleCluster: {
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
     flexShrink: 1,
   },
-  heading: {
+  title: {
     fontSize: 20,
-    fontWeight: "600",
+    fontWeight: "700",
     color: COLORS.ink,
     letterSpacing: -0.4,
+    fontVariant: ["tabular-nums"],
   },
   demoTag: {
-    paddingHorizontal: 7,
-    paddingVertical: 2,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
     borderRadius: RADIUS.pill,
-    backgroundColor: COLORS.surfaceSubtle,
+    backgroundColor: COLORS.border,
   },
   demoTagText: {
-    fontSize: 10.5,
+    fontSize: 11,
     fontWeight: "600",
-    color: COLORS.inkMuted,
+    color: COLORS.inkSecondary,
   },
   skipBtn: {
-    paddingHorizontal: 6,
-    paddingVertical: 6,
+    minWidth: 48,
+    minHeight: 44,
+    alignItems: "flex-end",
+    justifyContent: "center",
+    paddingLeft: 8,
   },
   skipText: {
-    fontSize: 13.5,
+    fontSize: 16,
     fontWeight: "500",
-    color: COLORS.inkMuted,
-  },
-  pressedBg: { backgroundColor: COLORS.surfaceSubtle },
-  pressedOpacity: { opacity: 0.88 },
-  pressedScale: { transform: [{ scale: 0.94 }] },
-  dimmed: { opacity: 0.5 },
-  progressBlock: {
-    gap: 6,
-  },
-  progressMeta: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-  },
-  progressCount: {
-    fontSize: 12,
-    fontWeight: "700",
-    color: COLORS.primary,
-    fontVariant: ["tabular-nums"],
-  },
-  progressLeft: {
-    fontSize: 12,
-    fontWeight: "600",
-    color: COLORS.inkMuted,
-    fontVariant: ["tabular-nums"],
+    color: COLORS.primaryText,
   },
   progressTrack: {
-    height: 3.5,
-    borderRadius: 2,
-    backgroundColor: COLORS.surfaceSubtle,
+    height: 4,
+    borderRadius: RADIUS.pill,
+    backgroundColor: COLORS.border,
     overflow: "hidden",
   },
   progressFill: {
-    height: 3.5,
-    borderRadius: 2,
-    backgroundColor: COLORS.primary,
+    height: 4,
+    borderRadius: RADIUS.pill,
+    backgroundColor: COLORS.tint,
   },
-  deckArea: {
-    flex: 1,
-    minHeight: 276,
-    maxHeight: 356,
+  cardStage: {
+    height: 356,
+    marginTop: 28,
+    marginBottom: 16,
     position: "relative",
-    alignItems: "center",
     justifyContent: "center",
-    marginVertical: 2,
+  },
+  cardStageCompact: {
+    height: 284,
+    marginTop: 14,
+    marginBottom: 10,
   },
   cardBase: {
     position: "absolute",
     top: 0,
     left: 0,
     right: 0,
-    bottom: 30,
+    bottom: 28,
     backgroundColor: COLORS.surface,
-    borderRadius: RADIUS.hero,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    padding: SPACING.xl,
-  },
-  backCardThird: {
-    backgroundColor: "#EAE5DC",
-    borderColor: "#DDD6C9",
-    transform: [{ scale: 0.89 }, { translateY: 31 }],
-    opacity: 0.9,
-  },
-  backCardSecond: {
-    backgroundColor: "#F5F2EB",
-    borderColor: "#E0DAD0",
-    justifyContent: "space-between",
-    opacity: 1,
-    ...SHADOWS.card,
-  },
-  backPreviewAmount: {
-    fontSize: 28,
-    fontWeight: "800",
-    color: COLORS.inkSubtle,
-    textAlign: "center",
-    fontVariant: ["tabular-nums"],
-  },
-  backPreviewName: {
-    fontSize: 14,
-    fontWeight: "600",
-    color: COLORS.inkSubtle,
-    textAlign: "center",
-  },
-  frontCard: {
-    justifyContent: "space-between",
-    ...SHADOWS.elevated,
-  },
-  stamp: {
-    position: "absolute",
-    top: 54,
-    paddingHorizontal: 12,
-    paddingVertical: 5,
-    borderRadius: RADIUS.sm,
-    borderWidth: 2.5,
-    zIndex: 10,
-  },
-  stampApprove: {
-    left: 20,
-    borderColor: COLORS.primary,
-    backgroundColor: COLORS.primarySoft,
-    transform: [{ rotate: "-12deg" }],
-  },
-  stampApproveText: {
-    fontSize: 13,
-    fontWeight: "800",
-    color: COLORS.primary,
-    letterSpacing: 1,
-  },
-  stampIgnore: {
-    right: 20,
-    borderColor: COLORS.coral,
-    backgroundColor: COLORS.coralSoft,
-    transform: [{ rotate: "12deg" }],
-  },
-  stampIgnoreText: {
-    fontSize: 13,
-    fontWeight: "800",
-    color: COLORS.coral,
-    letterSpacing: 1,
-  },
-  cardTopRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: SPACING.sm,
-  },
-  sourcePill: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
-    backgroundColor: COLORS.primarySoft,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: RADIUS.pill,
-  },
-  sourcePillText: {
-    fontSize: 11,
-    fontWeight: "700",
-    color: COLORS.primaryText,
-  },
-  datePill: {
-    backgroundColor: COLORS.surfaceSubtle,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: RADIUS.pill,
-  },
-  dateLabel: {
-    fontSize: 11,
-    fontWeight: "600",
-    color: COLORS.inkSecondary,
-  },
-  cardCenter: {
-    alignItems: "center",
-    gap: 8,
-    paddingVertical: SPACING.sm,
-  },
-  heroIconRing: {
-    width: 56,
-    height: 56,
-    borderRadius: 28,
+    borderRadius: RADIUS.card,
     alignItems: "center",
     justifyContent: "center",
-    marginBottom: 2,
+    paddingHorizontal: 26,
+    paddingVertical: 24,
+    gap: 10,
   },
-  cardAmount: {
-    fontSize: 44,
-    fontWeight: "600",
+  backCardThird: {
+    left: 22,
+    right: 22,
+    top: 26,
+    bottom: 2,
+    backgroundColor: "#EAEAEF",
+    borderWidth: 1,
+    borderColor: "#DADAE0",
+  },
+  backCardSecond: {
+    left: 0,
+    right: 0,
+    top: 0,
+    bottom: 28,
+    backgroundColor: "#F9F9FB",
+    borderWidth: 1,
+    borderColor: "#DCDCE2",
+  },
+  frontCard: {
+    ...SHADOWS.card,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(0, 0, 0, 0.06)",
+  },
+  iconCircle: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: 4,
+  },
+  amount: {
+    fontSize: 46,
+    fontWeight: "700",
     color: COLORS.ink,
     letterSpacing: -1.5,
     fontVariant: ["tabular-nums"],
+    textAlign: "center",
   },
-  cardAmountCents: {
-    fontSize: 27,
-    fontWeight: "500",
-    color: COLORS.inkMuted,
-    letterSpacing: -0.6,
+  amountLong: {
+    fontSize: 38,
+    letterSpacing: -1.1,
   },
   refundText: {
     color: COLORS.success,
   },
-  cardMerchant: {
-    fontSize: 17,
+  merchant: {
+    fontSize: 21,
     fontWeight: "600",
-    color: COLORS.ink,
+    color: COLORS.inkPrimary,
+    letterSpacing: -0.35,
     textAlign: "center",
-    letterSpacing: -0.25,
-    lineHeight: 22,
+    lineHeight: 26,
   },
-  suggestPill: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    backgroundColor: COLORS.surfaceSubtle,
-    paddingHorizontal: 12,
-    paddingVertical: 5,
-    borderRadius: RADIUS.pill,
+  metaText: {
+    fontSize: 13.5,
+    fontWeight: "400",
+    color: COLORS.inkMuted,
+    fontVariant: ["tabular-nums"],
+    textAlign: "center",
     marginTop: 2,
   },
-  suggestDot: {
-    width: 7,
-    height: 7,
-    borderRadius: 3.5,
+  backAmount: {
+    fontSize: 42,
+    fontWeight: "700",
+    color: COLORS.inkMuted,
+    letterSpacing: -1.2,
+    fontVariant: ["tabular-nums"],
   },
-  suggestText: {
+  backMerchant: {
+    fontSize: 19,
+    fontWeight: "600",
+    color: COLORS.inkMuted,
+  },
+  stamp: {
+    position: "absolute",
+    top: 18,
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: RADIUS.sm,
+    borderWidth: 1.5,
+  },
+  stampApprove: {
+    left: 18,
+    borderColor: COLORS.primary,
+    backgroundColor: COLORS.primarySoft,
+  },
+  stampApproveText: {
     fontSize: 12,
     fontWeight: "700",
-    color: COLORS.inkSecondary,
+    color: COLORS.primaryText,
   },
-  swipeHintRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: COLORS.divider,
-    paddingTop: 10,
+  stampIgnore: {
+    right: 18,
+    borderColor: COLORS.danger,
+    backgroundColor: COLORS.dangerSoft,
   },
-  hintItem: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
+  stampIgnoreText: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: COLORS.danger,
   },
-  hintLeft: {
-    fontSize: 11,
-    fontWeight: "600",
-    color: COLORS.coralDark,
-  },
-  hintRight: {
-    fontSize: 11,
-    fontWeight: "600",
-    color: COLORS.primary,
+  bottomSection: {
+    gap: 16,
   },
   errorBanner: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
+    gap: 8,
     backgroundColor: COLORS.dangerSoft,
-    paddingHorizontal: SPACING.md,
-    paddingVertical: 8,
+    borderWidth: 1,
+    borderColor: COLORS.dangerBorder,
     borderRadius: RADIUS.md,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
   },
   errorText: {
     flex: 1,
-    fontSize: 12,
-    fontWeight: "600",
+    fontSize: 13,
+    fontWeight: "500",
     color: COLORS.danger,
   },
-  chipsSection: {
+  grid: {
     gap: 8,
   },
-  chipsTitle: {
-    fontSize: 12,
-    fontWeight: "500",
-    color: COLORS.inkMuted,
+  gridRow: {
+    flexDirection: "row",
+    gap: 8,
+  },
+  chip: {
+    flex: 1,
+    minHeight: 62,
+    borderRadius: 14,
+    backgroundColor: COLORS.surface,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 4,
+    paddingVertical: 9,
+    gap: 5,
+    ...SHADOWS.pill,
+  },
+  chipPressed: {
+    backgroundColor: COLORS.surfaceSubtle,
+  },
+  chipActive: {
+    backgroundColor: COLORS.primary,
+  },
+  chipActivePressed: {
+    opacity: 0.88,
+  },
+  chipLabel: {
+    fontSize: 11.5,
+    fontWeight: "600",
+    color: COLORS.inkPrimary,
     textAlign: "center",
   },
-  grid: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 7,
-  },
-  catTile: {
-    width: "23%",
-    flexGrow: 1,
-    minWidth: 62,
-    alignItems: "center",
-    justifyContent: "center",
-    paddingVertical: 8,
-    paddingHorizontal: 4,
-    borderRadius: RADIUS.md,
-    borderWidth: 1,
-    borderColor: COLORS.divider,
-    backgroundColor: COLORS.surface,
-    gap: 4,
-    minHeight: 60,
-  },
-  catTileSuggested: {
-    borderColor: COLORS.primary,
-    borderWidth: 1.5,
-    backgroundColor: COLORS.primarySoft,
-  },
-  catIconWrap: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  catLabel: {
-    fontSize: 11,
-    fontWeight: "600",
-    color: COLORS.ink,
-  },
-  catLabelSuggested: {
-    color: COLORS.primaryText,
-    fontWeight: "800",
+  chipLabelActive: {
+    color: COLORS.white,
   },
   dock: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    gap: 24,
+    gap: 20,
     paddingTop: 2,
-    paddingBottom: 4,
   },
   dockBtn: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    backgroundColor: COLORS.surface,
     alignItems: "center",
     justifyContent: "center",
-    ...SHADOWS.card,
+    ...SHADOWS.dock,
   },
-  dockIgnore: {
-    width: 54,
-    height: 54,
-    borderRadius: 27,
-    backgroundColor: COLORS.surface,
-    borderWidth: 1.5,
-    borderColor: COLORS.coralBorder,
-  },
-  dockEdit: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: COLORS.surface,
-    borderWidth: 1,
-    borderColor: COLORS.border,
+  dockBtnPressed: {
+    backgroundColor: COLORS.surfaceSubtle,
+    transform: [{ scale: 0.95 }],
   },
   dockApprove: {
+    backgroundColor: COLORS.primary,
+  },
+  dockApprovePressed: {
+    opacity: 0.88,
+    transform: [{ scale: 0.95 }],
+  },
+  pressedFade: {
+    opacity: 0.65,
+  },
+  dimmed: {
+    opacity: 0.5,
+  },
+  doneWrap: {
+    flex: 1,
+    justifyContent: "center",
+  },
+  doneCard: {
+    backgroundColor: COLORS.surface,
+    borderRadius: RADIUS.card,
+    paddingHorizontal: 26,
+    paddingVertical: 34,
+    alignItems: "center",
+    gap: 12,
+    ...SHADOWS.card,
+  },
+  doneIconCircle: {
     width: 58,
     height: 58,
     borderRadius: 29,
-    backgroundColor: COLORS.primary,
-    ...SHADOWS.elevated,
-  },
-  doneCard: {
-    flex: 1,
-    marginVertical: SPACING.xxl,
-    backgroundColor: COLORS.surface,
-    borderRadius: RADIUS.xl,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    padding: SPACING.xxl,
+    backgroundColor: COLORS.tint,
     alignItems: "center",
     justifyContent: "center",
-    gap: SPACING.md,
-    ...SHADOWS.elevated,
-  },
-  doneBadgeOuter: {
-    width: 82,
-    height: 82,
-    borderRadius: 41,
-    backgroundColor: COLORS.primarySoft,
-    alignItems: "center",
-    justifyContent: "center",
-    marginBottom: SPACING.xs,
-  },
-  doneBadgeInner: {
-    width: 62,
-    height: 62,
-    borderRadius: 31,
-    backgroundColor: COLORS.primary,
-    alignItems: "center",
-    justifyContent: "center",
+    marginBottom: 4,
   },
   doneTitle: {
-    fontSize: 26,
-    fontWeight: "800",
+    fontSize: 22,
+    fontWeight: "700",
     color: COLORS.ink,
-    letterSpacing: -0.5,
+    letterSpacing: -0.4,
   },
   doneBody: {
-    fontSize: 14,
-    color: COLORS.inkSecondary,
+    fontSize: 15,
+    color: COLORS.inkMuted,
     textAlign: "center",
     lineHeight: 21,
-    maxWidth: 280,
+    maxWidth: 300,
+    marginBottom: 8,
+    fontVariant: ["tabular-nums"],
   },
-  doneTrack: {
-    width: "70%",
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: COLORS.surfaceSubtle,
-    overflow: "hidden",
-    marginVertical: SPACING.xs,
-  },
-  doneFill: {
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: COLORS.coral,
-  },
-  proceedBtn: {
-    flexDirection: "row",
+  donePrimaryBtn: {
+    width: "100%",
+    minHeight: 50,
+    borderRadius: 14,
+    backgroundColor: COLORS.primary,
     alignItems: "center",
     justifyContent: "center",
-    gap: 8,
-    backgroundColor: COLORS.primary,
-    paddingHorizontal: 24,
-    minHeight: 52,
-    borderRadius: RADIUS.pill,
-    width: "100%",
-    marginTop: SPACING.sm,
-    ...SHADOWS.card,
   },
-  proceedBtnText: {
-    fontSize: 15,
-    fontWeight: "700",
+  donePrimaryText: {
+    fontSize: 16,
+    fontWeight: "600",
     color: COLORS.white,
   },
-  demoMoreBtn: {
-    flexDirection: "row",
+  doneSecondaryBtn: {
+    minHeight: 44,
     alignItems: "center",
-    gap: 6,
-    paddingVertical: 10,
+    justifyContent: "center",
+    paddingHorizontal: 14,
   },
-  demoMoreText: {
-    fontSize: 13,
-    fontWeight: "600",
-    color: COLORS.primary,
+  doneSecondaryText: {
+    fontSize: 14,
+    fontWeight: "500",
+    color: COLORS.primaryText,
   },
 });

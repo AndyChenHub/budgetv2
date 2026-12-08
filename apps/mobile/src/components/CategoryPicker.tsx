@@ -32,7 +32,7 @@ export function CategoryPicker({
             ]}
             accessibilityRole="radio"
             aria-checked={active}
-            accessibilityState={{ selected: active }}
+            accessibilityState={{ checked: active }}
             accessibilityLabel={vis.label}
           >
             <Ionicons
@@ -71,7 +71,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: COLORS.border,
     backgroundColor: COLORS.surface,
-    minHeight: 42,
+    minHeight: 44,
   },
   chipText: {
     fontSize: 13,

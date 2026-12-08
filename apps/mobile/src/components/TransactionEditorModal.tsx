@@ -353,7 +353,7 @@ export function TransactionEditorModal({
                   style={[styles.segBtn, !isRefund && styles.segBtnActive]}
                   accessibilityRole="radio"
                   aria-checked={!isRefund}
-                  accessibilityState={{ selected: !isRefund }}
+                  accessibilityState={{ checked: !isRefund }}
                 >
                   <Text
                     style={[styles.segText, !isRefund && styles.segTextActive]}
@@ -369,7 +369,7 @@ export function TransactionEditorModal({
                   ]}
                   accessibilityRole="radio"
                   aria-checked={isRefund}
-                  accessibilityState={{ selected: isRefund }}
+                  accessibilityState={{ checked: isRefund }}
                 >
                   <Text
                     style={[
@@ -401,7 +401,7 @@ export function TransactionEditorModal({
                     value={amountText}
                     onChangeText={setAmountText}
                     placeholder="0.00"
-                    placeholderTextColor={COLORS.inkSubtle}
+                    placeholderTextColor={COLORS.inkMuted}
                     keyboardType="decimal-pad"
                     style={[
                       styles.amountField,
@@ -419,7 +419,7 @@ export function TransactionEditorModal({
                   value={description}
                   onChangeText={setDescription}
                   placeholder="e.g. Coles, Opal, Corner Cafe"
-                  placeholderTextColor={COLORS.inkSubtle}
+                  placeholderTextColor={COLORS.inkMuted}
                   style={styles.input}
                   maxLength={200}
                   accessibilityLabel="Transaction description"
@@ -432,7 +432,7 @@ export function TransactionEditorModal({
                   value={txDate}
                   onChangeText={setTxDate}
                   placeholder="2026-12-08"
-                  placeholderTextColor={COLORS.inkSubtle}
+                  placeholderTextColor={COLORS.inkMuted}
                   style={[styles.input, styles.monoInput]}
                   autoCapitalize="none"
                   autoCorrect={false}
@@ -563,11 +563,9 @@ const styles = StyleSheet.create({
   segTextRefundActive: { color: COLORS.success, fontWeight: "700" },
   field: { gap: SPACING.xs + 2 },
   label: {
-    fontSize: 11,
-    fontWeight: "700",
-    color: COLORS.inkMuted,
-    textTransform: "uppercase",
-    letterSpacing: 0.5,
+    fontSize: 13,
+    fontWeight: "600",
+    color: COLORS.inkSecondary,
   },
   amountRow: {
     flexDirection: "row",
@@ -626,7 +624,7 @@ const styles = StyleSheet.create({
   btnDisabled: { opacity: 0.6 },
   primaryBtnText: { color: COLORS.white, fontSize: 16, fontWeight: "700" },
   secondaryBtn: {
-    minHeight: 42,
+    minHeight: 44,
     alignItems: "center",
     justifyContent: "center",
   },

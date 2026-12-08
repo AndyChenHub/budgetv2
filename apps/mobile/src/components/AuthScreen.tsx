@@ -1,6 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
 import * as Clipboard from "expo-clipboard";
-import { useRef, useState, type ComponentRef } from "react";
+import { useEffect, useRef, useState, type ComponentRef } from "react";
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -32,6 +32,13 @@ export function AuthScreen({ variant }: AuthScreenProps) {
   const [formError, setFormError] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState(false);
   const passwordRef = useRef<ComponentRef<typeof TextInput> | null>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
   async function handleSignIn() {
     if (submitting) return;
@@ -52,8 +59,9 @@ export function AuthScreen({ variant }: AuthScreenProps) {
   async function handleCopyUid() {
     if (!authUser?.id) return;
     await Clipboard.setStringAsync(authUser.id);
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
     setCopiedId(true);
-    setTimeout(() => setCopiedId(false), 2000);
+    copyTimerRef.current = setTimeout(() => setCopiedId(false), 2000);
   }
 
   if (variant === "loading") {
@@ -326,20 +334,20 @@ const styles = StyleSheet.create({
     gap: SPACING.sm,
   },
   logoMark: {
-    width: 66,
-    height: 66,
-    borderRadius: 20,
-    backgroundColor: COLORS.heroBg,
+    width: 68,
+    height: 68,
+    borderRadius: 18,
+    backgroundColor: COLORS.primary,
     alignItems: "center",
     justifyContent: "center",
     marginBottom: SPACING.xs,
     ...SHADOWS.elevated,
   },
   brandTitle: {
-    fontSize: 28,
-    fontWeight: "600",
+    fontSize: 30,
+    fontWeight: "700",
     color: COLORS.ink,
-    letterSpacing: -0.65,
+    letterSpacing: -0.7,
   },
   brandSub: {
     fontSize: 14,
@@ -350,10 +358,8 @@ const styles = StyleSheet.create({
   },
   card: {
     backgroundColor: COLORS.surface,
-    borderRadius: RADIUS.hero,
+    borderRadius: RADIUS.card,
     padding: SPACING.xl,
-    borderWidth: 1,
-    borderColor: COLORS.divider,
     gap: SPACING.md,
     ...SHADOWS.card,
   },
@@ -398,11 +404,9 @@ const styles = StyleSheet.create({
   },
   field: { gap: 6 },
   label: {
-    fontSize: 12,
-    fontWeight: "700",
+    fontSize: 13,
+    fontWeight: "600",
     color: COLORS.inkSecondary,
-    textTransform: "uppercase",
-    letterSpacing: 0.4,
   },
   input: {
     backgroundColor: COLORS.bg,
@@ -452,7 +456,7 @@ const styles = StyleSheet.create({
     fontWeight: "700",
   },
   secondaryBtn: {
-    minHeight: 42,
+    minHeight: 44,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -468,11 +472,9 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   copyLabel: {
-    fontSize: 11,
-    fontWeight: "700",
+    fontSize: 12,
+    fontWeight: "600",
     color: COLORS.primaryText,
-    textTransform: "uppercase",
-    letterSpacing: 0.4,
   },
   mono: { fontSize: 12, color: COLORS.ink, fontVariant: ["tabular-nums"] },
   monoInline: {

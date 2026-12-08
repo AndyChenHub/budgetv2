@@ -93,8 +93,8 @@ const styles = StyleSheet.create({
     borderRadius: 2.5,
   },
   label: {
-    fontSize: 10,
-    fontWeight: "700",
-    letterSpacing: 0.15,
+    fontSize: 11,
+    fontWeight: "600",
+    letterSpacing: 0.1,
   },
 });

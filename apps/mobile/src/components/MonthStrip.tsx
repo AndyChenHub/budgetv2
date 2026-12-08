@@ -119,6 +119,7 @@ export function MonthStrip({
               if (prevMonth) onSelect(prevMonth);
             }}
             disabled={!prevMonth}
+            hitSlop={7}
             style={({ pressed }) => [
               styles.navBtn,
               !prevMonth && styles.navBtnDisabled,
@@ -141,6 +142,7 @@ export function MonthStrip({
 
           <Pressable
             onPress={openPicker}
+            hitSlop={{ top: 5, bottom: 5, left: 2, right: 2 }}
             style={({ pressed }) => [
               styles.selectorPill,
               pressed && styles.selectorPillPressed,
@@ -151,7 +153,7 @@ export function MonthStrip({
             <Ionicons
               name="calendar-outline"
               size={14}
-              color={COLORS.primary}
+              color={COLORS.tint}
             />
             <Text style={styles.selectorText} numberOfLines={1}>
               {formatMonthLabel(selectedMonth)}
@@ -168,6 +170,7 @@ export function MonthStrip({
               if (nextMonth) onSelect(nextMonth);
             }}
             disabled={!nextMonth}
+            hitSlop={7}
             style={({ pressed }) => [
               styles.navBtn,
               !nextMonth && styles.navBtnDisabled,
@@ -192,6 +195,7 @@ export function MonthStrip({
         {!isAtCurrentMonth ? (
           <Pressable
             onPress={() => onSelect(range.maxMonth)}
+            hitSlop={{ top: 5, bottom: 5, left: 4, right: 4 }}
             style={({ pressed }) => [
               styles.todayBtn,
               pressed && styles.todayBtnPressed,
@@ -251,6 +255,7 @@ export function MonthStrip({
                   <Pressable
                     key={yr}
                     onPress={() => setViewingYear(yr)}
+                    hitSlop={{ top: 4, bottom: 4, left: 2, right: 2 }}
                     style={({ pressed }) => [
                       styles.yearPill,
                       active && styles.yearPillActive,
@@ -301,7 +306,7 @@ export function MonthStrip({
                           selected: isSelected,
                           disabled: !inRange,
                         }}
-                        aria-selected={isSelected}
+                        aria-pressed={isSelected}
                       >
                         <Text
                           style={[
@@ -318,7 +323,7 @@ export function MonthStrip({
                             hasData
                               ? isSelected
                                 ? styles.dataDotActive
-                                : styles.dataDotCoral
+                                : styles.dataDotTint
                               : styles.dataDotHidden,
                           ]}
                         />
@@ -332,7 +337,7 @@ export function MonthStrip({
             <View style={styles.modalFooter}>
               {hasExplicitDataDots ? (
                 <View style={styles.legendWrap}>
-                  <View style={[styles.dataDot, styles.dataDotCoral]} />
+                  <View style={[styles.dataDot, styles.dataDotTint]} />
                   <Text style={styles.legendText}>Has transactions</Text>
                 </View>
               ) : (
@@ -382,30 +387,30 @@ const styles = StyleSheet.create({
     flexShrink: 1,
   },
   navBtn: {
-    width: 30,
-    height: 30,
-    borderRadius: 15,
-    backgroundColor: COLORS.surfaceSubtle,
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: COLORS.surface,
     alignItems: "center",
     justifyContent: "center",
+    ...SHADOWS.pill,
   },
   navBtnPressed: {
-    opacity: 0.7,
+    backgroundColor: COLORS.surfaceSubtle,
   },
   navBtnDisabled: {
-    opacity: 0.35,
+    opacity: 0.38,
   },
   selectorPill: {
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
-    paddingHorizontal: 12,
-    minHeight: 32,
+    paddingHorizontal: 13,
+    minHeight: 36,
     borderRadius: RADIUS.pill,
     backgroundColor: COLORS.surface,
-    borderWidth: 1,
-    borderColor: COLORS.divider,
     flexShrink: 1,
+    ...SHADOWS.pill,
   },
   selectorPillPressed: {
     backgroundColor: COLORS.surfaceSubtle,
@@ -418,8 +423,9 @@ const styles = StyleSheet.create({
     fontVariant: ["tabular-nums"],
   },
   todayBtn: {
-    paddingHorizontal: 10,
-    paddingVertical: 6,
+    paddingHorizontal: 11,
+    minHeight: 34,
+    justifyContent: "center",
     borderRadius: RADIUS.pill,
     backgroundColor: COLORS.primarySoft,
     borderWidth: 1,
@@ -434,15 +440,15 @@ const styles = StyleSheet.create({
     color: COLORS.primaryText,
   },
   rangeHint: {
-    fontSize: 11,
-    fontWeight: "600",
-    color: COLORS.inkSubtle,
+    fontSize: 12,
+    fontWeight: "500",
+    color: COLORS.inkMuted,
     fontVariant: ["tabular-nums"],
     paddingRight: 2,
   },
   backdrop: {
     flex: 1,
-    backgroundColor: "rgba(18, 36, 39, 0.45)",
+    backgroundColor: COLORS.scrim,
     justifyContent: "center",
     alignItems: "center",
     padding: SPACING.lg,
@@ -490,7 +496,8 @@ const styles = StyleSheet.create({
   },
   yearPill: {
     paddingHorizontal: 15,
-    paddingVertical: 7,
+    minHeight: 36,
+    justifyContent: "center",
     borderRadius: RADIUS.pill,
     backgroundColor: COLORS.surfaceMuted,
     borderWidth: 1,
@@ -559,8 +566,8 @@ const styles = StyleSheet.create({
     height: 5,
     borderRadius: 2.5,
   },
-  dataDotCoral: {
-    backgroundColor: COLORS.coral,
+  dataDotTint: {
+    backgroundColor: COLORS.tint,
   },
   dataDotActive: {
     backgroundColor: COLORS.white,
@@ -591,25 +598,27 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   jumpBtn: {
-    paddingHorizontal: 11,
-    paddingVertical: 7,
+    paddingHorizontal: 12,
+    minHeight: 44,
     borderRadius: RADIUS.md,
     backgroundColor: COLORS.primarySoft,
+    justifyContent: "center",
   },
   jumpBtnText: {
-    fontSize: 12,
-    fontWeight: "700",
+    fontSize: 13,
+    fontWeight: "600",
     color: COLORS.primaryText,
   },
   doneBtn: {
-    paddingHorizontal: 14,
-    paddingVertical: 7,
+    paddingHorizontal: 16,
+    minHeight: 44,
     borderRadius: RADIUS.md,
     backgroundColor: COLORS.surfaceSubtle,
+    justifyContent: "center",
   },
   doneBtnText: {
-    fontSize: 12,
-    fontWeight: "700",
-    color: COLORS.inkSecondary,
+    fontSize: 13,
+    fontWeight: "600",
+    color: COLORS.inkPrimary,
   },
 });

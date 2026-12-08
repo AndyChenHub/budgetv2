@@ -1,24 +1,8 @@
 import { Ionicons } from "@expo/vector-icons";
 import { Tabs } from "expo-router";
-import { Platform, StyleSheet, View } from "react-native";
+import { Platform, StyleSheet } from "react-native";
 import { useBudget } from "../../context/BudgetContext";
-import { COLORS, RADIUS } from "../../theme";
-
-function TabIcon({
-  name,
-  color,
-  focused,
-}: {
-  name: React.ComponentProps<typeof Ionicons>["name"];
-  color: string;
-  focused: boolean;
-}) {
-  return (
-    <View style={[styles.iconPill, focused && styles.iconPillActive]}>
-      <Ionicons name={name} size={20} color={color} />
-    </View>
-  );
-}
+import { COLORS } from "../../theme";
 
 export default function TabsLayout() {
   const { myUnsortedCount } = useBudget();
@@ -30,9 +14,12 @@ export default function TabsLayout() {
         tabBarActiveTintColor: COLORS.primary,
         tabBarInactiveTintColor: COLORS.inkMuted,
         tabBarStyle: {
-          backgroundColor: COLORS.surface,
-          borderTopColor: COLORS.divider,
-          borderTopWidth: 1,
+          backgroundColor:
+            Platform.OS === "ios"
+              ? "rgba(255, 255, 255, 0.94)"
+              : COLORS.surface,
+          borderTopColor: COLORS.separator,
+          borderTopWidth: StyleSheet.hairlineWidth,
           height: Platform.OS === "ios" ? 86 : 68,
           paddingTop: 6,
           paddingBottom: Platform.OS === "ios" ? 24 : 8,
@@ -49,8 +36,9 @@ export default function TabsLayout() {
         },
         tabBarLabelStyle: {
           fontSize: 11,
-          lineHeight: 13,
-          fontWeight: "600",
+          lineHeight: 15,
+          minHeight: 15,
+          fontWeight: "500",
           letterSpacing: 0.05,
         },
       }}
@@ -61,19 +49,25 @@ export default function TabsLayout() {
           title: "Home",
           tabBarBadge: myUnsortedCount > 0 ? myUnsortedCount : undefined,
           tabBarBadgeStyle: {
-            backgroundColor: COLORS.coral,
+            backgroundColor: COLORS.danger,
             color: COLORS.white,
-            fontSize: 10,
-            fontWeight: "700",
+            fontSize: 11,
+            fontWeight: "600",
             minWidth: 18,
             height: 18,
-            lineHeight: 17,
+            lineHeight: 16,
           },
           tabBarIcon: ({ color, focused }) => (
-            <TabIcon
-              name={focused ? "home" : "home-outline"}
-              color={typeof color === "string" ? color : COLORS.inkMuted}
-              focused={focused}
+            <Ionicons
+              name={focused ? "wallet" : "wallet-outline"}
+              size={23}
+              color={
+                focused
+                  ? COLORS.tint
+                  : typeof color === "string"
+                    ? color
+                    : COLORS.inkMuted
+              }
             />
           ),
         }}
@@ -83,10 +77,16 @@ export default function TabsLayout() {
         options={{
           title: "Summary",
           tabBarIcon: ({ color, focused }) => (
-            <TabIcon
-              name={focused ? "bar-chart" : "bar-chart-outline"}
-              color={typeof color === "string" ? color : COLORS.inkMuted}
-              focused={focused}
+            <Ionicons
+              name={focused ? "stats-chart" : "stats-chart-outline"}
+              size={22}
+              color={
+                focused
+                  ? COLORS.tint
+                  : typeof color === "string"
+                    ? color
+                    : COLORS.inkMuted
+              }
             />
           ),
         }}
@@ -96,10 +96,16 @@ export default function TabsLayout() {
         options={{
           title: "Settings",
           tabBarIcon: ({ color, focused }) => (
-            <TabIcon
+            <Ionicons
               name={focused ? "settings" : "settings-outline"}
-              color={typeof color === "string" ? color : COLORS.inkMuted}
-              focused={focused}
+              size={22}
+              color={
+                focused
+                  ? COLORS.tint
+                  : typeof color === "string"
+                    ? color
+                    : COLORS.inkMuted
+              }
             />
           ),
         }}
@@ -107,16 +113,3 @@ export default function TabsLayout() {
     </Tabs>
   );
 }
-
-const styles = StyleSheet.create({
-  iconPill: {
-    width: 46,
-    height: 28,
-    borderRadius: RADIUS.pill,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  iconPillActive: {
-    backgroundColor: COLORS.primarySoft,
-  },
-});

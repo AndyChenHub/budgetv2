@@ -21,6 +21,7 @@ import {
 } from "../summary";
 import {
   formatFriendlyDateLabel,
+  formatMerchantDisplayName,
   formatRecentTransactionTimestamp,
   groupTransactionsByDate,
   sortRecentTransactions,
@@ -302,5 +303,15 @@ describe("UI & analytics helpers", () => {
       makeTx({ id: "t2", txDate: "2026-12-08", occurredAt: "2026-12-08T09:42:00Z" }),
     ]);
     expect(sorted.map((t) => t.id)).toEqual(["t2", "t1", "old"]);
+
+    expect(formatMerchantDisplayName("SAMPLE GROCER METRO")).toBe(
+      "Sample Grocer Metro",
+    );
+    expect(formatMerchantDisplayName("AMAZON AU STORE")).toBe("Amazon AU Store");
+    expect(formatMerchantDisplayName("HOMEWARES AND GIFTS")).toBe(
+      "Homewares and Gifts",
+    );
+    expect(formatMerchantDisplayName("Harbour Bistro")).toBe("Harbour Bistro");
+    expect(formatMerchantDisplayName("JB Hi-Fi")).toBe("JB Hi-Fi");
   });
 });

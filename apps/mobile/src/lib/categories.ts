@@ -18,65 +18,65 @@ export interface CategoryVisual {
 }
 
 /**
- * Harmonious deep-teal, coral, terracotta, and sage chart/icon palette aligned
- * with the soft cream canvas while keeping canonical uppercase sheet keys.
+ * Semantic iOS category palette used solely for category badges, donut arcs,
+ * and spending mix bars while preserving canonical uppercase sheet keys.
  */
 const CATEGORY_VISUALS: Record<string, CategoryVisual> = {
   GROCERIES: {
     label: "Groceries",
     shortLabel: "Groceries",
     icon: "basket-outline",
-    color: "#0B3B3E",
-    bg: "#E6F0F0",
+    color: "#1B6E30",
+    bg: "#EAF7ED",
   },
   "DINING OUT": {
     label: "Dining Out",
     shortLabel: "Dining",
     icon: "restaurant-outline",
-    color: "#E66143",
-    bg: "#FCEEE9",
+    color: "#9E4F00",
+    bg: "#FFF4E5",
   },
   SHOPPING: {
     label: "Shopping",
     shortLabel: "Shopping",
     icon: "bag-handle-outline",
-    color: "#CE8234",
-    bg: "#FBF2E6",
+    color: "#B81845",
+    bg: "#FFEBF0",
   },
   TRAVEL: {
     label: "Travel",
     shortLabel: "Travel",
     icon: "airplane-outline",
-    color: "#1B6B70",
-    bg: "#E5F2F2",
+    color: "#005EC4",
+    bg: "#EBF3FF",
   },
   AUTO: {
     label: "Auto",
     shortLabel: "Auto",
     icon: "car-outline",
-    color: "#365E6E",
-    bg: "#E8EFF2",
+    color: "#423EB5",
+    bg: "#EFEFFD",
   },
   ENTERTAINMENT: {
     label: "Entertainment",
     shortLabel: "Fun",
     icon: "film-outline",
-    color: "#C95264",
-    bg: "#FBECEF",
+    color: "#7C369E",
+    bg: "#F5ECFC",
   },
   "PERSONAL CARE": {
     label: "Personal Care",
     shortLabel: "Care",
     icon: "sparkles-outline",
-    color: "#3A7C60",
-    bg: "#E7F2EC",
+    color: "#066788",
+    bg: "#E8F6FC",
   },
   UNCATEGORISED: {
     label: "Uncategorised",
     shortLabel: "Other",
     icon: "ellipsis-horizontal-circle-outline",
-    color: "#726D65",
-    bg: "#EFECE5",
+    color: "#545458",
+    bg: "#EEEEF0",
   },
 };
 
@@ -150,8 +150,8 @@ export function getCategoryVisual(
     label: titled,
     shortLabel: titled.length > 10 ? `${titled.slice(0, 9)}…` : titled,
     icon: "pricetag-outline",
-    color: "#3A687A",
-    bg: "#EAF1F4",
+    color: "#0066D6",
+    bg: "#EBF3FF",
   };
 }
 
@@ -163,7 +163,7 @@ export function formatCategoryLabel(
 }
 
 /**
- * Picks a lightweight smart default category for Tinder-style right-swipe triage
+ * Picks a lightweight smart default category for one-tap and right-swipe sorting
  * using merchant keywords, strictly returning one of `availableCategories`.
  */
 export function suggestCategoryForMerchant(

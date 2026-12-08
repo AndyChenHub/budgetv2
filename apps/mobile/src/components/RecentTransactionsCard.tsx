@@ -2,15 +2,18 @@ import { Ionicons } from "@expo/vector-icons";
 import { formatCents, type BudgetTransaction } from "@budget-app/shared";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { getCategoryVisual } from "../lib/categories";
-import { formatRecentTransactionTimestamp } from "../lib/transactions";
-import { COLORS, RADIUS, SPACING } from "../theme";
+import {
+  formatMerchantDisplayName,
+  formatRecentTransactionTimestamp,
+} from "../lib/transactions";
+import { COLORS, RADIUS, SHADOWS, SPACING } from "../theme";
 
 interface RecentTransactionsCardProps {
   /** Personal logged transactions already sorted newest-first (strictly scoped to `activeMember`). */
   items: ReadonlyArray<BudgetTransaction>;
   currencyCode: string;
   todayIso: string;
-  /** Maximum rows shown inline before tapping `View all` (default 5). */
+  /** Maximum rows shown inline before tapping `View All` (default 5). */
   maxItems?: number;
   /** Friendly month string used in the empty state. */
   monthLabel: string;
@@ -19,9 +22,9 @@ interface RecentTransactionsCardProps {
 }
 
 /**
- * Open-canvas Recent Transactions section matching minimalist fintech feeds:
- * sits directly on the alabaster canvas without an enclosing card border so
- * the balance hero and spending overview own the elevation hierarchy.
+ * Inset-grouped Recent Transactions feed: section title + View All link above a
+ * crisp white rounded container with neutral circular icon badges, merchant over
+ * timestamp, right-aligned signed amounts, and inset iOS hairline separators.
  */
 export function RecentTransactionsCard({
   items,
@@ -40,8 +43,11 @@ export function RecentTransactionsCard({
         <Text style={styles.heading}>Recent Transactions</Text>
         <Pressable
           onPress={onViewAll}
-          hitSlop={8}
-          style={({ pressed }) => [pressed && styles.pressedLink]}
+          hitSlop={10}
+          style={({ pressed }) => [
+            styles.viewAllBtn,
+            pressed && styles.pressedLink,
+          ]}
           accessibilityRole="button"
           accessibilityLabel={`View all ${items.length} transactions`}
         >
@@ -49,125 +55,145 @@ export function RecentTransactionsCard({
         </Pressable>
       </View>
 
-      {visible.length === 0 ? (
-        <View style={styles.empty}>
-          <View style={styles.emptyCircle}>
-            <Ionicons
-              name="receipt-outline"
-              size={18}
-              color={COLORS.inkSubtle}
-            />
+      <View style={styles.card}>
+        {visible.length === 0 ? (
+          <View style={styles.empty}>
+            <View style={styles.emptyCircle}>
+              <Ionicons
+                name="receipt-outline"
+                size={19}
+                color={COLORS.inkSubtle}
+              />
+            </View>
+            <View style={styles.emptyCopy}>
+              <Text style={styles.emptyTitle}>No transactions yet</Text>
+              <Text style={styles.emptyText}>
+                Logged purchases in {monthLabel} appear here.
+              </Text>
+            </View>
           </View>
-          <Text style={styles.emptyText}>
-            No logged transactions in {monthLabel}
-          </Text>
-        </View>
-      ) : (
-        <View style={styles.list}>
-          {visible.map((tx) => {
+        ) : (
+          visible.map((tx, idx) => {
             const isCredit = tx.amountCents < 0;
             const formatted = isCredit
-              ? formatCents(Math.abs(tx.amountCents), currencyCode)
+              ? `+${formatCents(Math.abs(tx.amountCents), currencyCode)}`
               : `-${formatCents(tx.amountCents, currencyCode)}`;
             const vis = getCategoryVisual(tx.categoryType);
+            const displayMerchant = formatMerchantDisplayName(tx.description);
             const subtitle = formatRecentTransactionTimestamp(tx, todayIso);
             const isFailed = tx.syncStatus === "failed";
             const isSheet = tx.source === "sheet_import";
+            const isLast = idx === visible.length - 1;
 
             return (
-              <Pressable
-                key={tx.id}
-                onPress={() => onPressItem(tx)}
-                style={({ pressed }) => [
-                  styles.row,
-                  pressed && styles.rowPressed,
-                ]}
-                accessibilityRole="button"
-                accessibilityLabel={`${isSheet ? "View" : "Edit"} ${tx.description}, ${subtitle}, ${isCredit ? `refund ${formatted}` : formatted}`}
-              >
-                <View style={styles.iconCircle}>
-                  <Ionicons
-                    name={vis.icon}
-                    size={19}
-                    color={isFailed ? COLORS.danger : vis.color}
-                  />
-                </View>
-
-                <View style={styles.mid}>
-                  <Text style={styles.title} numberOfLines={1}>
-                    {tx.description}
-                  </Text>
-                  <View style={styles.subRow}>
-                    {isFailed ? <View style={styles.failedDot} /> : null}
-                    <Text style={styles.subtitle} numberOfLines={1}>
-                      {subtitle}
-                    </Text>
-                  </View>
-                </View>
-
-                <Text
-                  style={[styles.amount, isCredit && styles.amountCredit]}
-                  numberOfLines={1}
+              <View key={tx.id}>
+                <Pressable
+                  onPress={() => onPressItem(tx)}
+                  style={({ pressed }) => [
+                    styles.row,
+                    pressed && styles.rowPressed,
+                  ]}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${isSheet ? "View" : "Edit"} ${displayMerchant}, ${subtitle}, ${isCredit ? `refund ${formatted}` : formatted}`}
                 >
-                  {formatted}
-                </Text>
-              </Pressable>
+                  <View style={styles.iconCircle}>
+                    <Ionicons
+                      name={vis.icon}
+                      size={20}
+                      color={isFailed ? COLORS.danger : vis.color}
+                    />
+                  </View>
+
+                  <View style={styles.mid}>
+                    <Text style={styles.title} numberOfLines={1}>
+                      {displayMerchant}
+                    </Text>
+                    <View style={styles.subRow}>
+                      {isFailed ? <View style={styles.failedDot} /> : null}
+                      <Text style={styles.subtitle} numberOfLines={1}>
+                        {subtitle}
+                      </Text>
+                    </View>
+                  </View>
+
+                  <Text
+                    style={[styles.amount, isCredit && styles.amountCredit]}
+                    numberOfLines={1}
+                  >
+                    {formatted}
+                  </Text>
+                </Pressable>
+                {!isLast ? <View style={styles.insetDivider} /> : null}
+              </View>
             );
-          })}
-        </View>
-      )}
+          })
+        )}
+      </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   section: {
-    paddingTop: 6,
-    paddingBottom: 2,
+    marginTop: 4,
   },
   header: {
     flexDirection: "row",
     alignItems: "baseline",
     justifyContent: "space-between",
-    paddingHorizontal: 2,
-    marginBottom: 6,
+    paddingHorizontal: 4,
+    marginBottom: 7,
   },
   heading: {
-    fontSize: 18,
-    fontWeight: "600",
+    fontSize: 19,
+    fontWeight: "700",
     color: COLORS.ink,
     letterSpacing: -0.35,
   },
+  viewAllBtn: {
+    minHeight: 44,
+    justifyContent: "center",
+    paddingLeft: 10,
+    marginVertical: -6,
+  },
   viewAll: {
-    fontSize: 13.5,
+    fontSize: 14.5,
     fontWeight: "500",
     color: COLORS.inkMuted,
   },
   pressedLink: {
     opacity: 0.55,
   },
-  list: {
-    gap: 1,
+  card: {
+    backgroundColor: COLORS.surface,
+    borderRadius: RADIUS.xl,
+    overflow: "hidden",
+    ...SHADOWS.card,
   },
   row: {
     flexDirection: "row",
     alignItems: "center",
     paddingVertical: 10,
-    marginHorizontal: -8,
-    paddingHorizontal: 8,
-    borderRadius: RADIUS.lg,
+    paddingHorizontal: 15,
     gap: 13,
+    minHeight: 58,
   },
   rowPressed: {
-    backgroundColor: COLORS.surfaceSubtle,
+    backgroundColor: COLORS.surfaceMuted,
+  },
+  insetDivider: {
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: COLORS.divider,
+    marginLeft: 70,
   },
   iconCircle: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: COLORS.surfaceSubtle,
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    backgroundColor: COLORS.bg,
     alignItems: "center",
     justifyContent: "center",
+    flexShrink: 0,
   },
   mid: {
     flex: 1,
@@ -175,10 +201,10 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   title: {
-    fontSize: 15,
+    fontSize: 15.5,
     fontWeight: "500",
-    color: COLORS.ink,
-    letterSpacing: -0.15,
+    color: COLORS.inkPrimary,
+    letterSpacing: -0.2,
   },
   subRow: {
     flexDirection: "row",
@@ -189,38 +215,48 @@ const styles = StyleSheet.create({
     width: 6,
     height: 6,
     borderRadius: 3,
-    backgroundColor: COLORS.danger,
+    backgroundColor: COLORS.dangerMark,
   },
   subtitle: {
-    fontSize: 12.5,
+    fontSize: 13,
     fontWeight: "400",
     color: COLORS.inkMuted,
     fontVariant: ["tabular-nums"],
   },
   amount: {
-    fontSize: 15,
+    fontSize: 15.5,
     fontWeight: "600",
     color: COLORS.ink,
     fontVariant: ["tabular-nums"],
-    letterSpacing: -0.15,
+    letterSpacing: -0.2,
+    flexShrink: 0,
   },
   amountCredit: {
-    color: COLORS.primaryText,
+    color: COLORS.success,
   },
   empty: {
     flexDirection: "row",
     alignItems: "center",
-    gap: SPACING.sm + 2,
-    paddingVertical: 14,
-    paddingHorizontal: 2,
+    gap: SPACING.md,
+    paddingVertical: 18,
+    paddingHorizontal: 16,
   },
   emptyCircle: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: COLORS.surfaceSubtle,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: COLORS.bg,
     alignItems: "center",
     justifyContent: "center",
+  },
+  emptyCopy: {
+    flex: 1,
+    gap: 2,
+  },
+  emptyTitle: {
+    fontSize: 14.5,
+    fontWeight: "600",
+    color: COLORS.inkPrimary,
   },
   emptyText: {
     fontSize: 13,

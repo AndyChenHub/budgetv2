@@ -1,3 +1,4 @@
+import { Fragment } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import {
   formatCompactCents,
@@ -13,6 +14,13 @@ interface MonthlyTrendChartProps {
 }
 
 const CHART_HEIGHT = 128;
+
+function getSkippedMonthCount(prevKey: string, currKey: string): number {
+  const [py, pm] = prevKey.split("-").map(Number);
+  const [cy, cm] = currKey.split("-").map(Number);
+  if (!py || !pm || !cy || !cm) return 0;
+  return Math.max(0, (cy - py) * 12 + (cm - pm) - 1);
+}
 
 /**
  * Pure React Native vertical bar chart comparing historical monthly spend.
@@ -49,7 +57,11 @@ export function MonthlyTrendChart({
         />
       ) : null}
 
-      {points.map((pt) => {
+      {points.map((pt, idx) => {
+        const prevPt = idx > 0 ? points[idx - 1] : null;
+        const skippedMonths = prevPt
+          ? getSkippedMonthCount(prevPt.monthKey, pt.monthKey)
+          : 0;
         const selected = pt.monthKey === selectedMonth;
         const posCents = Math.max(0, pt.totalCents);
         const barH =
@@ -58,44 +70,57 @@ export function MonthlyTrendChart({
             : Math.max(12, Math.round((posCents / maxSpend) * CHART_HEIGHT));
         const fillColor = selected
           ? pt.isOverBudget
-            ? COLORS.coralDark
-            : COLORS.coral
+            ? COLORS.dangerMark
+            : COLORS.tint
           : pt.isOverBudget
-            ? "#F2B8AA"
-            : "#C9D8D8";
+            ? "#F5B8BC"
+            : COLORS.separator;
 
         return (
-          <Pressable
-            key={pt.monthKey}
-            onPress={() => onSelectMonth(pt.monthKey)}
-            style={[styles.col, scrollable ? styles.colFixed : styles.colFlex]}
-            accessibilityRole="button"
-            aria-pressed={selected}
-            accessibilityState={{ selected }}
-            accessibilityLabel={`${formatMonthLabel(pt.monthKey)}: ${formatCompactCents(pt.totalCents)}`}
-          >
-            <View style={styles.trackArea}>
+          <Fragment key={pt.monthKey}>
+            {skippedMonths > 0 ? (
+              <View
+                style={styles.gapCol}
+                accessible
+                accessibilityLabel={`${skippedMonths} empty month${skippedMonths === 1 ? "" : "s"} omitted`}
+              >
+                <View style={styles.gapLine} />
+                <Text style={styles.gapLabel} numberOfLines={1}>
+                  {skippedMonths}m
+                </Text>
+              </View>
+            ) : null}
+            <Pressable
+              onPress={() => onSelectMonth(pt.monthKey)}
+              style={[styles.col, scrollable ? styles.colFixed : styles.colFlex]}
+              accessibilityRole="button"
+              aria-pressed={selected}
+              accessibilityState={{ selected }}
+              accessibilityLabel={`${formatMonthLabel(pt.monthKey)}: ${formatCompactCents(pt.totalCents)}`}
+            >
+              <View style={styles.trackArea}>
+                <Text
+                  style={[styles.valLabel, selected && styles.valLabelActive]}
+                  numberOfLines={1}
+                >
+                  {pt.totalCents === 0 ? "—" : formatCompactCents(pt.totalCents)}
+                </Text>
+                <View
+                  style={[
+                    styles.bar,
+                    { height: barH, backgroundColor: fillColor },
+                    selected && styles.barSelected,
+                  ]}
+                />
+              </View>
               <Text
-                style={[styles.valLabel, selected && styles.valLabelActive]}
+                style={[styles.monthLabel, selected && styles.monthLabelActive]}
                 numberOfLines={1}
               >
-                {pt.totalCents === 0 ? "—" : formatCompactCents(pt.totalCents)}
+                {pt.shortLabel}
               </Text>
-              <View
-                style={[
-                  styles.bar,
-                  { height: barH, backgroundColor: fillColor },
-                  selected && styles.barSelected,
-                ]}
-              />
-            </View>
-            <Text
-              style={[styles.monthLabel, selected && styles.monthLabelActive]}
-              numberOfLines={1}
-            >
-              {pt.shortLabel}
-            </Text>
-          </Pressable>
+            </Pressable>
+          </Fragment>
         );
       })}
     </View>
@@ -113,7 +138,7 @@ export function MonthlyTrendChart({
         </View>
         {budgetCents > 0 ? (
           <View style={styles.legend}>
-            <View style={styles.legendDash} />
+            {showBudgetLine ? <View style={styles.legendDash} /> : null}
             <Text style={styles.legendText}>
               Cap {formatCompactCents(budgetCents)}
             </Text>
@@ -139,10 +164,8 @@ export function MonthlyTrendChart({
 const styles = StyleSheet.create({
   card: {
     backgroundColor: COLORS.surface,
-    borderRadius: RADIUS.lg,
+    borderRadius: RADIUS.xl,
     padding: SPACING.lg,
-    borderWidth: 1,
-    borderColor: COLORS.border,
     gap: SPACING.md,
     ...SHADOWS.card,
   },
@@ -203,8 +226,8 @@ const styles = StyleSheet.create({
     right: 0,
     borderTopWidth: 1,
     borderStyle: "dashed",
-    borderColor: COLORS.primary,
-    opacity: 0.45,
+    borderColor: COLORS.inkSubtle,
+    opacity: 0.7,
     zIndex: 1,
   },
   col: {
@@ -218,16 +241,38 @@ const styles = StyleSheet.create({
   colFixed: {
     width: 52,
   },
-  valLabel: {
-    fontSize: 10,
-    fontWeight: "600",
+  gapCol: {
+    width: 24,
+    alignItems: "center",
+    justifyContent: "flex-end",
+    gap: 6,
+    zIndex: 2,
+  },
+  gapLine: {
+    height: CHART_HEIGHT * 0.55,
+    width: 0,
+    borderLeftWidth: 1,
+    borderStyle: "dashed",
+    borderColor: COLORS.separator,
+    marginBottom: 4,
+  },
+  gapLabel: {
+    fontSize: 11,
+    fontWeight: "500",
     color: COLORS.inkMuted,
     fontVariant: ["tabular-nums"],
-    height: 14,
+    minHeight: 18,
+  },
+  valLabel: {
+    fontSize: 11,
+    fontWeight: "500",
+    color: COLORS.inkMuted,
+    fontVariant: ["tabular-nums"],
+    minHeight: 15,
   },
   valLabelActive: {
     color: COLORS.ink,
-    fontWeight: "800",
+    fontWeight: "700",
   },
   trackArea: {
     height: CHART_HEIGHT + 20,
@@ -253,10 +298,10 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: "600",
     color: COLORS.inkMuted,
-    height: 18,
+    minHeight: 18,
   },
   monthLabelActive: {
-    color: COLORS.ink,
-    fontWeight: "800",
+    color: COLORS.primaryText,
+    fontWeight: "700",
   },
 });

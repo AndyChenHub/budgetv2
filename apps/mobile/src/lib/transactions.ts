@@ -305,7 +305,53 @@ export function formatRecentTransactionTimestamp(
   return `${dayLabel}, ${hhmm}`;
 }
 
-/** Sorts logged transactions newest-first by calendar date, then `occurredAt` / `createdAt`. */
+/**
+ * Formats ALL-CAPS EFTPOS/Apple Pay merchant descriptions (e.g. `"SAMPLE GROCER METRO"`)
+ * into readable Title Case (`"Sample Grocer Metro"`) for UI display without mutating
+ * stored transaction records. Mixed-case names (`"Harbour Bistro"`, `"JB Hi-Fi"`) pass
+ * through untouched, and short uppercase tokens (`"BP"`, `"AU"`, `"IGA"`) stay crisp.
+ */
+const LOWERCASE_CONNECTORS = new Set([
+  "AND",
+  "AT",
+  "BY",
+  "FOR",
+  "IN",
+  "OF",
+  "ON",
+  "OR",
+  "THE",
+  "TO",
+]);
+
+export function formatMerchantDisplayName(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) return raw;
+  const hasLetters = /[A-Za-z]/.test(trimmed);
+  if (!hasLetters || trimmed !== trimmed.toUpperCase()) {
+    return trimmed;
+  }
+  const words = trimmed.split(/\s+/);
+  return words
+    .map((word, idx) => {
+      const alphaOnly = word.replace(/[^A-Z]/g, "");
+      if (idx > 0 && LOWERCASE_CONNECTORS.has(word)) {
+        return word.toLowerCase();
+      }
+      if (alphaOnly.length > 0 && alphaOnly.length <= 2 && /^[A-Z0-9]+$/.test(word)) {
+        return word;
+      }
+      return word
+        .toLowerCase()
+        .replace(
+          /(^|[-/'&])([a-z])/g,
+          (_, sep: string, ch: string) => `${sep}${ch.toUpperCase()}`,
+        );
+    })
+    .join(" ");
+}
+
+/** Sorts logged or pending transactions newest-first by calendar date, then `occurredAt` / `createdAt`. */
 export function sortRecentTransactions(
   items: ReadonlyArray<BudgetTransaction>,
 ): BudgetTransaction[] {

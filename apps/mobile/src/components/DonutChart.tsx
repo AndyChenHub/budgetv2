@@ -40,7 +40,7 @@ export function DonutChart({
       accessibilityRole="image"
       accessibilityLabel={`Monthly spending donut chart: ${centerValue} ${centerLabel}`}
     >
-      {/* Base warm-cream track ring */}
+      {/* Base neutral track ring */}
       <View
         style={[
           styles.ring,
@@ -183,7 +183,7 @@ const styles = StyleSheet.create({
   },
   centerValue: {
     fontSize: 16,
-    fontWeight: "600",
+    fontWeight: "700",
     color: COLORS.ink,
     fontVariant: ["tabular-nums"],
     letterSpacing: -0.45,
@@ -192,7 +192,7 @@ const styles = StyleSheet.create({
     fontSize: 13,
   },
   centerLabel: {
-    fontSize: 10.5,
+    fontSize: 11,
     fontWeight: "500",
     color: COLORS.inkMuted,
     marginTop: 1,
