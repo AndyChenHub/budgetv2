@@ -3,6 +3,13 @@
 All notable changes to **Budget App** are documented in this file.
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-12-08
+
+Crisp iOS spring motion (150-400ms) with rolling currency counters, sliding segmented controls, interactive donut slice focus, baseline-anchored trend bars, scroll-linked header chips, and full Reduce Motion support
+
+### Features
+- feat(mobile): obsidian hero overdrive and crisp iOS motion on Home and Summary (74c0d46)
+
 ## [1.1.0] - 2026-12-08
 
 Move all monthly budgets and savings goal editing into Settings, add tappable Category Breakdown sheets in Summary, and unlock editing/deleting historical Google Sheets transactions with safe in-place and cross-month sync.
