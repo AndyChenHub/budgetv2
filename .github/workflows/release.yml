@@ -1,0 +1,129 @@
+name: Cut Versioned Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: "Semantic version bump type"
+        required: true
+        default: "patch"
+        type: choice
+        options:
+          - patch
+          - minor
+          - major
+          - custom
+      custom_version:
+        description: "Explicit X.Y.Z version (used only when bump = custom)"
+        required: false
+        default: ""
+        type: string
+      notes_highlight:
+        description: "Optional highlight sentence shown at top of release notes"
+        required: false
+        default: ""
+        type: string
+
+concurrency:
+  group: cut-versioned-release
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  bump-and-tag:
+    name: Bump Version, Update Changelog & Tag
+    runs-on: ubuntu-latest
+    outputs:
+      release_tag: ${{ steps.bump.outputs.release_tag }}
+      next_version: ${{ steps.bump.outputs.next_version }}
+
+    steps:
+      - name: Ensure release runs from main
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::Cut Versioned Release must be run from the main branch (got ${{ github.ref }})."
+          exit 1
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Verify tests, types, and current manifests
+        run: |
+          pnpm version:check
+          pnpm test
+          pnpm typecheck
+
+      - name: Bump manifests, update CHANGELOG.md, commit & tag
+        id: bump
+        env:
+          INPUT_BUMP: ${{ inputs.bump }}
+          INPUT_CUSTOM: ${{ inputs.custom_version }}
+          INPUT_HIGHLIGHT: ${{ inputs.notes_highlight }}
+        run: |
+          set -euo pipefail
+          TARGET="$INPUT_BUMP"
+          if [ "$INPUT_BUMP" = "custom" ]; then
+            CLEAN_CUSTOM="$(printf '%s' "$INPUT_CUSTOM" | tr -d '[:space:]' | sed 's/^v//')"
+            if ! printf '%s' "$CLEAN_CUSTOM" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+              echo "::error::custom_version must be strict SemVer X.Y.Z (got '$INPUT_CUSTOM')."
+              exit 1
+            fi
+            TARGET="$CLEAN_CUSTOM"
+          fi
+
+          if [ -n "$INPUT_HIGHLIGHT" ]; then
+            node scripts/version.mjs bump "$TARGET" --changelog --highlight "$INPUT_HIGHLIGHT"
+          else
+            node scripts/version.mjs bump "$TARGET" --changelog
+          fi
+
+          NEXT_VER="$(node scripts/version.mjs current)"
+          NEXT_TAG="v${NEXT_VER}"
+
+          if git rev-parse -q --verify "refs/tags/${NEXT_TAG}" >/dev/null; then
+            echo "::error::Tag ${NEXT_TAG} already exists."
+            exit 1
+          fi
+
+          node scripts/version.mjs check --tag "$NEXT_TAG"
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add package.json apps/mobile/package.json packages/shared/package.json apps/mobile/app.json CHANGELOG.md
+          if git diff --cached --quiet; then
+            echo "::error::Version is already ${NEXT_VER}; choose a higher version to release."
+            exit 1
+          fi
+          git commit -m "chore(release): ${NEXT_TAG}"
+          git tag -a "$NEXT_TAG" -m "Release ${NEXT_TAG}"
+          git push origin HEAD:main "refs/tags/${NEXT_TAG}"
+
+          printf 'next_version=%s\n' "$NEXT_VER" >> "$GITHUB_OUTPUT"
+          printf 'release_tag=%s\n' "$NEXT_TAG" >> "$GITHUB_OUTPUT"
+          echo "Created and pushed ${NEXT_TAG}"
+
+  build-and-publish:
+    name: Build iOS IPA & Publish Release
+    needs: bump-and-tag
+    uses: ./.github/workflows/build-ios-ipa.yml
+    with:
+      release_tag: ${{ needs.bump-and-tag.outputs.release_tag }}
+      publish_release: true
+    secrets: inherit

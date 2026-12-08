@@ -1,6 +1,6 @@
 {
   "name": "budget-app",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "packageManager": "pnpm@10.28.2",
   "scripts": {
@@ -8,7 +8,10 @@
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "typecheck": "pnpm -r typecheck",
-    "mobile": "pnpm --filter @budget-app/mobile start"
+    "mobile": "pnpm --filter @budget-app/mobile start",
+    "version:current": "node scripts/version.mjs current",
+    "version:check": "node scripts/version.mjs check",
+    "version:bump": "node scripts/version.mjs bump"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",

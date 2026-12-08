@@ -101,7 +101,7 @@ const source = {
     "Unsigned iOS releases for Budget App built automatically via GitHub Actions. Import this source URL in FlareStore, AltStore, SideStore, or Feather for one-tap updates.",
   iconURL,
   website: `https://github.com/${repo}`,
-  tintColor: "#0F766E",
+  tintColor: "#0066D6",
   apps: [
     {
       name: "Budget App",
@@ -111,7 +111,7 @@ const source = {
       localizedDescription:
         "Captures Apple Pay NFC taps via iOS Shortcuts, keeps Transactions personal, displays a shared household Summary with category budgets, and mirrors approved rows one-way to Google Sheets.",
       iconURL,
-      tintColor: "#0F766E",
+      tintColor: "#0066D6",
       category: "finance",
       version,
       buildVersion,
