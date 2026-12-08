@@ -48,7 +48,13 @@ import {
   groupTransactionsByDate,
   sortRecentTransactions,
 } from "../../lib/transactions";
-import { COLORS, RADIUS, SHADOWS, SPACING } from "../../theme";
+import {
+  COLORS,
+  RADIUS,
+  SHADOWS,
+  SPACING,
+  splitFormattedCurrency,
+} from "../../theme";
 
 export default function FinanceDashboardScreen() {
   const router = useRouter();
@@ -406,13 +412,14 @@ export default function FinanceDashboardScreen() {
       ? `−${formatCents(Math.abs(summary.leftToSpendCents), household.currencyCode)}`
       : formatCents(summary.leftToSpendCents, household.currencyCode)
     : formatCents(summary.totalCents, household.currencyCode);
+  const balanceParts = splitFormattedCurrency(balanceDisplay);
   const avatarInitial = (activeMember?.displayName ?? "B")
     .slice(0, 1)
     .toUpperCase();
 
   return (
     <SafeAreaView style={styles.safe} edges={["top"]}>
-      {/* Compact Top Navigation Header */}
+      {/* Quiet Single-Line Top Navigation */}
       <View style={styles.topHeader}>
         <View style={styles.identity}>
           <View
@@ -423,17 +430,15 @@ export default function FinanceDashboardScreen() {
           >
             <Text style={styles.avatarText}>{avatarInitial}</Text>
           </View>
-          <View style={styles.identityText}>
-            <Text style={styles.eyebrow} numberOfLines={1}>
-              {mode === "demo"
-                ? myUnsortedCount > 0
-                  ? "Budget · Demo"
-                  : `${household.name} · Demo`
-                : household.name}
-            </Text>
+          <View style={styles.identityInline}>
             <Text style={styles.title} numberOfLines={1}>
               {activeMember?.displayName ?? "Dashboard"}
             </Text>
+            {mode === "demo" ? (
+              <View style={styles.demoTag}>
+                <Text style={styles.demoTagText}>Demo</Text>
+              </View>
+            ) : null}
           </View>
         </View>
 
@@ -572,18 +577,15 @@ export default function FinanceDashboardScreen() {
             horizontalPadding={0}
           />
 
-          {/* 1. COMPACT TOTAL BALANCE CARD (Deep Teal) */}
+          {/* 1. HERO BALANCE SURFACE (Deep Harbor Teal — the single bold anchor) */}
           <View style={styles.balanceCard}>
-            <View pointerEvents="none" style={styles.balanceArcLg} />
-            <View pointerEvents="none" style={styles.balanceArcSm} />
-
             <View style={styles.balanceTopRow}>
               <Text style={styles.balanceEyebrow}>
                 {hasBudget
                   ? isOver
-                    ? "OVER MONTHLY BUDGET"
-                    : "TOTAL BALANCE"
-                  : "MONTHLY SPEND"}
+                    ? "Over monthly budget"
+                    : "Available balance"
+                  : "Monthly spend"}
               </Text>
               <View style={styles.scopeToggle} accessibilityRole="tablist">
                 <Pressable
@@ -631,7 +633,17 @@ export default function FinanceDashboardScreen() {
               <Text
                 style={[styles.balanceValue, isOver && styles.balanceOverValue]}
               >
-                {balanceDisplay}
+                {balanceParts.whole}
+                {balanceParts.cents ? (
+                  <Text
+                    style={[
+                      styles.balanceCents,
+                      isOver && styles.balanceOverValue,
+                    ]}
+                  >
+                    {balanceParts.cents}
+                  </Text>
+                ) : null}
               </Text>
               {momDelta && prevMonthKey ? (
                 <View style={styles.momPill}>
@@ -663,7 +675,7 @@ export default function FinanceDashboardScreen() {
                     ]}
                   >
                     {momDelta.direction === "flat"
-                      ? `0%`
+                      ? `Flat`
                       : `${momDelta.percentChange}% vs ${formatMonthShortLabel(prevMonthKey)}`}
                   </Text>
                 </View>
@@ -680,15 +692,13 @@ export default function FinanceDashboardScreen() {
                   )}
                 </Text>
               </View>
-              <View style={styles.metricDivider} />
               <View style={styles.metricItem}>
                 <Text style={styles.metricLabel}>Spent</Text>
                 <Text style={styles.metricVal}>
                   {formatCents(summary.totalCents, household.currencyCode)}
                 </Text>
               </View>
-              <View style={styles.metricDivider} />
-              <View style={styles.metricItem}>
+              <View style={styles.metricItemRight}>
                 <Text style={styles.metricLabel}>Sheet</Text>
                 <Text style={styles.metricVal} numberOfLines={1}>
                   {scope === "all"
@@ -714,198 +724,183 @@ export default function FinanceDashboardScreen() {
               <View style={styles.pendingStripLeft}>
                 <View style={styles.pendingCoralDot} />
                 <Text style={styles.pendingStripText}>
-                  {myUnsortedCount} unclassified card
-                  {myUnsortedCount === 1 ? "" : "s"} ready to swipe
+                  {myUnsortedCount} pending transaction
+                  {myUnsortedCount === 1 ? "" : "s"} to sort
                 </Text>
               </View>
-              <Text style={styles.pendingStripCta}>Classify →</Text>
+              <Text style={styles.pendingStripCta}>Sort</Text>
             </Pressable>
           ) : null}
 
-          {/* 2. COMPACT MONTHLY SPENDING BREAKDOWN WITH DONUT CHART */}
-          <View style={styles.card}>
-            <View style={styles.cardHeader}>
-              <View>
-                <Text style={styles.cardTitle}>Monthly Spending</Text>
-                <Text style={styles.cardSub}>
-                  {formatMonthLabel(effectiveMonth)} ·{" "}
-                  {summary.transactionCount} transaction
-                  {summary.transactionCount === 1 ? "" : "s"}
-                </Text>
+          {/* 2 & 3. UNIFIED SPENDING DONUT + DOCKED SAVINGS GOAL MODULE */}
+          <View style={styles.overviewModule}>
+            <View style={styles.overviewTop}>
+              <View style={styles.cardHeader}>
+                <View>
+                  <Text style={styles.cardTitle}>Monthly spending</Text>
+                  <Text style={styles.cardSub}>
+                    {summary.transactionCount} transaction
+                    {summary.transactionCount === 1 ? "" : "s"}
+                  </Text>
+                </View>
+                <Pressable
+                  onPress={() =>
+                    router.push({
+                      pathname: "/(tabs)/summary",
+                      params: { month: effectiveMonth },
+                    })
+                  }
+                  hitSlop={8}
+                  style={({ pressed }) => [
+                    styles.coralLink,
+                    pressed && styles.pressedOpacity,
+                  ]}
+                  accessibilityRole="button"
+                  accessibilityLabel="View historical spending trends"
+                >
+                  <Text style={styles.coralLinkText}>Trends</Text>
+                  <Ionicons
+                    name="chevron-forward"
+                    size={13}
+                    color={COLORS.coralDark}
+                  />
+                </Pressable>
               </View>
-              <Pressable
-                onPress={() =>
-                  router.push({
-                    pathname: "/(tabs)/summary",
-                    params: { month: effectiveMonth },
-                  })
-                }
-                style={styles.coralLink}
-                accessibilityRole="button"
-                accessibilityLabel="View historical spending trends"
-              >
-                <Text style={styles.coralLinkText}>Trends</Text>
-                <Ionicons name="arrow-forward" size={12} color={COLORS.coral} />
-              </Pressable>
-            </View>
 
-            <View style={styles.donutBody}>
-              <DonutChart
-                slices={donutSlices}
-                size={112}
-                strokeWidth={17}
-                centerValue={formatCompactCents(summary.totalCents)}
-                centerLabel="spent"
-              />
+              <View style={styles.donutBody}>
+                <DonutChart
+                  slices={donutSlices}
+                  size={106}
+                  strokeWidth={15}
+                  centerValue={formatCompactCents(summary.totalCents)}
+                  centerLabel="spent"
+                />
 
-              <View style={styles.legendCol}>
-                {topLegend.length === 0 ? (
-                  <View style={styles.legendEmpty}>
-                    <Text style={styles.legendEmptyText}>
-                      No logged spend in{" "}
-                      {formatMonthShortLabel(effectiveMonth, {
-                        includeYear: true,
-                      })}
-                      .
-                    </Text>
-                    <Pressable
-                      onPress={() => void handlePullSheets()}
-                      disabled={pullingSheets}
-                      style={styles.pullMiniBtn}
-                      accessibilityRole="button"
-                    >
-                      <Text style={styles.pullMiniText}>
-                        {pullingSheets ? "Syncing…" : "Pull from Sheets"}
+                <View style={styles.legendCol}>
+                  {topLegend.length === 0 ? (
+                    <View style={styles.legendEmpty}>
+                      <Text style={styles.legendEmptyText}>
+                        No logged spend in{" "}
+                        {formatMonthShortLabel(effectiveMonth, {
+                          includeYear: true,
+                        })}
+                        .
                       </Text>
-                    </Pressable>
-                  </View>
-                ) : (
-                  <>
-                    {topLegend.map((item) => (
                       <Pressable
-                        key={item.key}
-                        onPress={() => {
-                          setDrawerQuery("");
-                          setDrawerCategory(item.key);
-                        }}
-                        style={styles.legendRow}
+                        onPress={() => void handlePullSheets()}
+                        disabled={pullingSheets}
+                        style={styles.pullMiniBtn}
                         accessibilityRole="button"
-                        accessibilityLabel={`Inspect ${item.label} transactions`}
                       >
-                        <View
-                          style={[
-                            styles.legendDot,
-                            { backgroundColor: item.color },
-                          ]}
-                        />
-                        <Text style={styles.legendName} numberOfLines={1}>
-                          {item.label}
-                        </Text>
-                        <Text style={styles.legendPct}>{item.percent}%</Text>
-                        <Text style={styles.legendAmt}>
-                          {formatCompactCents(item.valueCents)}
+                        <Text style={styles.pullMiniText}>
+                          {pullingSheets ? "Syncing…" : "Pull sheets"}
                         </Text>
                       </Pressable>
-                    ))}
-                    {extraSliceCount > 0 ? (
-                      <Text style={styles.legendMore}>
-                        +{extraSliceCount} more categor
-                        {extraSliceCount === 1 ? "y" : "ies"}
-                      </Text>
-                    ) : null}
-                  </>
-                )}
+                    </View>
+                  ) : (
+                    <>
+                      {topLegend.map((item) => (
+                        <Pressable
+                          key={item.key}
+                          onPress={() => {
+                            setDrawerQuery("");
+                            setDrawerCategory(item.key);
+                          }}
+                          style={styles.legendRow}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Inspect ${item.label} transactions`}
+                        >
+                          <View
+                            style={[
+                              styles.legendDot,
+                              { backgroundColor: item.color },
+                            ]}
+                          />
+                          <Text style={styles.legendName} numberOfLines={1}>
+                            {item.label}
+                          </Text>
+                          <Text style={styles.legendPct}>{item.percent}%</Text>
+                          <Text style={styles.legendAmt}>
+                            {formatCompactCents(item.valueCents)}
+                          </Text>
+                        </Pressable>
+                      ))}
+                      {extraSliceCount > 0 ? (
+                        <Text style={styles.legendMore}>
+                          +{extraSliceCount} more categor
+                          {extraSliceCount === 1 ? "y" : "ies"}
+                        </Text>
+                      ) : null}
+                    </>
+                  )}
+                </View>
               </View>
             </View>
-          </View>
 
-          {/* 3. SAVINGS GOAL PROGRESS BAR BELOW THE CHART */}
-          <Pressable
-            onPress={openGoalEditor}
-            style={({ pressed }) => [
-              styles.card,
-              styles.goalCard,
-              pressed && styles.cardPressed,
-            ]}
-            accessibilityRole="button"
-            accessibilityLabel={`Edit ${goalProgress.name}: ${goalProgress.percent}% complete`}
-          >
-            <View style={styles.goalTop}>
-              <View style={styles.goalTitleRow}>
-                <View style={styles.goalIconWrap}>
+            {/* Docked Savings Goal progress bar directly beneath the donut chart */}
+            <Pressable
+              onPress={openGoalEditor}
+              style={({ pressed }) => [
+                styles.goalDock,
+                pressed && styles.goalDockPressed,
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel={`Edit ${goalProgress.name}: ${goalProgress.percent}% complete`}
+            >
+              <View style={styles.goalTop}>
+                <Text style={styles.goalDockTitle} numberOfLines={1}>
+                  {goalProgress.name}
+                </Text>
+                <View style={styles.goalPctWrap}>
+                  <Text
+                    style={[
+                      styles.goalPctText,
+                      goalProgress.isComplete && styles.goalPctTextDone,
+                    ]}
+                  >
+                    {Math.min(goalProgress.percent, 100)}%
+                  </Text>
                   <Ionicons
-                    name={
-                      goalProgress.isComplete
-                        ? "checkmark-circle-outline"
-                        : "flag-outline"
-                    }
-                    size={16}
-                    color={
-                      goalProgress.isComplete ? COLORS.primary : COLORS.coral
-                    }
+                    name="chevron-forward"
+                    size={12}
+                    color={COLORS.inkSubtle}
                   />
                 </View>
-                <View style={styles.goalTitleText}>
-                  <Text style={styles.cardTitle} numberOfLines={1}>
-                    {goalProgress.name}
-                  </Text>
-                  <Text style={styles.goalHint} numberOfLines={1}>
-                    {goalProgress.isAutoFromBudget
-                      ? "Tracking unspent budget · tap to edit"
-                      : "Custom progress · tap to edit"}
-                  </Text>
-                </View>
               </View>
 
-              <View
-                style={[
-                  styles.goalPctPill,
-                  goalProgress.isComplete && styles.goalPctPillDone,
-                ]}
-              >
-                <Text
+              <View style={styles.goalTrack}>
+                <View
                   style={[
-                    styles.goalPctText,
-                    goalProgress.isComplete && styles.goalPctTextDone,
+                    styles.goalFill,
+                    {
+                      width: `${Math.min(
+                        Math.max(
+                          goalProgress.percent,
+                          goalProgress.savedCents > 0 ? 3 : 0,
+                        ),
+                        100,
+                      )}%`,
+                      backgroundColor: goalProgress.isComplete
+                        ? COLORS.primary
+                        : COLORS.coral,
+                    },
                   ]}
-                >
-                  {Math.min(goalProgress.percent, 100)}%
+                />
+              </View>
+
+              <View style={styles.goalFoot}>
+                <Text style={styles.goalSaved}>
+                  {formatCents(goalProgress.savedCents, household.currencyCode)}{" "}
+                  <Text style={styles.goalFootMuted}>saved</Text>
+                </Text>
+                <Text style={styles.goalFootMuted}>
+                  {goalProgress.isComplete
+                    ? `Goal reached (${formatCents(goalProgress.targetCents, household.currencyCode)})`
+                    : `${formatCents(goalProgress.remainingCents, household.currencyCode)} left of ${formatCents(goalProgress.targetCents, household.currencyCode)}`}
                 </Text>
               </View>
-            </View>
-
-            <View style={styles.goalTrack}>
-              <View
-                style={[
-                  styles.goalFill,
-                  {
-                    width: `${Math.min(
-                      Math.max(
-                        goalProgress.percent,
-                        goalProgress.savedCents > 0 ? 3 : 0,
-                      ),
-                      100,
-                    )}%`,
-                    backgroundColor: goalProgress.isComplete
-                      ? COLORS.primary
-                      : COLORS.coral,
-                  },
-                ]}
-              />
-            </View>
-
-            <View style={styles.goalFoot}>
-              <Text style={styles.goalSaved}>
-                {formatCents(goalProgress.savedCents, household.currencyCode)}{" "}
-                <Text style={styles.goalFootMuted}>saved</Text>
-              </Text>
-              <Text style={styles.goalFootMuted}>
-                {goalProgress.isComplete
-                  ? `Goal reached (${formatCents(goalProgress.targetCents, household.currencyCode)})`
-                  : `${formatCents(goalProgress.remainingCents, household.currencyCode)} to go · ${formatCents(goalProgress.targetCents, household.currencyCode)}`}
-              </Text>
-            </View>
-          </Pressable>
+            </Pressable>
+          </View>
 
           {/* Inline failed-sync alert (sibling Retry button — zero nested <button>s!) */}
           {myFailedMonthRows.map((tx) => (
@@ -951,30 +946,27 @@ export default function FinanceDashboardScreen() {
             }}
           />
 
-          {/* 5. EXPENSE CATEGORIES LIST AT BOTTOM WITH ICONS & AMOUNTS */}
-          <View style={styles.card}>
-            <View style={styles.cardHeader}>
-              <View>
-                <Text style={styles.cardTitle}>Expense Categories</Text>
-                <Text style={styles.cardSub}>
-                  Tap a category to view transactions
-                </Text>
-              </View>
+          {/* 5. EXPENSE CATEGORIES (calm inset grouped list with distinct radius) */}
+          <View style={styles.sectionBlock}>
+            <View style={styles.sectionHeader}>
+              <Text style={styles.sectionTitle}>Expense categories</Text>
               <Pressable
                 onPress={() => {
                   setDrawerQuery("");
                   setDrawerCategory("ALL");
                 }}
-                style={styles.allBtn}
+                hitSlop={8}
+                style={({ pressed }) => [pressed && styles.pressedOpacity]}
                 accessibilityRole="button"
                 accessibilityLabel="View all monthly transactions"
               >
-                <Text style={styles.allBtnText}>
+                <Text style={styles.sectionAction}>
                   All ({myMonthLogged.length})
                 </Text>
               </Pressable>
             </View>
 
+            <View style={styles.catGroupCard}>
             <View style={styles.catList}>
               {orderedCategories.map((row, idx) => {
                 const vis = getCategoryVisual(row.category);
@@ -1066,6 +1058,7 @@ export default function FinanceDashboardScreen() {
                   </Pressable>
                 );
               })}
+            </View>
             </View>
           </View>
 
@@ -1402,26 +1395,37 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   avatar: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+    width: 34,
+    height: 34,
+    borderRadius: 17,
     alignItems: "center",
     justifyContent: "center",
   },
-  avatarText: { color: COLORS.white, fontSize: 15, fontWeight: "800" },
-  identityText: { flex: 1 },
-  eyebrow: {
-    fontSize: 10,
-    fontWeight: "600",
-    color: COLORS.inkMuted,
-    textTransform: "uppercase",
-    letterSpacing: 0.5,
+  avatarText: { color: COLORS.white, fontSize: 14, fontWeight: "600" },
+  identityInline: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+    flex: 1,
+    minWidth: 0,
   },
   title: {
-    fontSize: 19,
-    fontWeight: "800",
+    fontSize: 21,
+    fontWeight: "600",
     color: COLORS.ink,
-    letterSpacing: -0.3,
+    letterSpacing: -0.45,
+    flexShrink: 1,
+  },
+  demoTag: {
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: RADIUS.pill,
+    backgroundColor: COLORS.surfaceSubtle,
+  },
+  demoTagText: {
+    fontSize: 10.5,
+    fontWeight: "600",
+    color: COLORS.inkMuted,
   },
   headerActions: {
     flexDirection: "row",
@@ -1526,34 +1530,14 @@ const styles = StyleSheet.create({
   },
   errText: { fontSize: 12, color: COLORS.danger, fontWeight: "600" },
 
-  // 1. Compact Deep Teal Total Balance Card
+  // 1. Deep Harbor Teal Hero Balance Surface (architectural, zero decorative orbs)
   balanceCard: {
     backgroundColor: COLORS.heroBg,
-    borderRadius: RADIUS.xl,
-    paddingHorizontal: 18,
-    paddingVertical: 15,
+    borderRadius: RADIUS.hero,
+    paddingHorizontal: 20,
+    paddingVertical: 17,
     gap: 6,
-    overflow: "hidden",
-    position: "relative",
     ...SHADOWS.elevated,
-  },
-  balanceArcLg: {
-    position: "absolute",
-    right: -36,
-    top: -42,
-    width: 136,
-    height: 136,
-    borderRadius: 68,
-    backgroundColor: "rgba(255, 255, 255, 0.055)",
-  },
-  balanceArcSm: {
-    position: "absolute",
-    right: 28,
-    bottom: -48,
-    width: 96,
-    height: 96,
-    borderRadius: 48,
-    backgroundColor: "rgba(232, 111, 82, 0.14)",
   },
   balanceTopRow: {
     flexDirection: "row",
@@ -1562,30 +1546,28 @@ const styles = StyleSheet.create({
     gap: SPACING.sm,
   },
   balanceEyebrow: {
-    fontSize: 10,
-    fontWeight: "700",
+    fontSize: 13,
+    fontWeight: "500",
     color: COLORS.heroMuted,
-    letterSpacing: 0.9,
+    letterSpacing: -0.1,
   },
   scopeToggle: {
     flexDirection: "row",
     backgroundColor: COLORS.heroSurface,
     borderRadius: RADIUS.pill,
     padding: 2,
-    borderWidth: 1,
-    borderColor: COLORS.heroBorder,
   },
   scopeBtn: {
-    paddingHorizontal: 10,
-    paddingVertical: 3,
+    paddingHorizontal: 11,
+    paddingVertical: 3.5,
     borderRadius: RADIUS.pill,
   },
   scopeBtnActive: {
     backgroundColor: COLORS.white,
   },
   scopeText: {
-    fontSize: 10,
-    fontWeight: "700",
+    fontSize: 11,
+    fontWeight: "600",
     color: COLORS.heroSub,
   },
   scopeTextActive: {
@@ -1593,17 +1575,24 @@ const styles = StyleSheet.create({
   },
   balanceValueRow: {
     flexDirection: "row",
-    alignItems: "center",
+    alignItems: "baseline",
     justifyContent: "space-between",
     gap: SPACING.sm,
     flexWrap: "wrap",
+    marginTop: 2,
   },
   balanceValue: {
-    fontSize: 31,
-    fontWeight: "800",
+    fontSize: 38,
+    fontWeight: "600",
     color: COLORS.white,
-    letterSpacing: -0.8,
+    letterSpacing: -1.35,
     fontVariant: ["tabular-nums"],
+  },
+  balanceCents: {
+    fontSize: 23,
+    fontWeight: "500",
+    color: "rgba(255, 255, 255, 0.64)",
+    letterSpacing: -0.4,
   },
   balanceOverValue: {
     color: COLORS.heroNegative,
@@ -1611,15 +1600,15 @@ const styles = StyleSheet.create({
   momPill: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 3,
-    backgroundColor: "rgba(255, 255, 255, 0.11)",
-    paddingHorizontal: 8,
-    paddingVertical: 3,
+    gap: 4,
+    backgroundColor: "rgba(255, 255, 255, 0.09)",
+    paddingHorizontal: 9,
+    paddingVertical: 4,
     borderRadius: RADIUS.pill,
   },
   momText: {
-    fontSize: 10,
-    fontWeight: "700",
+    fontSize: 11,
+    fontWeight: "600",
     fontVariant: ["tabular-nums"],
   },
   momDown: { color: COLORS.heroPositive },
@@ -1628,26 +1617,23 @@ const styles = StyleSheet.create({
   balanceMetrics: {
     flexDirection: "row",
     alignItems: "center",
-    marginTop: 6,
-    paddingTop: 10,
-    borderTopWidth: 1,
-    borderTopColor: COLORS.heroBorder,
+    justifyContent: "space-between",
+    marginTop: 10,
+    paddingTop: 12,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: "rgba(255, 255, 255, 0.16)",
+    gap: SPACING.md,
   },
-  metricItem: { flex: 1, gap: 1 },
-  metricDivider: {
-    width: 1,
-    height: 22,
-    backgroundColor: COLORS.heroBorder,
-    marginHorizontal: 8,
-  },
+  metricItem: { flex: 1, gap: 2 },
+  metricItemRight: { alignItems: "flex-end", gap: 2 },
   metricLabel: {
-    fontSize: 10,
-    fontWeight: "600",
+    fontSize: 11,
+    fontWeight: "400",
     color: COLORS.heroMuted,
   },
   metricVal: {
-    fontSize: 13,
-    fontWeight: "700",
+    fontSize: 13.5,
+    fontWeight: "600",
     color: COLORS.white,
     fontVariant: ["tabular-nums"],
   },
@@ -1689,18 +1675,49 @@ const styles = StyleSheet.create({
     color: COLORS.coral,
   },
 
-  // Shared card container
-  card: {
+  // Unified Spending + Docked Savings Overview Module (tier-2 radius: 20)
+  overviewModule: {
     backgroundColor: COLORS.surface,
-    borderRadius: RADIUS.lg + 2,
-    padding: 15,
+    borderRadius: RADIUS.xl,
     borderWidth: 1,
-    borderColor: COLORS.border,
-    gap: 12,
+    borderColor: COLORS.divider,
+    overflow: "hidden",
     ...SHADOWS.card,
   },
-  cardPressed: {
-    backgroundColor: COLORS.surfaceMuted,
+  overviewTop: {
+    paddingHorizontal: 18,
+    paddingTop: 16,
+    paddingBottom: 15,
+    gap: 13,
+  },
+  sectionBlock: {
+    gap: 8,
+    paddingTop: 4,
+  },
+  sectionHeader: {
+    flexDirection: "row",
+    alignItems: "baseline",
+    justifyContent: "space-between",
+    paddingHorizontal: 2,
+  },
+  sectionTitle: {
+    fontSize: 18,
+    fontWeight: "600",
+    color: COLORS.ink,
+    letterSpacing: -0.35,
+  },
+  sectionAction: {
+    fontSize: 13.5,
+    fontWeight: "500",
+    color: COLORS.inkMuted,
+  },
+  catGroupCard: {
+    backgroundColor: COLORS.surface,
+    borderRadius: RADIUS.lg,
+    paddingHorizontal: 15,
+    paddingVertical: 4,
+    borderWidth: 1,
+    borderColor: COLORS.divider,
   },
   cardHeader: {
     flexDirection: "row",
@@ -1709,29 +1726,27 @@ const styles = StyleSheet.create({
     gap: SPACING.sm,
   },
   cardTitle: {
-    fontSize: 15,
-    fontWeight: "800",
+    fontSize: 16,
+    fontWeight: "600",
     color: COLORS.ink,
-    letterSpacing: -0.2,
+    letterSpacing: -0.25,
   },
   cardSub: {
-    fontSize: 11,
+    fontSize: 12,
     color: COLORS.inkMuted,
     marginTop: 1,
   },
   coralLink: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 3,
-    backgroundColor: COLORS.coralSoft,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: RADIUS.pill,
+    gap: 2,
+    paddingVertical: 4,
+    paddingLeft: 6,
   },
   coralLinkText: {
-    fontSize: 11,
-    fontWeight: "700",
-    color: COLORS.coral,
+    fontSize: 13,
+    fontWeight: "600",
+    color: COLORS.coralDark,
   },
 
   // 2. Compact Donut Chart Card
@@ -1804,10 +1819,24 @@ const styles = StyleSheet.create({
     color: COLORS.primaryText,
   },
 
-  // 3. Savings Goal Progress Bar Card
-  goalCard: {
-    gap: 9,
-    paddingVertical: 13,
+  // 3. Docked Savings Goal Band (directly beneath Donut inside Overview module)
+  goalDock: {
+    backgroundColor: COLORS.surfaceTinted,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: COLORS.border,
+    paddingHorizontal: 18,
+    paddingVertical: 12,
+    gap: 7,
+  },
+  goalDockPressed: {
+    backgroundColor: COLORS.surfaceMuted,
+  },
+  goalDockTitle: {
+    fontSize: 13.5,
+    fontWeight: "600",
+    color: COLORS.ink,
+    flex: 1,
+    letterSpacing: -0.1,
   },
   goalTop: {
     flexDirection: "row",
@@ -1815,42 +1844,14 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     gap: SPACING.sm,
   },
-  goalTitleRow: {
+  goalPctWrap: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 10,
-    flex: 1,
-  },
-  goalIconWrap: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: COLORS.coralSoft,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  goalTitleText: {
-    flex: 1,
-  },
-  goalHint: {
-    fontSize: 11,
-    color: COLORS.inkMuted,
-  },
-  goalPctPill: {
-    backgroundColor: COLORS.coralSoft,
-    borderWidth: 1,
-    borderColor: COLORS.coralBorder,
-    paddingHorizontal: 9,
-    paddingVertical: 3,
-    borderRadius: RADIUS.pill,
-  },
-  goalPctPillDone: {
-    backgroundColor: COLORS.primarySoft,
-    borderColor: COLORS.primaryBorder,
+    gap: 2,
   },
   goalPctText: {
-    fontSize: 12,
-    fontWeight: "800",
+    fontSize: 12.5,
+    fontWeight: "600",
     color: COLORS.coralDark,
     fontVariant: ["tabular-nums"],
   },
@@ -1858,14 +1859,14 @@ const styles = StyleSheet.create({
     color: COLORS.primaryText,
   },
   goalTrack: {
-    height: 9,
-    borderRadius: 4.5,
+    height: 6,
+    borderRadius: 3,
     backgroundColor: COLORS.surfaceSubtle,
     overflow: "hidden",
   },
   goalFill: {
-    height: 9,
-    borderRadius: 4.5,
+    height: 6,
+    borderRadius: 3,
   },
   goalFoot: {
     flexDirection: "row",
@@ -1875,13 +1876,13 @@ const styles = StyleSheet.create({
   },
   goalSaved: {
     fontSize: 12,
-    fontWeight: "800",
+    fontWeight: "600",
     color: COLORS.ink,
     fontVariant: ["tabular-nums"],
   },
   goalFootMuted: {
-    fontSize: 11,
-    fontWeight: "500",
+    fontSize: 11.5,
+    fontWeight: "400",
     color: COLORS.inkMuted,
     fontVariant: ["tabular-nums"],
   },

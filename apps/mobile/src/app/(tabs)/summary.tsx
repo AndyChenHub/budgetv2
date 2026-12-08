@@ -37,7 +37,13 @@ import {
   countAllUnsorted,
   countUnsortedForMember,
 } from "../../lib/transactions";
-import { COLORS, RADIUS, SHADOWS, SPACING } from "../../theme";
+import {
+  COLORS,
+  RADIUS,
+  SHADOWS,
+  SPACING,
+  splitFormattedCurrency,
+} from "../../theme";
 
 export default function SummaryScreen() {
   const router = useRouter();
@@ -262,10 +268,7 @@ export default function SummaryScreen() {
         }
       >
         <View style={styles.topHeader}>
-          <View>
-            <Text style={styles.eyebrow}>{household.name}</Text>
-            <Text style={styles.title}>Summary</Text>
-          </View>
+          <Text style={styles.title}>Summary</Text>
           <Pressable
             onPress={() => void handlePullSheets()}
             disabled={pullingSheets}
@@ -286,7 +289,7 @@ export default function SummaryScreen() {
               />
             )}
             <Text style={styles.syncPillText}>
-              {pullingSheets ? "Syncing…" : "Pull Sheets"}
+              {pullingSheets ? "Syncing…" : "Pull sheets"}
             </Text>
           </Pressable>
         </View>
@@ -397,8 +400,7 @@ export default function SummaryScreen() {
         <View style={styles.heroCard}>
           <View style={styles.heroTopRow}>
             <Text style={styles.heroLabel}>
-              {formatMonthLabel(effectiveMonth)} ·{" "}
-              {scopedMember ? scopedMember.displayName : "Household"}
+              {scopedMember ? scopedMember.displayName : "Household"} spend
             </Text>
             {momDelta && prevMonthKey ? (
               <View
@@ -447,15 +449,27 @@ export default function SummaryScreen() {
           </View>
 
           <Text style={styles.heroValue}>
-            {formatCents(summary.totalCents, household.currencyCode)}
+            {(() => {
+              const parts = splitFormattedCurrency(
+                formatCents(summary.totalCents, household.currencyCode),
+              );
+              return (
+                <>
+                  {parts.whole}
+                  {parts.cents ? (
+                    <Text style={styles.heroCents}>{parts.cents}</Text>
+                  ) : null}
+                </>
+              );
+            })()}
           </Text>
           <Text style={styles.heroSub}>
             {summary.transactionCount} transaction
             {summary.transactionCount === 1 ? "" : "s"}
             {summary.refundTotalCents < 0
-              ? ` · incl. ${formatCents(Math.abs(summary.refundTotalCents), household.currencyCode)} refunds`
+              ? `, includes ${formatCents(Math.abs(summary.refundTotalCents), household.currencyCode)} refunded`
               : ""}
-            {scopedUnsortedCount > 0 ? ` · ${scopedUnsortedCount} pending` : ""}
+            {scopedUnsortedCount > 0 ? `, ${scopedUnsortedCount} pending` : ""}
           </Text>
 
           {hasAnyBudget ? (
@@ -849,22 +863,15 @@ const styles = StyleSheet.create({
   },
   topHeader: {
     flexDirection: "row",
-    alignItems: "flex-end",
+    alignItems: "center",
     justifyContent: "space-between",
     gap: SPACING.md,
   },
-  eyebrow: {
-    fontSize: 11,
-    fontWeight: "600",
-    color: COLORS.inkMuted,
-    textTransform: "uppercase",
-    letterSpacing: 0.5,
-  },
   title: {
-    fontSize: 28,
-    fontWeight: "800",
+    fontSize: 26,
+    fontWeight: "600",
     color: COLORS.ink,
-    letterSpacing: -0.5,
+    letterSpacing: -0.6,
   },
   syncPill: {
     flexDirection: "row",
@@ -961,7 +968,7 @@ const styles = StyleSheet.create({
   },
   heroCard: {
     backgroundColor: COLORS.heroBg,
-    borderRadius: RADIUS.xl,
+    borderRadius: RADIUS.hero,
     padding: SPACING.xl,
     gap: 6,
     ...SHADOWS.elevated,
@@ -974,34 +981,40 @@ const styles = StyleSheet.create({
     flexWrap: "wrap",
   },
   heroLabel: {
-    fontSize: 12,
-    fontWeight: "600",
+    fontSize: 13,
+    fontWeight: "500",
     color: COLORS.heroMuted,
   },
   deltaPill: {
     flexDirection: "row",
     alignItems: "center",
     gap: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
+    paddingHorizontal: 9,
+    paddingVertical: 3.5,
     borderRadius: RADIUS.pill,
   },
-  deltaDown: { backgroundColor: "rgba(74, 222, 128, 0.14)" },
-  deltaUp: { backgroundColor: "rgba(251, 113, 133, 0.16)" },
+  deltaDown: { backgroundColor: "rgba(126, 230, 181, 0.14)" },
+  deltaUp: { backgroundColor: "rgba(255, 178, 158, 0.14)" },
   deltaFlat: { backgroundColor: COLORS.heroSurface },
   deltaText: {
     fontSize: 11,
-    fontWeight: "700",
+    fontWeight: "600",
     fontVariant: ["tabular-nums"],
   },
   deltaFlatText: { color: COLORS.heroSub },
   heroValue: {
     fontSize: 38,
-    fontWeight: "800",
+    fontWeight: "600",
     color: COLORS.white,
-    letterSpacing: -0.9,
+    letterSpacing: -1.35,
     fontVariant: ["tabular-nums"],
     marginTop: 2,
+  },
+  heroCents: {
+    fontSize: 23,
+    fontWeight: "500",
+    color: "rgba(255, 255, 255, 0.64)",
+    letterSpacing: -0.4,
   },
   heroSub: { fontSize: 13, color: COLORS.heroSub },
   heroTrack: {
@@ -1031,11 +1044,9 @@ const styles = StyleSheet.create({
     marginHorizontal: SPACING.sm,
   },
   heroStatLabel: {
-    fontSize: 10,
-    fontWeight: "700",
+    fontSize: 11,
+    fontWeight: "400",
     color: COLORS.heroMuted,
-    textTransform: "uppercase",
-    letterSpacing: 0.4,
   },
   heroStatValue: {
     fontSize: 15,

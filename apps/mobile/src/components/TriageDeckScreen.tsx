@@ -17,7 +17,13 @@ import {
   suggestCategoryForMerchant,
 } from "../lib/categories";
 import { formatFriendlyDateLabel } from "../lib/transactions";
-import { COLORS, RADIUS, SHADOWS, SPACING } from "../theme";
+import {
+  COLORS,
+  RADIUS,
+  SHADOWS,
+  SPACING,
+  splitFormattedCurrency,
+} from "../theme";
 
 interface TriageDeckScreenProps {
   memberName: string;
@@ -246,12 +252,12 @@ export function TriageDeckScreen({
   });
   const nextCardScale = pan.x.interpolate({
     inputRange: [-SCREEN_W * 0.7, 0, SCREEN_W * 0.7],
-    outputRange: [1, 0.94, 1],
+    outputRange: [1, 0.945, 1],
     extrapolate: "clamp",
   });
   const nextCardTranslateY = pan.x.interpolate({
     inputRange: [-SCREEN_W * 0.7, 0, SCREEN_W * 0.7],
-    outputRange: [0, 14, 0],
+    outputRange: [0, 15, 0],
     extrapolate: "clamp",
   });
 
@@ -275,11 +281,13 @@ export function TriageDeckScreen({
               <View style={[styles.avatar, { backgroundColor: memberColor }]}>
                 <Text style={styles.avatarText}>{initial}</Text>
               </View>
-              <View>
-                <Text style={styles.eyebrow}>
-                  {isDemo ? "Review · Demo" : "Daily Review"}
-                </Text>
-                <Text style={styles.heading}>All Caught Up</Text>
+              <View style={styles.headingInline}>
+                <Text style={styles.heading}>All caught up</Text>
+                {isDemo ? (
+                  <View style={styles.demoTag}>
+                    <Text style={styles.demoTagText}>Demo</Text>
+                  </View>
+                ) : null}
               </View>
             </View>
           </View>
@@ -287,14 +295,14 @@ export function TriageDeckScreen({
           <View style={styles.doneCard}>
             <View style={styles.doneBadgeOuter}>
               <View style={styles.doneBadgeInner}>
-                <Ionicons name="checkmark" size={34} color={COLORS.white} />
+                <Ionicons name="checkmark" size={32} color={COLORS.white} />
               </View>
             </View>
-            <Text style={styles.doneTitle}>Deck Cleared</Text>
+            <Text style={styles.doneTitle}>Deck cleared</Text>
             <Text style={styles.doneBody}>
               {classifiedThisSession > 0
-                ? `${classifiedThisSession} transaction${classifiedThisSession === 1 ? "" : "s"} (${formatCents(classifiedTotalCents, currencyCode)}) classified and queued for Google Sheets.`
-                : "No pending transactions waiting to review."}
+                ? `${classifiedThisSession} transaction${classifiedThisSession === 1 ? "" : "s"} (${formatCents(classifiedTotalCents, currencyCode)}) logged and queued for Google Sheets.`
+                : "No pending transactions waiting to sort."}
             </Text>
 
             <View style={styles.doneTrack}>
@@ -310,8 +318,7 @@ export function TriageDeckScreen({
               accessibilityRole="button"
               accessibilityLabel="Continue to finance dashboard"
             >
-              <Text style={styles.proceedBtnText}>Go to Home Dashboard</Text>
-              <Ionicons name="arrow-forward" size={18} color={COLORS.white} />
+              <Text style={styles.proceedBtnText}>Open dashboard</Text>
             </Pressable>
 
             {onSimulateTap ? (
@@ -338,45 +345,43 @@ export function TriageDeckScreen({
   const formattedAmt = isRefund
     ? `+${formatCents(Math.abs(topCard.amountCents), currencyCode)}`
     : formatCents(topCard.amountCents, currencyCode);
+  const amtParts = splitFormattedCurrency(formattedAmt);
   const friendlyDate = formatFriendlyDateLabel(topCard.txDate, todayIso);
   const currentCardNumber = classifiedThisSession + 1;
 
   return (
     <SafeAreaView style={styles.safe}>
       <View style={styles.container}>
-        {/* Header & Skip */}
+        {/* Quiet single-line header */}
         <View style={styles.topBar}>
           <View style={styles.brandLeft}>
             <View style={[styles.avatar, { backgroundColor: memberColor }]}>
               <Text style={styles.avatarText}>{initial}</Text>
             </View>
-            <View>
-              <Text style={styles.eyebrow}>
-                {memberName}
-                {isDemo ? " · Demo" : ""}
-              </Text>
-              <Text style={styles.heading}>Sort Transactions</Text>
+            <View style={styles.headingInline}>
+              <Text style={styles.heading}>Sort transactions</Text>
+              {isDemo ? (
+                <View style={styles.demoTag}>
+                  <Text style={styles.demoTagText}>Demo</Text>
+                </View>
+              ) : null}
             </View>
           </View>
 
           <Pressable
             onPress={onProceedToHome}
             disabled={busy}
+            hitSlop={8}
             style={({ pressed }) => [
               styles.skipBtn,
               busy && { opacity: 0.45 },
-              pressed && styles.pressedBg,
+              pressed && styles.pressedOpacity,
             ]}
             accessibilityRole="button"
             accessibilityLabel="Skip to home dashboard"
             accessibilityState={{ disabled: busy }}
           >
             <Text style={styles.skipText}>Dashboard</Text>
-            <Ionicons
-              name="chevron-forward"
-              size={14}
-              color={COLORS.inkSecondary}
-            />
           </Pressable>
         </View>
 
@@ -384,17 +389,17 @@ export function TriageDeckScreen({
         <View style={styles.progressBlock}>
           <View style={styles.progressMeta}>
             <Text style={styles.progressCount}>
-              Card {currentCardNumber} of {totalSessionDeck}
+              {currentCardNumber} of {totalSessionDeck}
             </Text>
             <Text style={styles.progressLeft}>
-              {pendingItems.length} remaining
+              {pendingItems.length} left
             </Text>
           </View>
           <View style={styles.progressTrack}>
             <View
               style={[
                 styles.progressFill,
-                { width: `${Math.max(progressPct, 8)}%` },
+                { width: `${Math.max(progressPct, 10)}%` },
               ]}
             />
           </View>
@@ -522,7 +527,17 @@ export function TriageDeckScreen({
               </View>
 
               <Text style={[styles.cardAmount, isRefund && styles.refundText]}>
-                {formattedAmt}
+                {amtParts.whole}
+                {amtParts.cents ? (
+                  <Text
+                    style={[
+                      styles.cardAmountCents,
+                      isRefund && styles.refundText,
+                    ]}
+                  >
+                    {amtParts.cents}
+                  </Text>
+                ) : null}
               </Text>
 
               <Text style={styles.cardMerchant} numberOfLines={2}>
@@ -543,20 +558,10 @@ export function TriageDeckScreen({
             </View>
 
             <View style={styles.swipeHintRow}>
-              <View style={styles.hintItem}>
-                <Ionicons name="arrow-back" size={12} color={COLORS.coral} />
-                <Text style={styles.hintLeft}>Swipe to ignore</Text>
-              </View>
-              <View style={styles.hintItem}>
-                <Text style={styles.hintRight}>
-                  Swipe for {suggestedVis.shortLabel}
-                </Text>
-                <Ionicons
-                  name="arrow-forward"
-                  size={12}
-                  color={COLORS.primary}
-                />
-              </View>
+              <Text style={styles.hintLeft}>Ignore</Text>
+              <Text style={styles.hintRight}>
+                Log as {suggestedVis.shortLabel}
+              </Text>
             </View>
           </Animated.View>
         </View>
@@ -570,7 +575,7 @@ export function TriageDeckScreen({
 
         {/* 1-Tap Category Chips (2x4 symmetric grid) */}
         <View style={styles.chipsSection}>
-          <Text style={styles.chipsTitle}>Or tap a category to classify</Text>
+          <Text style={styles.chipsTitle}>Tap a category</Text>
           <View style={styles.grid}>
             {categories.map((cat) => {
               const vis = getCategoryVisual(cat);
@@ -698,45 +703,48 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   avatar: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
+    width: 34,
+    height: 34,
+    borderRadius: 17,
     alignItems: "center",
     justifyContent: "center",
   },
   avatarText: {
     color: COLORS.white,
-    fontSize: 16,
-    fontWeight: "800",
-  },
-  eyebrow: {
-    fontSize: 11,
+    fontSize: 14,
     fontWeight: "600",
-    color: COLORS.inkMuted,
-    textTransform: "uppercase",
-    letterSpacing: 0.5,
+  },
+  headingInline: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    flexShrink: 1,
   },
   heading: {
     fontSize: 20,
-    fontWeight: "800",
+    fontWeight: "600",
     color: COLORS.ink,
-    letterSpacing: -0.3,
+    letterSpacing: -0.4,
+  },
+  demoTag: {
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: RADIUS.pill,
+    backgroundColor: COLORS.surfaceSubtle,
+  },
+  demoTagText: {
+    fontSize: 10.5,
+    fontWeight: "600",
+    color: COLORS.inkMuted,
   },
   skipBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 2,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: RADIUS.pill,
-    backgroundColor: COLORS.surface,
-    borderWidth: 1,
-    borderColor: COLORS.border,
+    paddingHorizontal: 6,
+    paddingVertical: 6,
   },
   skipText: {
-    fontSize: 12,
-    fontWeight: "700",
-    color: COLORS.inkSecondary,
+    fontSize: 13.5,
+    fontWeight: "500",
+    color: COLORS.inkMuted,
   },
   pressedBg: { backgroundColor: COLORS.surfaceSubtle },
   pressedOpacity: { opacity: 0.88 },
@@ -763,20 +771,20 @@ const styles = StyleSheet.create({
     fontVariant: ["tabular-nums"],
   },
   progressTrack: {
-    height: 5,
-    borderRadius: 2.5,
-    backgroundColor: COLORS.border,
+    height: 3.5,
+    borderRadius: 2,
+    backgroundColor: COLORS.surfaceSubtle,
     overflow: "hidden",
   },
   progressFill: {
-    height: 5,
-    borderRadius: 2.5,
+    height: 3.5,
+    borderRadius: 2,
     backgroundColor: COLORS.primary,
   },
   deckArea: {
     flex: 1,
-    minHeight: 268,
-    maxHeight: 350,
+    minHeight: 276,
+    maxHeight: 356,
     position: "relative",
     alignItems: "center",
     justifyContent: "center",
@@ -787,22 +795,24 @@ const styles = StyleSheet.create({
     top: 0,
     left: 0,
     right: 0,
-    bottom: 18,
+    bottom: 30,
     backgroundColor: COLORS.surface,
-    borderRadius: RADIUS.xl,
+    borderRadius: RADIUS.hero,
     borderWidth: 1,
     borderColor: COLORS.border,
     padding: SPACING.xl,
   },
   backCardThird: {
-    backgroundColor: "#F6F2EA",
-    transform: [{ scale: 0.88 }, { translateY: 26 }],
-    opacity: 0.7,
+    backgroundColor: "#EAE5DC",
+    borderColor: "#DDD6C9",
+    transform: [{ scale: 0.89 }, { translateY: 31 }],
+    opacity: 0.9,
   },
   backCardSecond: {
-    backgroundColor: "#FDFBF7",
+    backgroundColor: "#F5F2EB",
+    borderColor: "#E0DAD0",
     justifyContent: "space-between",
-    opacity: 0.92,
+    opacity: 1,
     ...SHADOWS.card,
   },
   backPreviewAmount: {
@@ -900,22 +910,28 @@ const styles = StyleSheet.create({
     marginBottom: 2,
   },
   cardAmount: {
-    fontSize: 40,
-    fontWeight: "800",
+    fontSize: 44,
+    fontWeight: "600",
     color: COLORS.ink,
-    letterSpacing: -1,
+    letterSpacing: -1.5,
     fontVariant: ["tabular-nums"],
+  },
+  cardAmountCents: {
+    fontSize: 27,
+    fontWeight: "500",
+    color: COLORS.inkMuted,
+    letterSpacing: -0.6,
   },
   refundText: {
     color: COLORS.success,
   },
   cardMerchant: {
-    fontSize: 18,
-    fontWeight: "700",
+    fontSize: 17,
+    fontWeight: "600",
     color: COLORS.ink,
     textAlign: "center",
-    letterSpacing: -0.2,
-    lineHeight: 23,
+    letterSpacing: -0.25,
+    lineHeight: 22,
   },
   suggestPill: {
     flexDirection: "row",
@@ -979,17 +995,15 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   chipsTitle: {
-    fontSize: 11,
-    fontWeight: "700",
+    fontSize: 12,
+    fontWeight: "500",
     color: COLORS.inkMuted,
-    textTransform: "uppercase",
-    letterSpacing: 0.5,
     textAlign: "center",
   },
   grid: {
     flexDirection: "row",
     flexWrap: "wrap",
-    gap: 6,
+    gap: 7,
   },
   catTile: {
     width: "23%",
@@ -1001,11 +1015,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 4,
     borderRadius: RADIUS.md,
     borderWidth: 1,
-    borderColor: COLORS.border,
+    borderColor: COLORS.divider,
     backgroundColor: COLORS.surface,
     gap: 4,
     minHeight: 60,
-    ...SHADOWS.pill,
   },
   catTileSuggested: {
     borderColor: COLORS.primary,

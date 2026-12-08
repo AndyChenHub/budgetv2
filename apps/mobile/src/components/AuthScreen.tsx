@@ -337,9 +337,9 @@ const styles = StyleSheet.create({
   },
   brandTitle: {
     fontSize: 28,
-    fontWeight: "800",
+    fontWeight: "600",
     color: COLORS.ink,
-    letterSpacing: -0.5,
+    letterSpacing: -0.65,
   },
   brandSub: {
     fontSize: 14,
@@ -350,12 +350,12 @@ const styles = StyleSheet.create({
   },
   card: {
     backgroundColor: COLORS.surface,
-    borderRadius: RADIUS.xl,
+    borderRadius: RADIUS.hero,
     padding: SPACING.xl,
     borderWidth: 1,
-    borderColor: COLORS.border,
+    borderColor: COLORS.divider,
     gap: SPACING.md,
-    ...SHADOWS.elevated,
+    ...SHADOWS.card,
   },
   badgeIcon: {
     width: 52,
@@ -369,9 +369,10 @@ const styles = StyleSheet.create({
   badgeIconWarn: { backgroundColor: COLORS.warningSoft },
   cardTitle: {
     fontSize: 20,
-    fontWeight: "800",
+    fontWeight: "600",
     color: COLORS.ink,
     textAlign: "center",
+    letterSpacing: -0.35,
   },
   cardBody: {
     fontSize: 14,

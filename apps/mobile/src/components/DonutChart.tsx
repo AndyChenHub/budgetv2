@@ -183,20 +183,18 @@ const styles = StyleSheet.create({
   },
   centerValue: {
     fontSize: 16,
-    fontWeight: "800",
+    fontWeight: "600",
     color: COLORS.ink,
     fontVariant: ["tabular-nums"],
-    letterSpacing: -0.4,
+    letterSpacing: -0.45,
   },
   centerValueSmall: {
     fontSize: 13,
   },
   centerLabel: {
-    fontSize: 10,
-    fontWeight: "600",
+    fontSize: 10.5,
+    fontWeight: "500",
     color: COLORS.inkMuted,
-    textTransform: "uppercase",
-    letterSpacing: 0.4,
     marginTop: 1,
   },
 });

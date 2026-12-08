@@ -156,11 +156,13 @@ export default function SettingsScreen() {
   return (
     <SafeAreaView style={styles.safe} edges={["top"]}>
       <ScrollView contentContainerStyle={styles.content}>
-        <View>
-          <Text style={styles.eyebrow}>
-            {mode === "demo" ? "Local Demo Mode" : "Connected to Supabase"}
-          </Text>
+        <View style={styles.titleRow}>
           <Text style={styles.title}>Settings</Text>
+          <View style={styles.modePill}>
+            <Text style={styles.modePillText}>
+              {mode === "demo" ? "Demo" : "Live"}
+            </Text>
+          </View>
         </View>
 
         {mode === "supabase" ? (
@@ -243,7 +245,7 @@ export default function SettingsScreen() {
                     style={[styles.memberRow, selected && styles.memberRowActive]}
                     accessibilityRole="radio"
                     aria-checked={selected}
-                    accessibilityState={{ selected }}
+                    accessibilityState={{ checked: selected }}
                   >
                     <View style={styles.memberLeft}>
                       <View
@@ -652,29 +654,43 @@ const styles = StyleSheet.create({
     width: "100%",
     alignSelf: "center",
   },
-  eyebrow: {
-    fontSize: 12,
-    fontWeight: "600",
-    color: COLORS.inkMuted,
-    textTransform: "uppercase",
-    letterSpacing: 0.5,
+  titleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: SPACING.sm,
   },
   title: {
-    fontSize: 30,
-    fontWeight: "800",
+    fontSize: 26,
+    fontWeight: "600",
     color: COLORS.ink,
-    letterSpacing: -0.5,
+    letterSpacing: -0.6,
+  },
+  modePill: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: RADIUS.pill,
+    backgroundColor: COLORS.surfaceSubtle,
+  },
+  modePillText: {
+    fontSize: 11.5,
+    fontWeight: "600",
+    color: COLORS.inkSecondary,
   },
   card: {
     backgroundColor: COLORS.surface,
     borderRadius: RADIUS.lg,
     padding: SPACING.lg,
     borderWidth: 1,
-    borderColor: COLORS.border,
+    borderColor: COLORS.divider,
     gap: SPACING.sm,
-    ...SHADOWS.card,
   },
-  cardTitle: { fontSize: 16, fontWeight: "700", color: COLORS.ink },
+  cardTitle: {
+    fontSize: 15.5,
+    fontWeight: "600",
+    color: COLORS.ink,
+    letterSpacing: -0.2,
+  },
   cardSub: { fontSize: 13, color: COLORS.inkSecondary, lineHeight: 19 },
   updateHeaderRow: {
     flexDirection: "row",

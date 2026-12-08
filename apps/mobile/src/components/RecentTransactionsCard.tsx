@@ -3,14 +3,14 @@ import { formatCents, type BudgetTransaction } from "@budget-app/shared";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { getCategoryVisual } from "../lib/categories";
 import { formatRecentTransactionTimestamp } from "../lib/transactions";
-import { COLORS, RADIUS, SHADOWS, SPACING } from "../theme";
+import { COLORS, RADIUS, SPACING } from "../theme";
 
 interface RecentTransactionsCardProps {
   /** Personal logged transactions already sorted newest-first (strictly scoped to `activeMember`). */
   items: ReadonlyArray<BudgetTransaction>;
   currencyCode: string;
   todayIso: string;
-  /** Maximum rows shown inline before tapping `View All` (default 5). */
+  /** Maximum rows shown inline before tapping `View all` (default 5). */
   maxItems?: number;
   /** Friendly month string used in the empty state. */
   monthLabel: string;
@@ -19,10 +19,9 @@ interface RecentTransactionsCardProps {
 }
 
 /**
- * Clean, airy Recent Transactions list styled after minimalist fintech feeds:
- * bold `"Recent Transactions"` header + subtle `"View All"` link, soft circular
- * icon badge, merchant + `"Today, 09:42"` subtitle, and right-aligned signed
- * tabular amount (`-$59.99` expenses, `$187.50` refunds/credits).
+ * Open-canvas Recent Transactions section matching minimalist fintech feeds:
+ * sits directly on the alabaster canvas without an enclosing card border so
+ * the balance hero and spending overview own the elevation hierarchy.
  */
 export function RecentTransactionsCard({
   items,
@@ -36,7 +35,7 @@ export function RecentTransactionsCard({
   const visible = items.slice(0, Math.max(1, maxItems));
 
   return (
-    <View style={styles.card}>
+    <View style={styles.section}>
       <View style={styles.header}>
         <Text style={styles.heading}>Recent Transactions</Text>
         <Pressable
@@ -122,25 +121,20 @@ export function RecentTransactionsCard({
 }
 
 const styles = StyleSheet.create({
-  card: {
-    backgroundColor: COLORS.surface,
-    borderRadius: RADIUS.xl,
-    paddingHorizontal: 18,
-    paddingTop: 18,
-    paddingBottom: 10,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    ...SHADOWS.card,
+  section: {
+    paddingTop: 6,
+    paddingBottom: 2,
   },
   header: {
     flexDirection: "row",
     alignItems: "baseline",
     justifyContent: "space-between",
-    marginBottom: 8,
+    paddingHorizontal: 2,
+    marginBottom: 6,
   },
   heading: {
     fontSize: 18,
-    fontWeight: "700",
+    fontWeight: "600",
     color: COLORS.ink,
     letterSpacing: -0.35,
   },
@@ -150,28 +144,28 @@ const styles = StyleSheet.create({
     color: COLORS.inkMuted,
   },
   pressedLink: {
-    opacity: 0.6,
+    opacity: 0.55,
   },
   list: {
-    gap: 2,
+    gap: 1,
   },
   row: {
     flexDirection: "row",
     alignItems: "center",
     paddingVertical: 10,
-    marginHorizontal: -6,
-    paddingHorizontal: 6,
-    borderRadius: RADIUS.md,
+    marginHorizontal: -8,
+    paddingHorizontal: 8,
+    borderRadius: RADIUS.lg,
     gap: 13,
   },
   rowPressed: {
-    backgroundColor: COLORS.surfaceMuted,
+    backgroundColor: COLORS.surfaceSubtle,
   },
   iconCircle: {
     width: 44,
     height: 44,
     borderRadius: 22,
-    backgroundColor: "#F2EFEA",
+    backgroundColor: COLORS.surfaceSubtle,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -218,12 +212,13 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: SPACING.sm + 2,
     paddingVertical: 14,
+    paddingHorizontal: 2,
   },
   emptyCircle: {
     width: 38,
     height: 38,
     borderRadius: 19,
-    backgroundColor: "#F2EFEA",
+    backgroundColor: COLORS.surfaceSubtle,
     alignItems: "center",
     justifyContent: "center",
   },

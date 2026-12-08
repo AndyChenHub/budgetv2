@@ -224,8 +224,8 @@ export function MonthStrip({
           <View style={styles.modalCard}>
             <View style={styles.modalHeader}>
               <View>
-                <Text style={styles.modalTitle}>Select Month &amp; Year</Text>
-                <Text style={styles.modalSub}>Available: {rangeCaption}</Text>
+                <Text style={styles.modalTitle}>Select month</Text>
+                <Text style={styles.modalSub}>{rangeCaption}</Text>
               </View>
               <Pressable
                 onPress={() => setPickerOpen(false)}
@@ -382,41 +382,39 @@ const styles = StyleSheet.create({
     flexShrink: 1,
   },
   navBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: COLORS.surface,
-    borderWidth: 1,
-    borderColor: COLORS.border,
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: COLORS.surfaceSubtle,
     alignItems: "center",
     justifyContent: "center",
   },
   navBtnPressed: {
-    backgroundColor: COLORS.surfaceSubtle,
+    opacity: 0.7,
   },
   navBtnDisabled: {
-    opacity: 0.4,
+    opacity: 0.35,
   },
   selectorPill: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 7,
-    paddingHorizontal: 13,
-    minHeight: 34,
+    gap: 6,
+    paddingHorizontal: 12,
+    minHeight: 32,
     borderRadius: RADIUS.pill,
     backgroundColor: COLORS.surface,
     borderWidth: 1,
-    borderColor: COLORS.border,
-    ...SHADOWS.pill,
+    borderColor: COLORS.divider,
     flexShrink: 1,
   },
   selectorPillPressed: {
     backgroundColor: COLORS.surfaceSubtle,
   },
   selectorText: {
-    fontSize: 13,
-    fontWeight: "700",
+    fontSize: 13.5,
+    fontWeight: "600",
     color: COLORS.ink,
+    letterSpacing: -0.15,
     fontVariant: ["tabular-nums"],
   },
   todayBtn: {
