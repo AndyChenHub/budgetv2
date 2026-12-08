@@ -1,9 +1,27 @@
 import { Ionicons } from "@expo/vector-icons";
 import * as Clipboard from "expo-clipboard";
+import Constants from "expo-constants";
+import * as Linking from "expo-linking";
 import { useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import {
+  ActivityIndicator,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useBudget } from "../../context/BudgetContext";
+import {
+  checkForAppUpdate,
+  formatByteSize,
+  formatVersionLabel,
+  getFlareStoreSourceUrl,
+  isAllowedGithubDownloadUrl,
+  normalizeGithubRepo,
+  type AppUpdateCheckResult,
+} from "../../lib/appUpdate";
 import { getCurrentMonthKey } from "../../lib/id";
 import { getMemberMonthTabLabel } from "../../lib/transactions";
 import { COLORS, RADIUS, SPACING } from "../../theme";
@@ -19,6 +37,13 @@ const SHORTCUT_JSON_TEMPLATE = JSON.stringify(
   2,
 );
 
+const APP_VERSION = Constants.expoConfig?.version ?? "0.1.0";
+const APP_BUILD = Constants.expoConfig?.ios?.buildNumber ?? "1";
+const APP_BUNDLE_ID =
+  Constants.expoConfig?.ios?.bundleIdentifier ?? "com.household.budgetapp";
+const GITHUB_REPO = normalizeGithubRepo(process.env.EXPO_PUBLIC_GITHUB_REPO);
+const FLARESTORE_SOURCE_URL = getFlareStoreSourceUrl(GITHUB_REPO);
+
 export default function SettingsScreen() {
   const {
     mode,
@@ -32,11 +57,34 @@ export default function SettingsScreen() {
   } = useBudget();
 
   const [copiedField, setCopiedField] = useState<string | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [updateResult, setUpdateResult] =
+    useState<AppUpdateCheckResult | null>(null);
 
   async function copy(label: string, value: string) {
     await Clipboard.setStringAsync(value);
     setCopiedField(label);
     setTimeout(() => setCopiedField(null), 2000);
+  }
+
+  async function handleCheckUpdates() {
+    setCheckingUpdate(true);
+    try {
+      const res = await checkForAppUpdate({
+        currentVersion: APP_VERSION,
+        currentBuild: APP_BUILD,
+        bundleIdentifier: APP_BUNDLE_ID,
+        repo: GITHUB_REPO,
+      });
+      setUpdateResult(res);
+    } finally {
+      setCheckingUpdate(false);
+    }
+  }
+
+  async function openTrustedUrl(url: string) {
+    if (!isAllowedGithubDownloadUrl(url)) return;
+    await Linking.openURL(url).catch(() => undefined);
   }
 
   const cfg = household.sheetConfig;
@@ -45,6 +93,7 @@ export default function SettingsScreen() {
     getCurrentMonthKey(),
     activeMember?.sheetCode,
   );
+  const installedLabel = formatVersionLabel(APP_VERSION, APP_BUILD);
 
   return (
     <SafeAreaView style={styles.safe} edges={["top"]}>
@@ -102,6 +151,167 @@ export default function SettingsScreen() {
         </View>
 
         <View style={styles.card}>
+          <View style={styles.updateHeaderRow}>
+            <Text style={styles.cardTitle}>App Updates (FlareStore)</Text>
+            <Text style={styles.versionPill}>{installedLabel}</Text>
+          </View>
+          <Text style={styles.cardSub}>
+            Checks GitHub Releases ({GITHUB_REPO}) for the latest .ipa built
+            from <Text style={styles.codeInline}>main</Text>. iOS blocks apps
+            from overwriting themselves directly, so install updates via{" "}
+            <Text style={styles.codeInline}>FlareStore</Text>.
+          </Text>
+
+          <Pressable
+            onPress={() => void handleCheckUpdates()}
+            disabled={checkingUpdate}
+            style={[styles.actionBtn, checkingUpdate && styles.actionBtnDisabled]}
+            accessibilityRole="button"
+            accessibilityLabel="Check GitHub for app updates"
+          >
+            {checkingUpdate ? (
+              <View style={styles.btnInner}>
+                <ActivityIndicator size="small" color={COLORS.white} />
+                <Text style={styles.actionBtnText}>Checking GitHub...</Text>
+              </View>
+            ) : (
+              <View style={styles.btnInner}>
+                <Ionicons
+                  name="cloud-download-outline"
+                  size={18}
+                  color={COLORS.white}
+                />
+                <Text style={styles.actionBtnText}>Check for Updates</Text>
+              </View>
+            )}
+          </Pressable>
+
+          {updateResult?.status === "update_available" ? (
+            <View style={styles.updateAvailBox}>
+              <View style={styles.updateHeaderRow}>
+                <Text style={styles.updateAvailTitle}>
+                  Update ready:{" "}
+                  {formatVersionLabel(
+                    updateResult.latest.version,
+                    updateResult.latest.buildNumber,
+                  )}
+                </Text>
+                {updateResult.latest.ipaSizeBytes ? (
+                  <Text style={styles.updateAvailMeta}>
+                    {formatByteSize(updateResult.latest.ipaSizeBytes)}
+                  </Text>
+                ) : null}
+              </View>
+              {updateResult.latest.publishedAt ? (
+                <Text style={styles.updateAvailMeta}>
+                  Published {updateResult.latest.publishedAt.slice(0, 10)}
+                </Text>
+              ) : null}
+              {updateResult.latest.notes ? (
+                <Text style={styles.updateNotes} numberOfLines={5}>
+                  {updateResult.latest.notes}
+                </Text>
+              ) : null}
+              <View style={styles.updateActionsRow}>
+                <Pressable
+                  onPress={() =>
+                    void openTrustedUrl(updateResult.latest.ipaDownloadUrl)
+                  }
+                  style={styles.updatePrimaryBtn}
+                  accessibilityRole="button"
+                >
+                  <Ionicons
+                    name="download-outline"
+                    size={16}
+                    color={COLORS.white}
+                  />
+                  <Text style={styles.updatePrimaryText}>Download .ipa</Text>
+                </Pressable>
+                <Pressable
+                  onPress={() =>
+                    void copy("ipa", updateResult.latest.ipaDownloadUrl)
+                  }
+                  style={styles.updateSecondaryBtn}
+                  accessibilityRole="button"
+                >
+                  <Text style={styles.updateSecondaryText}>
+                    {copiedField === "ipa" ? "Copied URL" : "Copy .ipa URL"}
+                  </Text>
+                </Pressable>
+              </View>
+              <Text style={styles.footnote}>
+                Tap Download .ipa → Share to FlareStore (or paste the copied URL
+                into FlareStore to sign &amp; install over this version without
+                losing data).
+              </Text>
+            </View>
+          ) : null}
+
+          {updateResult?.status === "up_to_date" ? (
+            <View style={styles.okBox}>
+              <Ionicons
+                name="checkmark-circle-outline"
+                size={16}
+                color={COLORS.success}
+              />
+              <Text style={styles.okText}>
+                You&apos;re on the latest release (
+                {formatVersionLabel(
+                  updateResult.latest.version,
+                  updateResult.latest.buildNumber,
+                )}
+                ).
+              </Text>
+            </View>
+          ) : null}
+
+          {updateResult?.status === "no_releases" ? (
+            <View style={styles.infoBox}>
+              <Ionicons
+                name="information-circle-outline"
+                size={16}
+                color={COLORS.info}
+              />
+              <Text style={styles.infoText}>
+                No GitHub Release published yet. Once the &ldquo;Build iOS
+                Unsigned IPA&rdquo; action finishes, updates will appear here.
+              </Text>
+            </View>
+          ) : null}
+
+          {updateResult?.status === "error" ? (
+            <View style={styles.warnBox}>
+              <Ionicons
+                name="alert-circle-outline"
+                size={16}
+                color={COLORS.warning}
+              />
+              <Text style={styles.warnText}>{updateResult.message}</Text>
+            </View>
+          ) : null}
+
+          <Pressable
+            onPress={() => void copy("source", FLARESTORE_SOURCE_URL)}
+            style={styles.copyBox}
+            accessibilityRole="button"
+            accessibilityLabel="Copy FlareStore source JSON URL"
+          >
+            <Text style={styles.copyLabel}>
+              {copiedField === "source"
+                ? "Copied FlareStore Source URL"
+                : "FlareStore Source URL (tap to copy)"}
+            </Text>
+            <Text style={styles.mono} numberOfLines={2}>
+              {FLARESTORE_SOURCE_URL}
+            </Text>
+          </Pressable>
+          <Text style={styles.footnote}>
+            Add this URL once inside FlareStore → Sources for automatic update
+            badges whenever new changes are pushed to GitHub.
+          </Text>
+        </View>
+
+        <View style={styles.card}>
           <Text style={styles.cardTitle}>Google Sheet Target</Text>
           <Text style={styles.kv}>
             Routing:{" "}
@@ -118,11 +328,13 @@ export default function SettingsScreen() {
             ID: {cfg.spreadsheetId}
           </Text>
           <Text style={styles.kv}>
-            Columns: {cfg.columns.date}=DATE · {cfg.columns.transaction}=TRANSACTION ·{" "}
-            {cfg.columns.type}=CATEGORY · {cfg.columns.amount}=ACTUAL
+            Columns: {cfg.columns.date}=DATE · {cfg.columns.transaction}
+            =TRANSACTION · {cfg.columns.type}=CATEGORY · {cfg.columns.amount}
+            =ACTUAL
           </Text>
           <Text style={styles.kv}>
-            Bounds: "{cfg.headerMarker}" → "{cfg.footerMarker}" ·{" "}
+            Bounds: &ldquo;{cfg.headerMarker}&rdquo; → &ldquo;{cfg.footerMarker}
+            &rdquo; ·{" "}
             {cfg.autoInsertAboveTotal ? "auto-insert above Total" : "fixed rows"}
           </Text>
           <Text style={styles.kv}>
@@ -131,19 +343,27 @@ export default function SettingsScreen() {
 
           {!cfg.verifiedLayout ? (
             <View style={styles.warnBox}>
-              <Ionicons name="shield-checkmark-outline" size={16} color={COLORS.warning} />
+              <Ionicons
+                name="shield-checkmark-outline"
+                size={16}
+                color={COLORS.warning}
+              />
               <Text style={styles.warnText}>
-                Sync safety gate active: confirm exact column letters on tab "
-                {cfg.tabName}" and set verifiedLayout=true in households.sheet_config
-                before running live sync.
+                Sync safety gate active: confirm exact column letters on tab
+                &ldquo;{cfg.tabName}&rdquo; and set verifiedLayout=true in
+                households.sheet_config before running live sync.
               </Text>
             </View>
           ) : (
             <View style={styles.okBox}>
-              <Ionicons name="checkmark-circle-outline" size={16} color={COLORS.success} />
+              <Ionicons
+                name="checkmark-circle-outline"
+                size={16}
+                color={COLORS.success}
+              />
               <Text style={styles.okText}>
-                Verified workbook layout active (header marker "{cfg.headerMarker}"
-                required before every write).
+                Verified workbook layout active (header marker &ldquo;
+                {cfg.headerMarker}&rdquo; required before every write).
               </Text>
             </View>
           )}
@@ -182,7 +402,9 @@ export default function SettingsScreen() {
             accessibilityLabel="Copy webhook URL"
           >
             <Text style={styles.copyLabel}>
-              {copiedField === "url" ? "Copied Webhook URL" : "Webhook URL (tap to copy)"}
+              {copiedField === "url"
+                ? "Copied Webhook URL"
+                : "Webhook URL (tap to copy)"}
             </Text>
             <Text style={styles.mono} numberOfLines={2}>
               {ingestWebhookUrl}
@@ -239,6 +461,87 @@ const styles = StyleSheet.create({
   },
   cardTitle: { fontSize: 16, fontWeight: "700", color: COLORS.ink },
   cardSub: { fontSize: 13, color: COLORS.inkSecondary, lineHeight: 19 },
+  updateHeaderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: SPACING.sm,
+  },
+  versionPill: {
+    fontSize: 11,
+    fontWeight: "700",
+    color: COLORS.primaryText,
+    backgroundColor: COLORS.primarySoft,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: RADIUS.pill,
+    overflow: "hidden",
+    fontVariant: ["tabular-nums"],
+  },
+  btnInner: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: SPACING.sm,
+  },
+  updateAvailBox: {
+    backgroundColor: COLORS.primarySoft,
+    borderRadius: RADIUS.md,
+    padding: SPACING.md,
+    gap: SPACING.xs,
+    borderWidth: 1,
+    borderColor: COLORS.primary,
+  },
+  updateAvailTitle: {
+    fontSize: 14,
+    fontWeight: "800",
+    color: COLORS.primaryText,
+    flexShrink: 1,
+  },
+  updateAvailMeta: {
+    fontSize: 11,
+    fontWeight: "600",
+    color: COLORS.primaryText,
+    fontVariant: ["tabular-nums"],
+  },
+  updateNotes: {
+    fontSize: 12,
+    color: COLORS.ink,
+    lineHeight: 17,
+    marginTop: 2,
+  },
+  updateActionsRow: {
+    flexDirection: "row",
+    gap: SPACING.sm,
+    marginTop: SPACING.xs,
+  },
+  updatePrimaryBtn: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    backgroundColor: COLORS.primary,
+    borderRadius: RADIUS.md,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+  },
+  updatePrimaryText: { color: COLORS.white, fontSize: 13, fontWeight: "700" },
+  updateSecondaryBtn: {
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.primary,
+    borderRadius: RADIUS.md,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+  },
+  updateSecondaryText: {
+    color: COLORS.primaryText,
+    fontSize: 13,
+    fontWeight: "700",
+  },
   memberList: { gap: SPACING.sm, marginTop: SPACING.xs },
   memberRow: {
     flexDirection: "row",
@@ -263,7 +566,21 @@ const styles = StyleSheet.create({
   },
   avatarText: { color: COLORS.white, fontWeight: "700", fontSize: 15 },
   memberName: { fontSize: 15, fontWeight: "700", color: COLORS.ink },
-  kv: { fontSize: 13, color: COLORS.inkSecondary, fontVariant: ["tabular-nums"] },
+  kv: {
+    fontSize: 13,
+    color: COLORS.inkSecondary,
+    fontVariant: ["tabular-nums"],
+  },
+  infoBox: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: SPACING.sm,
+    backgroundColor: COLORS.infoSoft,
+    padding: SPACING.md,
+    borderRadius: RADIUS.md,
+    marginTop: SPACING.xs,
+  },
+  infoText: { flex: 1, fontSize: 12, color: COLORS.info, lineHeight: 17 },
   warnBox: {
     flexDirection: "row",
     alignItems: "flex-start",
@@ -291,6 +608,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     marginTop: SPACING.xs,
   },
+  actionBtnDisabled: { opacity: 0.7 },
   actionBtnText: { color: COLORS.white, fontWeight: "700", fontSize: 14 },
   codeInline: { fontWeight: "700", color: COLORS.ink },
   copyBox: {

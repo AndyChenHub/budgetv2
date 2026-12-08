@@ -1,6 +1,14 @@
 name: Build iOS Unsigned IPA
 
 on:
+  push:
+    branches:
+      - main
+    paths:
+      - "apps/mobile/**"
+      - "packages/shared/**"
+      - "scripts/generate-altstore-source.mjs"
+      - "pnpm-lock.yaml"
   workflow_dispatch:
     inputs:
       demo_mode:
@@ -8,29 +16,75 @@ on:
         required: false
         default: false
         type: boolean
+      publish_release:
+        description: "Publish GitHub Release + FlareStore source.json automatically"
+        required: false
+        default: true
+        type: boolean
       version_suffix:
         description: "Optional filename suffix (e.g. rc1)"
         required: false
         default: ""
         type: string
-  push:
-    tags:
-      - "v*"
+
+concurrency:
+  group: ios-ipa-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build-ios-ipa:
-    name: Build Unsigned Release IPA (arm64)
+    name: Build & Publish Unsigned Release IPA (arm64)
     runs-on: macos-latest
     timeout-minutes: 45
 
     steps:
+      - name: Check build configuration
+        id: config
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          INPUT_DEMO_MODE: ${{ inputs.demo_mode || false }}
+          INPUT_PUBLISH: ${{ inputs.publish_release }}
+          SB_URL: ${{ vars.EXPO_PUBLIC_SUPABASE_URL || secrets.EXPO_PUBLIC_SUPABASE_URL }}
+          SB_ANON: ${{ vars.EXPO_PUBLIC_SUPABASE_ANON_KEY || secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
+        run: |
+          set -euo pipefail
+          if [ "$INPUT_DEMO_MODE" = "true" ]; then
+            echo "should_run=true" >> "$GITHUB_OUTPUT"
+            echo "publish_release=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [ -z "$SB_URL" ] || [ -z "$SB_ANON" ]; then
+            if [ "$EVENT_NAME" = "push" ] && [ "$REF_TYPE" = "branch" ]; then
+              echo "::notice::Skipping automatic iOS IPA build on push because EXPO_PUBLIC_SUPABASE_URL / EXPO_PUBLIC_SUPABASE_ANON_KEY are not configured yet in repo Variables/Secrets."
+              echo "should_run=false" >> "$GITHUB_OUTPUT"
+              echo "publish_release=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "::error::Missing EXPO_PUBLIC_SUPABASE_URL or EXPO_PUBLIC_SUPABASE_ANON_KEY."
+            echo "Add them under Repo → Settings → Secrets and variables → Actions → Variables (or Secrets), or re-run with demo_mode=true."
+            exit 1
+          fi
+
+          SHOULD_PUBLISH="true"
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$INPUT_PUBLISH" = "false" ]; then
+            SHOULD_PUBLISH="false"
+          fi
+          echo "should_run=true" >> "$GITHUB_OUTPUT"
+          echo "publish_release=$SHOULD_PUBLISH" >> "$GITHUB_OUTPUT"
+
       - name: Checkout repository
+        if: steps.config.outputs.should_run == 'true'
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 5
 
       - name: Inspect and select Xcode
+        if: steps.config.outputs.should_run == 'true'
         run: |
           echo "Installed Xcode bundles:"
           ls -d /Applications/Xcode*.app || true
@@ -42,77 +96,114 @@ jobs:
           xcodebuild -version
 
       - name: Setup pnpm
+        if: steps.config.outputs.should_run == 'true'
         uses: pnpm/action-setup@v4
 
       - name: Setup Node.js
+        if: steps.config.outputs.should_run == 'true'
         uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: pnpm
 
       - name: Install dependencies
+        if: steps.config.outputs.should_run == 'true'
         run: pnpm install --frozen-lockfile
 
       - name: Verify tests and types before native build
+        if: steps.config.outputs.should_run == 'true'
         run: |
           pnpm test
           pnpm typecheck
 
+      - name: Stamp monotonic iOS buildNumber and read version
+        id: meta
+        if: steps.config.outputs.should_run == 'true'
+        env:
+          RUN_NUMBER: ${{ github.run_number }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          node -e '
+            const fs = require("fs");
+            const p = "apps/mobile/app.json";
+            const cfg = JSON.parse(fs.readFileSync(p, "utf8"));
+            cfg.expo.ios = cfg.expo.ios || {};
+            cfg.expo.ios.buildNumber = String(process.env.RUN_NUMBER);
+            fs.writeFileSync(p, JSON.stringify(cfg, null, 2) + "\n");
+          '
+          APP_VER="$(node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync("apps/mobile/app.json","utf8")).expo.version)')"
+          BUNDLE_ID="$(node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync("apps/mobile/app.json","utf8")).expo.ios.bundleIdentifier)')"
+          if [ "$REF_TYPE" = "tag" ]; then
+            REL_TAG="$REF_NAME"
+          else
+            REL_TAG="v${APP_VER}-b${RUN_NUMBER}"
+          fi
+          printf 'app_version=%s\n' "$APP_VER" >> "$GITHUB_OUTPUT"
+          printf 'build_number=%s\n' "$RUN_NUMBER" >> "$GITHUB_OUTPUT"
+          printf 'bundle_id=%s\n' "$BUNDLE_ID" >> "$GITHUB_OUTPUT"
+          printf 'release_tag=%s\n' "$REL_TAG" >> "$GITHUB_OUTPUT"
+          echo "Building Budget App v${APP_VER} (build ${RUN_NUMBER}, tag ${REL_TAG})"
+
       - name: Prepare Expo public environment (.env)
+        if: steps.config.outputs.should_run == 'true'
         env:
           INPUT_DEMO_MODE: ${{ inputs.demo_mode || false }}
           SB_URL: ${{ vars.EXPO_PUBLIC_SUPABASE_URL || secrets.EXPO_PUBLIC_SUPABASE_URL }}
           SB_ANON: ${{ vars.EXPO_PUBLIC_SUPABASE_ANON_KEY || secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
           SB_HH: ${{ vars.EXPO_PUBLIC_HOUSEHOLD_ID || secrets.EXPO_PUBLIC_HOUSEHOLD_ID || '00000000-0000-4000-8000-000000000001' }}
+          GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
           if [ "$INPUT_DEMO_MODE" = "true" ]; then
-            echo "Building in Demo Mode (in-memory sample data)."
-            printf 'EXPO_PUBLIC_DEMO_MODE=true\n' > apps/mobile/.env
+            {
+              printf 'EXPO_PUBLIC_DEMO_MODE=true\n'
+              printf 'EXPO_PUBLIC_GITHUB_REPO=%s\n' "$GH_REPO"
+            } > apps/mobile/.env
           else
-            if [ -z "$SB_URL" ] || [ -z "$SB_ANON" ]; then
-              echo "::error::Missing EXPO_PUBLIC_SUPABASE_URL or EXPO_PUBLIC_SUPABASE_ANON_KEY."
-              echo "Add them under GitHub Repo → Settings → Secrets and variables → Actions → Variables"
-              echo "(or re-run this workflow with demo_mode=true)."
-              exit 1
-            fi
             {
               printf 'EXPO_PUBLIC_SUPABASE_URL=%s\n' "$SB_URL"
               printf 'EXPO_PUBLIC_SUPABASE_ANON_KEY=%s\n' "$SB_ANON"
               printf 'EXPO_PUBLIC_HOUSEHOLD_ID=%s\n' "$SB_HH"
+              printf 'EXPO_PUBLIC_GITHUB_REPO=%s\n' "$GH_REPO"
               printf 'EXPO_PUBLIC_DEMO_MODE=false\n'
             } > apps/mobile/.env
-            echo "Wrote apps/mobile/.env for live Supabase mode (values masked)."
+            echo "Wrote apps/mobile/.env for live Supabase mode."
           fi
 
       - name: Cache CocoaPods downloads
+        if: steps.config.outputs.should_run == 'true'
         uses: actions/cache@v4
         with:
           path: ~/Library/Caches/CocoaPods
-          key: cocoapods-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'apps/mobile/app.json') }}
+          key: cocoapods-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'apps/mobile/package.json') }}
           restore-keys: |
             cocoapods-${{ runner.os }}-
 
       - name: Generate native iOS project (Expo prebuild)
+        if: steps.config.outputs.should_run == 'true'
         working-directory: apps/mobile
         env:
           CI: 1
         run: pnpm exec expo prebuild --platform ios --clean --non-interactive --no-install
 
       - name: Configure Node path for Xcode script phases
+        if: steps.config.outputs.should_run == 'true'
         working-directory: apps/mobile/ios
         run: |
           NODE_BIN="$(command -v node)"
           printf 'export NODE_BINARY=%q\n' "$NODE_BIN" > .xcode.env.local
-          cat .xcode.env.local
 
       - name: Install CocoaPods
+        if: steps.config.outputs.should_run == 'true'
         working-directory: apps/mobile/ios
         env:
           LANG: en_US.UTF-8
         run: pod install || pod install --repo-update
 
       - name: Build unsigned arm64 Release archive
+        if: steps.config.outputs.should_run == 'true'
         working-directory: apps/mobile/ios
         env:
           CI: 1
@@ -167,6 +258,7 @@ jobs:
 
       - name: Package unsigned .ipa and verify JS bundle
         id: package
+        if: steps.config.outputs.should_run == 'true'
         working-directory: apps/mobile/ios
         env:
           SUFFIX: ${{ inputs.version_suffix }}
@@ -178,7 +270,6 @@ jobs:
             echo "::error::Built .app bundle not found in archive"
             exit 1
           fi
-
           if [ ! -f "$APP_PATH/Info.plist" ]; then
             echo "::error::Info.plist missing from $APP_PATH"
             exit 1
@@ -204,23 +295,72 @@ jobs:
           rm -rf build/Payload "build/$IPA_NAME"
           mkdir -p build/Payload
           cp -R "$APP_PATH" build/Payload/
-          # Strip any placeholder signature so Sideloadly / AltStore / SideStore re-signs cleanly.
+          # Strip any placeholder signature so FlareStore / AltStore / Sideloadly re-signs cleanly.
           rm -rf build/Payload/*.app/_CodeSignature
 
           (cd build && zip -qry "$IPA_NAME" Payload)
+          IPA_SIZE="$(stat -f%z "build/$IPA_NAME")"
           ls -lh "build/$IPA_NAME"
           shasum -a 256 "build/$IPA_NAME"
           printf 'ipa_name=%s\n' "$IPA_NAME" >> "$GITHUB_OUTPUT"
+          printf 'ipa_size=%s\n' "$IPA_SIZE" >> "$GITHUB_OUTPUT"
           printf 'artifact_name=%s\n' "$BASE_NAME" >> "$GITHUB_OUTPUT"
 
       - name: Clean temporary .env
         if: always()
         run: rm -f apps/mobile/.env
 
-      - name: Upload unsigned .ipa artifact
+      - name: Upload unsigned .ipa workflow artifact
+        if: steps.config.outputs.should_run == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: ${{ steps.package.outputs.artifact_name }}
           path: apps/mobile/ios/build/${{ steps.package.outputs.ipa_name }}
           retention-days: 30
           if-no-files-found: error
+
+      - name: Publish GitHub Release & FlareStore source.json
+        if: steps.config.outputs.should_run == 'true' && steps.config.outputs.publish_release == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          REL_TAG: ${{ steps.meta.outputs.release_tag }}
+          APP_VER: ${{ steps.meta.outputs.app_version }}
+          BUILD_NUM: ${{ steps.meta.outputs.build_number }}
+          BUNDLE_ID: ${{ steps.meta.outputs.bundle_id }}
+          IPA_NAME: ${{ steps.package.outputs.ipa_name }}
+          IPA_SIZE: ${{ steps.package.outputs.ipa_size }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          NOTES="$(git log -1 --pretty='format:%s (%h)')"
+          PREV_SOURCE="apps/mobile/ios/build/prev-source.json"
+          curl -fsSL "https://github.com/${GH_REPO}/releases/latest/download/source.json" -o "$PREV_SOURCE" || rm -f "$PREV_SOURCE"
+
+          node scripts/generate-altstore-source.mjs \
+            --repo "$GH_REPO" \
+            --version "$APP_VER" \
+            --build "$BUILD_NUM" \
+            --tag "$REL_TAG" \
+            --bundle-id "$BUNDLE_ID" \
+            --ipa-name "$IPA_NAME" \
+            --size "$IPA_SIZE" \
+            --notes "$NOTES" \
+            --prev "$PREV_SOURCE" \
+            --out "apps/mobile/ios/build/source.json"
+
+          IPA_FILE="apps/mobile/ios/build/${IPA_NAME}"
+          SOURCE_FILE="apps/mobile/ios/build/source.json"
+          TITLE="Budget App v${APP_VER} (build ${BUILD_NUM})"
+
+          if gh release view "$REL_TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
+            gh release upload "$REL_TAG" "$IPA_FILE" "$SOURCE_FILE" --clobber --repo "$GH_REPO"
+            gh release edit "$REL_TAG" --title "$TITLE" --notes "$NOTES" --latest --repo "$GH_REPO"
+          else
+            gh release create "$REL_TAG" "$IPA_FILE" "$SOURCE_FILE" \
+              --target "$COMMIT_SHA" \
+              --title "$TITLE" \
+              --notes "$NOTES" \
+              --latest \
+              --repo "$GH_REPO"
+          fi
