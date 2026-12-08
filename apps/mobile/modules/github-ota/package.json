@@ -1,0 +1,8 @@
+{
+  "name": "budget-github-ota",
+  "version": "1.0.0",
+  "description": "Self-hosted GitHub Releases OTA Hermes bundle loader with SHA-256 verification and crash rollback.",
+  "private": true,
+  "license": "MIT",
+  "author": "Budget App"
+}

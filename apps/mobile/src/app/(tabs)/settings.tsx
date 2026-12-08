@@ -7,7 +7,6 @@ import {
 import * as Clipboard from "expo-clipboard";
 import Constants from "expo-constants";
 import * as Haptics from "expo-haptics";
-import * as Linking from "expo-linking";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -17,21 +16,20 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useBudget } from "../../context/BudgetContext";
+import { useOtaUpdate } from "../../context/OtaUpdateContext";
 import {
-  checkForAppUpdate,
-  formatByteSize,
   formatVersionLabel,
   getFlareStoreSourceUrl,
-  isAllowedGithubDownloadUrl,
   normalizeGithubRepo,
-  type AppUpdateCheckResult,
 } from "../../lib/appUpdate";
+import { formatShortSha } from "../../lib/otaUpdate";
 import { getCategoryVisual } from "../../lib/categories";
 import { getCurrentMonthKey } from "../../lib/id";
 import { MIN_GOAL_CENTS } from "../../lib/savingsGoal";
@@ -64,8 +62,6 @@ function parseNonNegativeCentsOrNull(raw: string): number | null {
 
 const APP_VERSION = Constants.expoConfig?.version ?? "0.1.0";
 const APP_BUILD = Constants.expoConfig?.ios?.buildNumber ?? "1";
-const APP_BUNDLE_ID =
-  Constants.expoConfig?.ios?.bundleIdentifier ?? "com.household.budgetapp";
 const GITHUB_REPO = normalizeGithubRepo(process.env.EXPO_PUBLIC_GITHUB_REPO);
 const FLARESTORE_SOURCE_URL = getFlareStoreSourceUrl(GITHUB_REPO);
 
@@ -90,6 +86,21 @@ export default function SettingsScreen() {
     walletConnection,
     openWalletConnectModal,
   } = useBudget();
+
+  const {
+    nativeState: otaState,
+    prefs: otaPrefs,
+    checking: otaChecking,
+    downloading: otaDownloading,
+    progress: otaProgress,
+    checkResult: otaCheckResult,
+    pendingReload: otaPendingReload,
+    runningOta,
+    openModal: openOtaModal,
+    setAutoUpdate: setOtaAutoUpdate,
+    reloadNow: reloadOtaNow,
+    revertToBundled: revertOtaToBundled,
+  } = useOtaUpdate();
 
   const [copiedField, setCopiedField] = useState<string | null>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -306,11 +317,8 @@ export default function SettingsScreen() {
       setSavingGoal(false);
     }
   }
-  const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [pullError, setPullError] = useState<string | null>(null);
-  const [updateResult, setUpdateResult] =
-    useState<AppUpdateCheckResult | null>(null);
 
   async function handlePullSheets() {
     setPullError(null);
@@ -368,24 +376,23 @@ export default function SettingsScreen() {
     copyTimerRef.current = setTimeout(() => setCopiedField(null), 2000);
   }
 
-  async function handleCheckUpdates() {
-    setCheckingUpdate(true);
-    try {
-      const res = await checkForAppUpdate({
-        currentVersion: APP_VERSION,
-        currentBuild: APP_BUILD,
-        bundleIdentifier: APP_BUNDLE_ID,
-        repo: GITHUB_REPO,
-      });
-      setUpdateResult(res);
-    } finally {
-      setCheckingUpdate(false);
+  function handleRevertOtaPress() {
+    const msg = `Remove the cached GitHub OTA bundle and reload bundled ${installedLabel}? Your data stays untouched.`;
+    if (Platform.OS === "web") {
+      const fn = (globalThis as { confirm?: (m: string) => boolean }).confirm;
+      if (typeof fn !== "function" || fn(`Revert to bundled IPA?\n\n${msg}`)) {
+        void revertOtaToBundled();
+      }
+      return;
     }
-  }
-
-  async function openTrustedUrl(url: string) {
-    if (!isAllowedGithubDownloadUrl(url)) return;
-    await Linking.openURL(url).catch(() => undefined);
+    Alert.alert("Revert to bundled IPA?", msg, [
+      { text: "Cancel", style: "cancel" },
+      {
+        text: "Revert & Reload",
+        style: "destructive",
+        onPress: () => void revertOtaToBundled(),
+      },
+    ]);
   }
 
   const cfg = household.sheetConfig;
@@ -394,7 +401,28 @@ export default function SettingsScreen() {
     getCurrentMonthKey(),
     activeMember?.sheetCode,
   );
-  const installedLabel = formatVersionLabel(APP_VERSION, APP_BUILD);
+  const installedLabel = runningOta
+    ? `v${runningOta.version} · OTA #${formatShortSha(runningOta.sha)}`
+    : formatVersionLabel(
+        otaState.bundledVersion || APP_VERSION,
+        otaState.bundledBuild || APP_BUILD,
+      );
+  const otaStatusBadge = otaPendingReload
+    ? { text: "Reload ready", isSuccess: true }
+    : otaDownloading
+      ? {
+          text: `Updating ${Math.round(otaProgress?.percent ?? 0)}%`,
+          isSuccess: false,
+        }
+      : otaCheckResult?.status === "update_available"
+        ? { text: `v${otaCheckResult.manifest.version} available`, isSuccess: false }
+        : otaCheckResult?.status === "native_update_required"
+          ? { text: "New .ipa required", isSuccess: false }
+          : runningOta
+            ? { text: `OTA #${formatShortSha(runningOta.sha)}`, isSuccess: true }
+            : otaCheckResult?.status === "up_to_date"
+              ? { text: "Up to date", isSuccess: true }
+              : { text: installedLabel, isSuccess: false };
 
   return (
     <SafeAreaView style={styles.safe} edges={["top"]}>
@@ -907,142 +935,138 @@ export default function SettingsScreen() {
 
         <View style={styles.card}>
           <View style={styles.updateHeaderRow}>
-            <Text style={styles.cardTitle}>App Updates (FlareStore)</Text>
-            <Text style={styles.versionPill}>{installedLabel}</Text>
+            <Text style={styles.cardTitle}>App Updates (Auto OTA)</Text>
+            <Text
+              style={
+                otaStatusBadge.isSuccess ? styles.authPill : styles.versionPill
+              }
+            >
+              {otaStatusBadge.text}
+            </Text>
           </View>
           <Text style={styles.cardSub}>
-            Checks GitHub Releases ({GITHUB_REPO}) for the latest .ipa built
-            from <Text style={styles.codeInline}>main</Text>. iOS blocks apps
-            from overwriting themselves directly, so install updates via{" "}
-            <Text style={styles.codeInline}>FlareStore</Text>.
+            Installed <Text style={styles.codeInline}>{installedLabel}</Text>.
+            Automatically installs JS &amp; UI updates straight from GitHub (
+            {GITHUB_REPO}) with zero .ipa reinstall or re-signing.
           </Text>
 
-          <Pressable
-            onPress={() => void handleCheckUpdates()}
-            disabled={checkingUpdate}
-            style={[styles.actionBtn, checkingUpdate && styles.actionBtnDisabled]}
-            accessibilityRole="button"
-            accessibilityLabel="Check GitHub for app updates"
-          >
-            {checkingUpdate ? (
-              <View style={styles.btnInner}>
-                <ActivityIndicator size="small" color={COLORS.white} />
-                <Text style={styles.actionBtnText}>Checking GitHub...</Text>
-              </View>
-            ) : (
-              <View style={styles.btnInner}>
-                <Ionicons
-                  name="cloud-download-outline"
-                  size={18}
-                  color={COLORS.white}
-                />
-                <Text style={styles.actionBtnText}>Check for Updates</Text>
-              </View>
-            )}
-          </Pressable>
-
-          {updateResult?.status === "update_available" ? (
-            <View style={styles.updateAvailBox}>
-              <View style={styles.updateHeaderRow}>
-                <Text style={styles.updateAvailTitle}>
-                  Update ready:{" "}
-                  {formatVersionLabel(
-                    updateResult.latest.version,
-                    updateResult.latest.buildNumber,
-                  )}
-                </Text>
-                {updateResult.latest.ipaSizeBytes ? (
-                  <Text style={styles.updateAvailMeta}>
-                    {formatByteSize(updateResult.latest.ipaSizeBytes)}
-                  </Text>
-                ) : null}
-              </View>
-              {updateResult.latest.publishedAt ? (
-                <Text style={styles.updateAvailMeta}>
-                  Published {updateResult.latest.publishedAt.slice(0, 10)}
-                </Text>
-              ) : null}
-              {updateResult.latest.notes ? (
-                <Text style={styles.updateNotes} numberOfLines={5}>
-                  {updateResult.latest.notes}
-                </Text>
-              ) : null}
-              <View style={styles.updateActionsRow}>
-                <Pressable
-                  onPress={() =>
-                    void openTrustedUrl(updateResult.latest.ipaDownloadUrl)
-                  }
-                  style={styles.updatePrimaryBtn}
-                  accessibilityRole="button"
-                >
-                  <Ionicons
-                    name="download-outline"
-                    size={16}
-                    color={COLORS.white}
-                  />
-                  <Text style={styles.updatePrimaryText}>Download .ipa</Text>
-                </Pressable>
-                <Pressable
-                  onPress={() =>
-                    void copy("ipa", updateResult.latest.ipaDownloadUrl)
-                  }
-                  style={styles.updateSecondaryBtn}
-                  accessibilityRole="button"
-                >
-                  <Text style={styles.updateSecondaryText}>
-                    {copiedField === "ipa" ? "Copied URL" : "Copy .ipa URL"}
-                  </Text>
-                </Pressable>
-              </View>
-              <Text style={styles.footnote}>
-                Tap Download .ipa → Share to FlareStore (or paste the copied URL
-                into FlareStore to sign &amp; install over this version without
-                losing data).
+          <View style={styles.otaSwitchRow}>
+            <View style={styles.flexOne}>
+              <Text style={styles.otaSwitchLabel}>Auto-update in background</Text>
+              <Text style={styles.otaSwitchHint}>
+                Downloads &amp; verifies SHA-256 on launch; applies next restart
               </Text>
             </View>
-          ) : null}
+            <Switch
+              value={otaPrefs.autoUpdate}
+              onValueChange={(val) => {
+                void Haptics.selectionAsync().catch(() => undefined);
+                void setOtaAutoUpdate(val);
+              }}
+              trackColor={{
+                false: COLORS.separator,
+                true: COLORS.primaryBright,
+              }}
+              thumbColor={COLORS.white}
+              accessibilityLabel="Auto-update app in background"
+            />
+          </View>
 
-          {updateResult?.status === "up_to_date" ? (
+          {otaPendingReload ? (
             <View style={styles.okBox}>
               <Ionicons
-                name="checkmark-circle-outline"
-                size={16}
+                name="checkmark-circle"
+                size={17}
                 color={COLORS.success}
               />
               <Text style={styles.okText}>
-                You&apos;re on the latest release (
-                {formatVersionLabel(
-                  updateResult.latest.version,
-                  updateResult.latest.buildNumber,
-                )}
-                ).
+                Update v{otaPendingReload.version} (#
+                {formatShortSha(otaPendingReload.sha)}) is verified and staged.
+                Reload now or reopen the app later to activate it.
               </Text>
             </View>
-          ) : null}
-
-          {updateResult?.status === "no_releases" ? (
-            <View style={styles.infoBox}>
-              <Ionicons
-                name="information-circle-outline"
-                size={16}
-                color={COLORS.info}
-              />
-              <Text style={styles.infoText}>
-                No GitHub Release published yet. Once the &ldquo;Build iOS
-                Unsigned IPA&rdquo; action finishes, updates will appear here.
-              </Text>
-            </View>
-          ) : null}
-
-          {updateResult?.status === "error" ? (
+          ) : otaState.rollback ? (
             <View style={styles.warnBox}>
               <Ionicons
-                name="alert-circle-outline"
+                name="shield-checkmark-outline"
                 size={16}
                 color={COLORS.warning}
               />
-              <Text style={styles.warnText}>{updateResult.message}</Text>
+              <Text style={styles.warnText}>
+                Auto-reverted from v{otaState.rollback.version} (#
+                {formatShortSha(otaState.rollback.sha)}) after a startup failure.
+              </Text>
             </View>
+          ) : null}
+
+          <View style={styles.updateActionsRow}>
+            {otaPendingReload ? (
+              <Pressable
+                onPress={() => void reloadOtaNow()}
+                style={[styles.updatePrimaryBtn, styles.otaReloadBtn]}
+                accessibilityRole="button"
+                accessibilityLabel="Reload into staged update"
+              >
+                <Ionicons name="refresh" size={16} color={COLORS.white} />
+                <Text style={styles.updatePrimaryText}>
+                  Reload v{otaPendingReload.version}
+                </Text>
+              </Pressable>
+            ) : null}
+            <Pressable
+              onPress={() => openOtaModal(true)}
+              style={[
+                otaPendingReload
+                  ? styles.updateSecondaryBtn
+                  : styles.otaHeroBtn,
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel="Open instant GitHub updater"
+            >
+              {otaChecking || otaDownloading ? (
+                <ActivityIndicator
+                  size="small"
+                  color={otaPendingReload ? COLORS.primaryText : COLORS.white}
+                />
+              ) : (
+                <Ionicons
+                  name="flash-outline"
+                  size={17}
+                  color={otaPendingReload ? COLORS.primaryText : COLORS.white}
+                />
+              )}
+              <Text
+                style={
+                  otaPendingReload
+                    ? styles.updateSecondaryText
+                    : styles.actionBtnText
+                }
+              >
+                {otaPendingReload
+                  ? "Details"
+                  : otaDownloading
+                    ? `Updating… ${Math.round(otaProgress?.percent ?? 0)}%`
+                    : "Update from GitHub"}
+              </Text>
+            </Pressable>
+          </View>
+
+          {otaState.activeOta ? (
+            <Pressable
+              onPress={handleRevertOtaPress}
+              style={styles.otaRevertLink}
+              accessibilityRole="button"
+              accessibilityLabel="Revert to original bundled IPA"
+            >
+              <Ionicons
+                name="arrow-undo-outline"
+                size={14}
+                color={COLORS.danger}
+              />
+              <Text style={styles.otaRevertText}>
+                Revert to Bundled IPA (v{otaState.bundledVersion})
+              </Text>
+            </Pressable>
           ) : null}
 
           <Pressable
@@ -1054,15 +1078,15 @@ export default function SettingsScreen() {
             <Text style={styles.copyLabel}>
               {copiedField === "source"
                 ? "Copied FlareStore Source URL"
-                : "FlareStore Source URL (tap to copy)"}
+                : "Sideload Source URL (tap to copy)"}
             </Text>
             <Text style={styles.mono} numberOfLines={2}>
               {FLARESTORE_SOURCE_URL}
             </Text>
           </Pressable>
           <Text style={styles.footnote}>
-            Add this URL once inside FlareStore → Sources for automatic update
-            badges whenever new changes are pushed to GitHub.
+            Full .ipa reinstalls via FlareStore, SideStore, or AltStore are only
+            needed when native iOS packages change.
           </Text>
         </View>
 
@@ -1302,32 +1326,6 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     gap: SPACING.sm,
   },
-  updateAvailBox: {
-    backgroundColor: COLORS.primarySoft,
-    borderRadius: RADIUS.md,
-    padding: SPACING.md,
-    gap: SPACING.xs,
-    borderWidth: 1,
-    borderColor: COLORS.primary,
-  },
-  updateAvailTitle: {
-    fontSize: 14,
-    fontWeight: "800",
-    color: COLORS.primaryText,
-    flexShrink: 1,
-  },
-  updateAvailMeta: {
-    fontSize: 11,
-    fontWeight: "600",
-    color: COLORS.primaryText,
-    fontVariant: ["tabular-nums"],
-  },
-  updateNotes: {
-    fontSize: 12,
-    color: COLORS.ink,
-    lineHeight: 17,
-    marginTop: 2,
-  },
   updateActionsRow: {
     flexDirection: "row",
     gap: SPACING.sm,
@@ -1359,6 +1357,54 @@ const styles = StyleSheet.create({
     color: COLORS.primaryText,
     fontSize: 13,
     fontWeight: "700",
+  },
+  otaSwitchRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: SPACING.md,
+    backgroundColor: COLORS.bg,
+    borderRadius: RADIUS.md,
+    paddingHorizontal: SPACING.md,
+    paddingVertical: 10,
+  },
+  otaSwitchLabel: {
+    fontSize: 13.5,
+    fontWeight: "600",
+    color: COLORS.ink,
+  },
+  otaSwitchHint: {
+    fontSize: 11.5,
+    color: COLORS.inkMuted,
+    marginTop: 1,
+    lineHeight: 15.5,
+  },
+  otaHeroBtn: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: SPACING.sm,
+    backgroundColor: COLORS.obsidian,
+    borderRadius: RADIUS.md,
+    minHeight: 46,
+    paddingHorizontal: 14,
+  },
+  otaReloadBtn: {
+    backgroundColor: COLORS.success,
+    minHeight: 46,
+  },
+  otaRevertLink: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    minHeight: 38,
+  },
+  otaRevertText: {
+    fontSize: 12.5,
+    fontWeight: "600",
+    color: COLORS.danger,
   },
   memberList: { gap: SPACING.sm, marginTop: SPACING.xs },
   memberRow: {

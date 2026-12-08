@@ -150,12 +150,20 @@ jobs:
           CALLED_TAG: ${{ inputs.release_tag || '' }}
         run: |
           set -euo pipefail
-          node -e '
+          RUNTIME_KEY="$(node scripts/compute-ota-runtime.mjs)"
+          BUNDLED_SHA="$(git rev-parse HEAD)"
+          RUNTIME_KEY="$RUNTIME_KEY" BUNDLED_SHA="$BUNDLED_SHA" GH_REPO="${{ github.repository }}" node -e '
             const fs = require("fs");
             const p = "apps/mobile/app.json";
             const cfg = JSON.parse(fs.readFileSync(p, "utf8"));
             cfg.expo.ios = cfg.expo.ios || {};
             cfg.expo.ios.buildNumber = String(process.env.RUN_NUMBER);
+            cfg.expo.extra = {
+              ...(cfg.expo.extra || {}),
+              otaRuntimeKey: process.env.RUNTIME_KEY,
+              bundledCommitSha: process.env.BUNDLED_SHA,
+              githubRepo: process.env.GH_REPO,
+            };
             fs.writeFileSync(p, JSON.stringify(cfg, null, 2) + "\n");
           '
           APP_VER="$(node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync("apps/mobile/app.json","utf8")).expo.version)')"
@@ -171,7 +179,9 @@ jobs:
           printf 'build_number=%s\n' "$RUN_NUMBER" >> "$GITHUB_OUTPUT"
           printf 'bundle_id=%s\n' "$BUNDLE_ID" >> "$GITHUB_OUTPUT"
           printf 'release_tag=%s\n' "$REL_TAG" >> "$GITHUB_OUTPUT"
-          echo "Building Budget App v${APP_VER} (build ${RUN_NUMBER}, tag ${REL_TAG})"
+          printf 'runtime_key=%s\n' "$RUNTIME_KEY" >> "$GITHUB_OUTPUT"
+          printf 'bundled_sha=%s\n' "$BUNDLED_SHA" >> "$GITHUB_OUTPUT"
+          echo "Building Budget App v${APP_VER} (build ${RUN_NUMBER}, tag ${REL_TAG}, runtime ${RUNTIME_KEY}, sha ${BUNDLED_SHA:0:7})"
 
       - name: Prepare Expo public environment (.env)
         if: steps.config.outputs.should_run == 'true'
@@ -181,12 +191,16 @@ jobs:
           SB_ANON: ${{ vars.EXPO_PUBLIC_SUPABASE_ANON_KEY || secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
           SB_HH: ${{ vars.EXPO_PUBLIC_HOUSEHOLD_ID || secrets.EXPO_PUBLIC_HOUSEHOLD_ID || '00000000-0000-4000-8000-000000000001' }}
           GH_REPO: ${{ github.repository }}
+          RUNTIME_KEY: ${{ steps.meta.outputs.runtime_key }}
+          BUNDLED_SHA: ${{ steps.meta.outputs.bundled_sha }}
         run: |
           set -euo pipefail
           if [ "$INPUT_DEMO_MODE" = "true" ]; then
             {
               printf 'EXPO_PUBLIC_DEMO_MODE=true\n'
               printf 'EXPO_PUBLIC_GITHUB_REPO=%s\n' "$GH_REPO"
+              printf 'EXPO_PUBLIC_OTA_RUNTIME_KEY=%s\n' "$RUNTIME_KEY"
+              printf 'EXPO_PUBLIC_BUNDLED_SHA=%s\n' "$BUNDLED_SHA"
             } > apps/mobile/.env
           else
             {
@@ -195,6 +209,8 @@ jobs:
               printf 'EXPO_PUBLIC_HOUSEHOLD_ID=%s\n' "$SB_HH"
               printf 'EXPO_PUBLIC_GITHUB_REPO=%s\n' "$GH_REPO"
               printf 'EXPO_PUBLIC_DEMO_MODE=false\n'
+              printf 'EXPO_PUBLIC_OTA_RUNTIME_KEY=%s\n' "$RUNTIME_KEY"
+              printf 'EXPO_PUBLIC_BUNDLED_SHA=%s\n' "$BUNDLED_SHA"
             } > apps/mobile/.env
             echo "Wrote apps/mobile/.env for live Supabase mode."
           fi
@@ -204,7 +220,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/Library/Caches/CocoaPods
-          key: cocoapods-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'apps/mobile/package.json') }}
+          key: cocoapods-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'apps/mobile/package.json', 'apps/mobile/modules/github-ota/ios/BudgetGithubOta.podspec') }}
           restore-keys: |
             cocoapods-${{ runner.os }}-
 

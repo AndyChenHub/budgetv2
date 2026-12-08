@@ -1,0 +1,265 @@
+name: Publish iOS OTA Bundle
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "apps/mobile/**"
+      - "packages/shared/**"
+      - "scripts/compute-ota-runtime.mjs"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - ".github/workflows/publish-ota.yml"
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+  workflow_dispatch:
+    inputs:
+      note:
+        description: "Optional custom update note shown inside the in-app updater"
+        required: false
+        default: ""
+        type: string
+
+concurrency:
+  group: ios-ota-publish
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  publish-ota:
+    name: Export & Publish Hermes OTA (.hbc)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Check Supabase public configuration
+        id: config
+        env:
+          SB_URL: ${{ vars.EXPO_PUBLIC_SUPABASE_URL || secrets.EXPO_PUBLIC_SUPABASE_URL }}
+          SB_ANON: ${{ vars.EXPO_PUBLIC_SUPABASE_ANON_KEY || secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "$SB_URL" ] || [ -z "$SB_ANON" ]; then
+            echo "should_run=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Skipping OTA bundle publish because EXPO_PUBLIC_SUPABASE_URL or EXPO_PUBLIC_SUPABASE_ANON_KEY is not configured."
+            exit 0
+          fi
+          echo "should_run=true" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout repository
+        if: steps.config.outputs.should_run == 'true'
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Setup pnpm
+        if: steps.config.outputs.should_run == 'true'
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        if: steps.config.outputs.should_run == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        if: steps.config.outputs.should_run == 'true'
+        run: pnpm install --frozen-lockfile
+
+      - name: Compute native runtime key and prepare .env
+        id: meta
+        if: steps.config.outputs.should_run == 'true'
+        env:
+          SB_URL: ${{ vars.EXPO_PUBLIC_SUPABASE_URL || secrets.EXPO_PUBLIC_SUPABASE_URL }}
+          SB_ANON: ${{ vars.EXPO_PUBLIC_SUPABASE_ANON_KEY || secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
+          SB_HH: ${{ vars.EXPO_PUBLIC_HOUSEHOLD_ID || secrets.EXPO_PUBLIC_HOUSEHOLD_ID || '00000000-0000-4000-8000-000000000001' }}
+          GH_REPO: ${{ github.repository }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          RUNTIME_KEY="$(node scripts/compute-ota-runtime.mjs)"
+          APP_VER="$(node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync("apps/mobile/app.json","utf8")).expo.version)')"
+          SHORT_SHA="${COMMIT_SHA:0:7}"
+
+          {
+            printf 'EXPO_PUBLIC_SUPABASE_URL=%s\n' "$SB_URL"
+            printf 'EXPO_PUBLIC_SUPABASE_ANON_KEY=%s\n' "$SB_ANON"
+            printf 'EXPO_PUBLIC_HOUSEHOLD_ID=%s\n' "$SB_HH"
+            printf 'EXPO_PUBLIC_GITHUB_REPO=%s\n' "$GH_REPO"
+            printf 'EXPO_PUBLIC_DEMO_MODE=false\n'
+            printf 'EXPO_PUBLIC_OTA_RUNTIME_KEY=%s\n' "$RUNTIME_KEY"
+            printf 'EXPO_PUBLIC_BUNDLED_SHA=%s\n' "$COMMIT_SHA"
+          } > apps/mobile/.env
+
+          printf 'runtime_key=%s\n' "$RUNTIME_KEY" >> "$GITHUB_OUTPUT"
+          printf 'app_version=%s\n' "$APP_VER" >> "$GITHUB_OUTPUT"
+          printf 'commit_sha=%s\n' "$COMMIT_SHA" >> "$GITHUB_OUTPUT"
+          printf 'short_sha=%s\n' "$SHORT_SHA" >> "$GITHUB_OUTPUT"
+          echo "Publishing iOS OTA v${APP_VER} (${SHORT_SHA}) for runtime ${RUNTIME_KEY}"
+
+      - name: Export production iOS Hermes bundle
+        if: steps.config.outputs.should_run == 'true'
+        working-directory: apps/mobile
+        env:
+          CI: 1
+          NODE_ENV: production
+        run: |
+          set -euo pipefail
+          rm -rf dist-ota
+          pnpm exec expo export --platform ios --output-dir dist-ota
+
+      - name: Package & verify Hermes .hbc and manifest
+        id: pack
+        if: steps.config.outputs.should_run == 'true'
+        env:
+          GH_REPO: ${{ github.repository }}
+          APP_VER: ${{ steps.meta.outputs.app_version }}
+          RUNTIME_KEY: ${{ steps.meta.outputs.runtime_key }}
+          COMMIT_SHA: ${{ steps.meta.outputs.commit_sha }}
+          SHORT_SHA: ${{ steps.meta.outputs.short_sha }}
+          CUSTOM_NOTE: ${{ inputs.note || '' }}
+        run: |
+          set -euo pipefail
+          OUT_DIR="apps/mobile/dist-ota-release"
+          rm -rf "$OUT_DIR"
+          mkdir -p "$OUT_DIR"
+
+          RAW_BUNDLE="$(find apps/mobile/dist-ota/_expo/static/js/ios -maxdepth 1 -type f \( -name '*.hbc' -o -name '*.js' \) | head -n 1 || true)"
+          if [ -z "$RAW_BUNDLE" ] || [ ! -f "$RAW_BUNDLE" ]; then
+            echo "::error::No exported iOS bundle found under apps/mobile/dist-ota/_expo/static/js/ios"
+            find apps/mobile/dist-ota -maxdepth 5 -ls || true
+            exit 1
+          fi
+
+          EXT="${RAW_BUNDLE##*.}"
+          if [ "$EXT" = "hbc" ]; then
+            FORMAT="hbc"
+            ASSET_NAME="budget-ios-ota.hbc"
+          else
+            FORMAT="js"
+            ASSET_NAME="budget-ios-ota.jsbundle"
+          fi
+
+          DEST_BUNDLE="${OUT_DIR}/${ASSET_NAME}"
+          cp "$RAW_BUNDLE" "$DEST_BUNDLE"
+
+          COMMIT_MSG="$(git log -1 --pretty=%s)"
+          if [ -n "$CUSTOM_NOTE" ]; then
+            DISPLAY_MSG="$CUSTOM_NOTE"
+          else
+            DISPLAY_MSG="$COMMIT_MSG"
+          fi
+
+          DEST_BUNDLE="$DEST_BUNDLE" \
+          FORMAT="$FORMAT" \
+          ASSET_NAME="$ASSET_NAME" \
+          DISPLAY_MSG="$DISPLAY_MSG" \
+          OUT_DIR="$OUT_DIR" \
+          node -e '
+            const fs = require("fs");
+            const crypto = require("crypto");
+            const path = require("path");
+
+            const bundlePath = process.env.DEST_BUNDLE;
+            const format = process.env.FORMAT;
+            const assetName = process.env.ASSET_NAME;
+            const buf = fs.readFileSync(bundlePath);
+            if (buf.length < 1024) {
+              console.error(`::error::Exported OTA bundle unexpectedly small (${buf.length} bytes).`);
+              process.exit(1);
+            }
+            if (format === "hbc") {
+              const expectedMagic = Buffer.from([0xc6, 0x1f, 0xbc, 0x03, 0xc1, 0x03, 0x19, 0x1f]);
+              if (!buf.subarray(0, 8).equals(expectedMagic)) {
+                console.error(`::error::Invalid Hermes .hbc magic header: ${buf.subarray(0, 8).toString("hex")}`);
+                process.exit(1);
+              }
+            }
+            const sha256 = crypto.createHash("sha256").update(buf).digest("hex");
+            const repo = process.env.GH_REPO;
+            const message = String(process.env.DISPLAY_MSG || "")
+              .replace(/[\r\n\t]+/g, " ")
+              .trim()
+              .slice(0, 140);
+            const publishedAt = new Date().toISOString();
+            const manifest = {
+              schemaVersion: 1,
+              channel: "production",
+              platform: "ios",
+              version: process.env.APP_VER,
+              runtimeKey: process.env.RUNTIME_KEY,
+              sha: process.env.COMMIT_SHA,
+              shortSha: process.env.SHORT_SHA,
+              message,
+              publishedAt,
+              bundleUrl: `https://github.com/${repo}/releases/download/ota-latest/${assetName}`,
+              bundleFileName: assetName,
+              bundleSha256: sha256,
+              bundleSize: buf.length,
+              format,
+            };
+            const manifestPath = path.join(process.env.OUT_DIR, "ota-manifest.json");
+            fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + "\n");
+            console.log("Generated ota-manifest.json:");
+            console.log(JSON.stringify(manifest, null, 2));
+          '
+
+          printf 'asset_path=%s\n' "$DEST_BUNDLE" >> "$GITHUB_OUTPUT"
+          printf 'asset_name=%s\n' "$ASSET_NAME" >> "$GITHUB_OUTPUT"
+          printf 'manifest_path=%s/ota-manifest.json\n' "$OUT_DIR" >> "$GITHUB_OUTPUT"
+
+      - name: Clean temporary .env
+        if: always()
+        run: rm -f apps/mobile/.env
+
+      - name: Publish to rolling GitHub Release (ota-latest)
+        if: steps.config.outputs.should_run == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          APP_VER: ${{ steps.meta.outputs.app_version }}
+          RUNTIME_KEY: ${{ steps.meta.outputs.runtime_key }}
+          COMMIT_SHA: ${{ steps.meta.outputs.commit_sha }}
+          SHORT_SHA: ${{ steps.meta.outputs.short_sha }}
+          ASSET_PATH: ${{ steps.pack.outputs.asset_path }}
+          MANIFEST_PATH: ${{ steps.pack.outputs.manifest_path }}
+        run: |
+          set -euo pipefail
+          TAG="ota-latest"
+          NOTES_FILE="apps/mobile/dist-ota-release/notes.md"
+          COMMIT_MSG="$(git log -1 --pretty=%s | tr '\r\n' ' ' | cut -c1-140)"
+          TITLE="iOS OTA Channel (v${APP_VER} · ${SHORT_SHA})"
+
+          {
+            printf 'Rolling Over-The-Air (OTA) Hermes JavaScript bundle for **Budget App** (consumed automatically by the in-app GitHub updater).\n\n'
+            printf -- '- **Version:** `v%s`\n' "$APP_VER"
+            printf -- '- **Commit:** `%s` — %s\n' "$SHORT_SHA" "$COMMIT_MSG"
+            printf -- '- **Native Runtime Key:** `%s`\n' "$RUNTIME_KEY"
+            printf -- '- **Manifest URL:** `https://github.com/%s/releases/download/%s/ota-manifest.json`\n\n' "$GH_REPO" "$TAG"
+            printf '> This release intentionally uses `--latest=false` so `/releases/latest` always resolves to the newest full SemVer `.ipa` release.\n'
+          } > "$NOTES_FILE"
+
+          # Move lightweight tag to current commit so GitHub Release points at the newest SHA.
+          git tag -f "$TAG" "$COMMIT_SHA"
+          git push origin "refs/tags/${TAG}" --force
+
+          if gh release view "$TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
+            # Upload bundle first so ota-manifest.json always references an already-live asset.
+            gh release upload "$TAG" "$ASSET_PATH" --clobber --repo "$GH_REPO"
+            gh release upload "$TAG" "$MANIFEST_PATH" --clobber --repo "$GH_REPO"
+            gh release edit "$TAG" \
+              --title "$TITLE" \
+              --notes-file "$NOTES_FILE" \
+              --latest=false \
+              --repo "$GH_REPO"
+          else
+            gh release create "$TAG" "$ASSET_PATH" "$MANIFEST_PATH" \
+              --title "$TITLE" \
+              --notes-file "$NOTES_FILE" \
+              --latest=false \
+              --repo "$GH_REPO"
+          fi

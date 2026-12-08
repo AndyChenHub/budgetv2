@@ -8,9 +8,12 @@ import { Platform } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { AppleWalletConnectModal } from "../components/AppleWalletConnectModal";
 import { AuthScreen } from "../components/AuthScreen";
+import { GithubUpdaterModal } from "../components/GithubUpdaterModal";
+import { OtaUpdateBanner } from "../components/OtaUpdateBanner";
 import { TransactionEditorModal } from "../components/TransactionEditorModal";
 import { TriageDeckScreen } from "../components/TriageDeckScreen";
 import { BudgetProvider, useBudget } from "../context/BudgetContext";
+import { OtaUpdateProvider } from "../context/OtaUpdateContext";
 import { getLocalTodayIso, installCryptoRandomProvider } from "../lib/id";
 import { sortRecentTransactions } from "../lib/transactions";
 
@@ -198,6 +201,10 @@ function RootNavigator() {
         <Stack.Screen name="(tabs)" />
       </Stack>
 
+      <OtaUpdateBanner suppressed={walletModalOpen || editingTx !== null} />
+
+      <GithubUpdaterModal />
+
       <AppleWalletConnectModal
         visible={walletModalOpen && activeMember !== null}
         mode={mode}
@@ -228,10 +235,12 @@ function RootNavigator() {
 export default function RootLayout() {
   return (
     <SafeAreaProvider>
-      <BudgetProvider>
-        <StatusBar style="dark" />
-        <RootNavigator />
-      </BudgetProvider>
+      <OtaUpdateProvider>
+        <BudgetProvider>
+          <StatusBar style="dark" />
+          <RootNavigator />
+        </BudgetProvider>
+      </OtaUpdateProvider>
     </SafeAreaProvider>
   );
 }
