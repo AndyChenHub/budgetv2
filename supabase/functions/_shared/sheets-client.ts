@@ -3,10 +3,14 @@ import {
   centsToDecimalNumber,
   columnLetterToIndex,
   dateToSheetsSerial,
+  extractBoundedTableRows,
   findOccupiedBoundedTableRows,
   locateBoundedTableSlot,
+  normalizeMerchant,
+  parseMonthlyTabTitle,
   quoteSheetTabName,
   sanitizeSheetText,
+  type ExtractedSheetRow,
   type SheetConfig,
   type SheetTabDescriptor,
 } from "./domain.ts";
@@ -39,10 +43,28 @@ export interface AtomicInsertParams extends RowWriteValues {
   syncTag: string;
 }
 
+export interface SheetImportOrigin {
+  sheetGid: number | null;
+  txDate: string;
+  description: string;
+  categoryType: string;
+  amountCents: number;
+  rowIndex: number | null;
+}
+
+export interface FindUntaggedImportRowParams {
+  config: SheetConfig;
+  tab: SheetTabDescriptor;
+  categories?: ReadonlyArray<string>;
+  origin: SheetImportOrigin;
+}
+
 export interface UpdateRowParams extends RowWriteValues {
   config: SheetConfig;
   sheetId?: number;
   rowIndex: number;
+  /** When set, atomically attaches app row tracking (`"t"` metadata or hidden column). */
+  attachSyncTag?: string;
 }
 
 export interface BatchSliceRequest {
@@ -80,6 +102,9 @@ export interface SheetsGateway {
     syncTag: string,
     tabs?: ReadonlyArray<SheetTabDescriptor>,
   ): Promise<FoundSheetRow[]>;
+  findUntaggedImportRow?(
+    params: FindUntaggedImportRowParams,
+  ): Promise<FoundSheetRow | null>;
   getInsertSlot(
     config: SheetConfig,
     target: SheetTabDescriptor,
@@ -182,6 +207,67 @@ function buildMappedCellUpdates(
   ];
 }
 
+function buildAttachSyncTagRequest(
+  config: SheetConfig,
+  sheetId: number,
+  rowIndex: number,
+  syncTag: string,
+): SheetsBatchRequest {
+  if (config.trackingMode === "hidden_column" && config.trackingColumn) {
+    return singleCellUpdate(
+      sheetId,
+      rowIndex,
+      columnLetterToIndex(config.trackingColumn),
+      { stringValue: syncTag },
+    );
+  }
+  return {
+    createDeveloperMetadata: {
+      developerMetadata: {
+        metadataKey: SHEET_METADATA_TX_KEY,
+        metadataValue: syncTag,
+        visibility: "DOCUMENT",
+        location: {
+          dimensionRange: {
+            sheetId,
+            dimension: "ROWS",
+            startIndex: rowIndex,
+            endIndex: rowIndex + 1,
+          },
+        },
+      },
+    },
+  };
+}
+
+/**
+ * Matches an untagged historical Sheet row by exact normalized signature,
+ * preferring `origin.rowIndex` first when multiple identical rows appear
+ * (e.g. two same-day coffees).
+ */
+export function matchUntaggedImportRow(
+  rows: ReadonlyArray<ExtractedSheetRow>,
+  origin: SheetImportOrigin,
+): ExtractedSheetRow | null {
+  const targetDesc = normalizeMerchant(origin.description);
+  const targetCat = origin.categoryType.trim().toLowerCase() || "uncategorised";
+  const matches = (r: ExtractedSheetRow) =>
+    r.txDate === origin.txDate &&
+    normalizeMerchant(r.description) === targetDesc &&
+    (r.categoryType.trim().toLowerCase() || "uncategorised") === targetCat &&
+    r.amountCents === origin.amountCents;
+
+  if (
+    origin.rowIndex !== null &&
+    Number.isSafeInteger(origin.rowIndex) &&
+    origin.rowIndex >= 0
+  ) {
+    const exactHint = rows.find((r) => r.rowIndex === origin.rowIndex && matches(r));
+    if (exactHint) return exactHint;
+  }
+  return rows.find(matches) ?? null;
+}
+
 /**
  * Builds a single atomic `spreadsheets:batchUpdate` payload:
  *  1. Inserts a row above `Total` (with `inheritFromBefore: true` so borders,
@@ -224,35 +310,7 @@ export function buildAtomicInsertBatchRequest(
   }
 
   requests.push(...buildMappedCellUpdates(config, sheetId, targetRowIndex, params));
-
-  if (config.trackingMode === "hidden_column" && config.trackingColumn) {
-    requests.push(
-      singleCellUpdate(
-        sheetId,
-        targetRowIndex,
-        columnLetterToIndex(config.trackingColumn),
-        { stringValue: syncTag },
-      ),
-    );
-  } else {
-    requests.push({
-      createDeveloperMetadata: {
-        developerMetadata: {
-          metadataKey: SHEET_METADATA_TX_KEY,
-          metadataValue: syncTag,
-          visibility: "DOCUMENT",
-          location: {
-            dimensionRange: {
-              sheetId,
-              dimension: "ROWS",
-              startIndex: targetRowIndex,
-              endIndex: targetRowIndex + 1,
-            },
-          },
-        },
-      },
-    });
-  }
+  requests.push(buildAttachSyncTagRequest(config, sheetId, targetRowIndex, syncTag));
 
   return requests;
 }
@@ -261,7 +319,18 @@ export function buildUpdateRowBatchRequest(
   params: UpdateRowParams,
 ): SheetsBatchRequest[] {
   const sheetId = params.sheetId ?? params.config.sheetGid;
-  return buildMappedCellUpdates(params.config, sheetId, params.rowIndex, params);
+  const requests = buildMappedCellUpdates(params.config, sheetId, params.rowIndex, params);
+  if (params.attachSyncTag && params.attachSyncTag.trim().length > 0) {
+    requests.push(
+      buildAttachSyncTagRequest(
+        params.config,
+        sheetId,
+        params.rowIndex,
+        params.attachSyncTag.trim(),
+      ),
+    );
+  }
+  return requests;
 }
 
 export function buildClearMappedCellsBatchRequest(
@@ -736,6 +805,68 @@ export function createGoogleSheetsGateway(deps: {
         });
       }
       return matches;
+    },
+
+    async findUntaggedImportRow({ config, tab, categories, origin }) {
+      const colLetters = [
+        config.columns.date,
+        config.columns.transaction,
+        config.columns.type,
+        config.columns.amount,
+      ];
+      const sorted = colLetters
+        .map((letter) => ({ letter, idx: columnLetterToIndex(letter) }))
+        .sort((a, b) => a.idx - b.idx);
+      const minCol = sorted[0]!;
+      const maxCol = sorted[sorted.length - 1]!;
+      const dateOffset = columnLetterToIndex(config.columns.date) - minCol.idx;
+      const txOffset = columnLetterToIndex(config.columns.transaction) - minCol.idx;
+      const typeOffset = columnLetterToIndex(config.columns.type) - minCol.idx;
+      const amountOffset = columnLetterToIndex(config.columns.amount) - minCol.idx;
+
+      const maxScanRow = Math.min(Math.max(tab.rowCount, 2500), 5000);
+      const [taggedMap, sliceMap] = await Promise.all([
+        this.listAllAppTaggedRows(config, [tab]),
+        this.batchGetColumnSlices(config.spreadsheetId, [
+          {
+            sheetId: tab.sheetId,
+            title: tab.title,
+            rangeA1: `${quoteSheetTabName(tab.title)}!${minCol.letter}1:${maxCol.letter}${maxScanRow}`,
+          },
+        ]),
+      ]);
+
+      const parsedTab = parseMonthlyTabTitle(tab.title);
+      const originParts = origin.txDate.split("-");
+      const fallbackYear = parsedTab?.year ?? (Number(originParts[0]) || 2026);
+      const fallbackMonth = parsedTab?.month ?? (Number(originParts[1]) || 1);
+
+      const extracted = extractBoundedTableRows(sliceMap.get(tab.sheetId) ?? [], {
+        headerMarker: config.headerMarker,
+        footerMarker: config.footerMarker,
+        dateOffset,
+        txOffset,
+        typeOffset,
+        amountOffset,
+        fallbackHeaderRowCount: config.headerRowCount,
+        fallbackYear,
+        fallbackMonth,
+        amountSign: config.amountSign,
+        categories: categories && categories.length > 0 ? categories : undefined,
+        skipRowIndices: taggedMap.get(tab.sheetId),
+      });
+
+      if (!extracted.foundHeader) {
+        return null;
+      }
+      const matched = matchUntaggedImportRow(extracted.rows, origin);
+      if (!matched) {
+        return null;
+      }
+      return {
+        sheetId: tab.sheetId,
+        rowIndex: matched.rowIndex,
+      };
     },
 
     async getInsertSlot(config, target) {

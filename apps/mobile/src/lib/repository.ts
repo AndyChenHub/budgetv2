@@ -882,11 +882,6 @@ export class DemoBudgetRepository implements BudgetRepository {
     }
     const current = this.txs.get(parsed.transactionId);
     if (!current) throw new Error("Transaction not found");
-    if (current.source === "sheet_import") {
-      throw new Error(
-        "Imported Google Sheets rows are read-only in the app. Edit in Google Sheets and pull again.",
-      );
-    }
     if (current.status !== "logged" || current.version !== parsed.expectedVersion) {
       throw new OptimisticConcurrencyError(
         "Another member updated this expense. Latest changes have been loaded.",
@@ -895,6 +890,7 @@ export class DemoBudgetRepository implements BudgetRepository {
     }
     const updated: BudgetTransaction = {
       ...current,
+      source: current.source === "sheet_import" ? "manual" : current.source,
       txDate: parsed.txDate,
       description: parsed.description,
       categoryType: parsed.categoryType,
@@ -923,11 +919,6 @@ export class DemoBudgetRepository implements BudgetRepository {
     }
     const current = this.txs.get(parsed.transactionId);
     if (!current) throw new Error("Transaction not found");
-    if (current.source === "sheet_import") {
-      throw new Error(
-        "Imported Google Sheets rows are read-only in the app. Delete in Google Sheets and pull again.",
-      );
-    }
     if (current.status === "deleted" || current.version !== parsed.expectedVersion) {
       throw new OptimisticConcurrencyError(
         "Transaction changed before deletion.",
@@ -936,6 +927,7 @@ export class DemoBudgetRepository implements BudgetRepository {
     }
     const updated: BudgetTransaction = {
       ...current,
+      source: current.source === "sheet_import" ? "manual" : current.source,
       status: "deleted",
       version: current.version + 1,
       updatedAt: new Date().toISOString(),

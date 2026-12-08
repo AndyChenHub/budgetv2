@@ -1,7 +1,10 @@
 import { createClient } from "@supabase/supabase-js";
 import { parseSheetConfig } from "../_shared/domain.ts";
 import { getGoogleAccessToken } from "../_shared/google-auth.ts";
-import { createGoogleSheetsGateway } from "../_shared/sheets-client.ts";
+import {
+  createGoogleSheetsGateway,
+  type SheetImportOrigin,
+} from "../_shared/sheets-client.ts";
 import {
   createSyncHandler,
   type OutboxJob,
@@ -18,9 +21,37 @@ const supabase = createClient(supabaseUrl, serviceRoleKey, {
   auth: { persistSession: false },
 });
 
+function parseSheetImportOrigin(raw: unknown): SheetImportOrigin | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  const txDate = typeof obj.tx_date === "string" ? obj.tx_date.trim() : "";
+  const description = typeof obj.description === "string" ? obj.description : "";
+  const categoryType =
+    typeof obj.category_type === "string" && obj.category_type.trim().length > 0
+      ? obj.category_type.trim()
+      : "UNCATEGORISED";
+  const amountCents = Number(obj.amount_cents);
+  if (!txDate || !description || !Number.isSafeInteger(amountCents) || amountCents === 0) {
+    return null;
+  }
+  const parseNonNegInt = (v: unknown): number | null => {
+    if (typeof v === "number") {
+      return Number.isSafeInteger(v) && v >= 0 ? v : null;
+    }
+    if (typeof v === "string" && /^\d+$/.test(v.trim())) {
+      const n = Number(v.trim());
+      return Number.isSafeInteger(n) && n >= 0 ? n : null;
+    }
+    return null;
+  };
+  const sheetGid = parseNonNegInt(obj.sheet_gid);
+  const rowIndex = parseNonNegInt(obj.row_index);
+  return { sheetGid, txDate, description, categoryType, amountCents, rowIndex };
+}
+
 const repo: SyncRepository = {
   async listHouseholds(householdId) {
-    let query = supabase.from("households").select("id, sheet_config");
+    let query = supabase.from("households").select("id, categories, sheet_config");
     if (householdId) {
       query = query.eq("id", householdId);
     }
@@ -28,6 +59,9 @@ const repo: SyncRepository = {
     if (error) throw new Error(`listHouseholds failed: ${error.message}`);
     return (data ?? []).map((row) => ({
       id: row.id as string,
+      categories: Array.isArray(row.categories)
+        ? row.categories.map((c) => String(c))
+        : undefined,
       sheetConfig: parseSheetConfig(row.sheet_config),
     }));
   },
@@ -76,6 +110,7 @@ const repo: SyncRepository = {
       amountCents: Number(row.amount_cents),
       txStatus: row.tx_status as OutboxJob["txStatus"],
       txVersion: Number(row.tx_version),
+      sheetImportOrigin: parseSheetImportOrigin(row.sheet_import_origin),
     }));
   },
 
@@ -88,6 +123,7 @@ const repo: SyncRepository = {
       p_sheet_row_number: params.sheetRowNumber,
       p_synced_version: params.syncedVersion,
       p_remove_mapping: params.removeMapping ?? false,
+      p_clear_import_origin: params.clearImportOrigin ?? false,
     });
     if (error) throw new Error(`complete_outbox_job failed: ${error.message}`);
   },

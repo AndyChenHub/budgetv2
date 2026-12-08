@@ -82,7 +82,6 @@ export function RecentTransactionsCard({
             const displayMerchant = formatMerchantDisplayName(tx.description);
             const subtitle = formatRecentTransactionTimestamp(tx, todayIso);
             const isFailed = tx.syncStatus === "failed";
-            const isSheet = tx.source === "sheet_import";
             const isLast = idx === visible.length - 1;
 
             return (
@@ -94,7 +93,7 @@ export function RecentTransactionsCard({
                     pressed && styles.rowPressed,
                   ]}
                   accessibilityRole="button"
-                  accessibilityLabel={`${isSheet ? "View" : "Edit"} ${displayMerchant}, ${subtitle}, ${isCredit ? `refund ${formatted}` : formatted}`}
+                  accessibilityLabel={`Edit ${displayMerchant}, ${subtitle}, ${isCredit ? `refund ${formatted}` : formatted}`}
                 >
                   <View style={styles.iconCircle}>
                     <Ionicons

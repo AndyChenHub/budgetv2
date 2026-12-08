@@ -607,11 +607,6 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
   const editLogged = useCallback(
     async (tx: BudgetTransaction, values: SaveValues) => {
       assertOwnedByActiveMember(tx);
-      if (tx.source === "sheet_import") {
-        throw new Error(
-          "Imported Google Sheets rows are read-only here. Edit directly in Google Sheets and pull again.",
-        );
-      }
       await runResilientMutation({
         kind: "edit_logged",
         payload: {
@@ -631,11 +626,6 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
   const deleteTransaction = useCallback(
     async (tx: BudgetTransaction) => {
       assertOwnedByActiveMember(tx);
-      if (tx.source === "sheet_import") {
-        throw new Error(
-          "Imported Google Sheets rows are read-only here. Delete directly in Google Sheets and pull again.",
-        );
-      }
       await runResilientMutation({
         kind: "delete_tx",
         payload: {

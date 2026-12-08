@@ -148,7 +148,7 @@ export function TransactionRow({
       onPress={() => onEdit(item)}
       style={({ pressed }) => [...groupedShape, pressed && styles.pressed]}
       accessibilityRole="button"
-      accessibilityLabel={`${isFromSheet ? "View" : "Edit"} ${displayMerchant} ${formattedAmount}`}
+      accessibilityLabel={`Edit ${displayMerchant} ${formattedAmount}`}
     >
       <View style={styles.rowInner}>
         <View style={[styles.iconCircle, { backgroundColor: vis.bg }]}>

@@ -194,7 +194,7 @@ describe("DemoBudgetRepository (AC-004, AC-005)", () => {
     });
     expect(refund.amountCents).toBe(-1599);
 
-    // Imported historical sheet rows are read-only; pullFromSheets is idempotent.
+    // Imported historical sheet rows can be edited & deleted; pullFromSheets is idempotent.
     const pulledFirst = await repo.pullFromSheets();
     expect(pulledFirst.inserted).toBe(1);
     expect(pulledFirst.months.length).toBeGreaterThanOrEqual(5);
@@ -205,24 +205,29 @@ describe("DemoBudgetRepository (AC-004, AC-005)", () => {
       (t) => t.source === "sheet_import",
     )!;
     expect(sheetRow).toBeDefined();
-    await expect(
-      repo.editLoggedTx({
-        transactionId: sheetRow.id,
-        expectedVersion: sheetRow.version,
-        txDate: sheetRow.txDate,
-        description: "Attempt edit",
-        categoryType: "GROCERIES",
-        amountCents: 100,
-        idempotencyKey: "00000000-0000-4000-8000-000000009098",
-      }),
-    ).rejects.toThrow("read-only");
-    await expect(
-      repo.deleteTx({
-        transactionId: sheetRow.id,
-        expectedVersion: sheetRow.version,
-        idempotencyKey: "00000000-0000-4000-8000-000000009097",
-      }),
-    ).rejects.toThrow("read-only");
+    const editedSheet = await repo.editLoggedTx({
+      transactionId: sheetRow.id,
+      expectedVersion: sheetRow.version,
+      txDate: "2026-08-19",
+      description: "Edited Historical Entry",
+      categoryType: "GROCERIES",
+      amountCents: 4250,
+      idempotencyKey: "00000000-0000-4000-8000-000000009098",
+    });
+    expect(editedSheet.source).toBe("manual");
+    expect(editedSheet.txDate).toBe("2026-08-19");
+    expect(editedSheet.description).toBe("Edited Historical Entry");
+    expect(editedSheet.categoryType).toBe("GROCERIES");
+    expect(editedSheet.amountCents).toBe(4250);
+    expect(editedSheet.version).toBe(sheetRow.version + 1);
+
+    const deletedSheet = await repo.deleteTx({
+      transactionId: editedSheet.id,
+      expectedVersion: editedSheet.version,
+      idempotencyKey: "00000000-0000-4000-8000-000000009097",
+    });
+    expect(deletedSheet.status).toBe("deleted");
+    expect(deletedSheet.version).toBe(editedSheet.version + 1);
   });
 });
 

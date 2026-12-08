@@ -10,6 +10,7 @@ import {
   buildClearDuplicatedTabBatchRequest,
   buildClearMappedCellsBatchRequest,
   buildUpdateRowBatchRequest,
+  matchUntaggedImportRow,
   type SheetsGateway,
 } from "../../supabase/functions/_shared/sheets-client";
 import type { SheetConfig, SheetTabDescriptor } from "../../supabase/functions/_shared/domain";
@@ -661,5 +662,263 @@ describe("sync-sheets Edge Function handler", () => {
     expect(
       (await handler(makeAuthRequest({ householdId: "not-a-uuid" }))).status,
     ).toBe(400);
+  });
+
+  it("updates an untagged sheet_import row in place and atomically attaches sync metadata", async () => {
+    const job = makeJob({
+      op: "update",
+      sheetSeq: 42,
+      memberSheetCode: "AQ",
+      txDate: "2026-12-09",
+      description: "Coles Updated",
+      categoryType: "GROCERIES",
+      amountCents: 5500,
+      sheetImportOrigin: {
+        sheetGid: 102,
+        txDate: "2026-12-08",
+        description: "Coles",
+        categoryType: "UNCATEGORISED",
+        amountCents: 4500,
+        rowIndex: 44,
+      },
+    });
+    const { repo, sheets } = makeMocks(
+      { id: HH_UUID, categories: ["GROCERIES", "UNCATEGORISED"], sheetConfig: MONTHLY_CONFIG },
+      [job],
+    );
+    sheets.findUntaggedImportRow = vi.fn().mockResolvedValue({
+      sheetId: 102,
+      rowIndex: 44,
+    });
+
+    const handler = createSyncHandler({ syncSecret: secret, repo, sheets });
+    const res = await handler(makeAuthRequest());
+    expect(res.status).toBe(200);
+    expect(sheets.insertRowAtomic).not.toHaveBeenCalled();
+    expect(sheets.updateRow).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sheetId: 102,
+        rowIndex: 44,
+        description: "Coles Updated",
+        categoryType: "GROCERIES",
+        amountCents: 5500,
+        attachSyncTag: "16",
+      }),
+    );
+    expect(repo.completeOutboxJob).toHaveBeenCalledWith(
+      expect.objectContaining({
+        jobId: "job-1",
+        sheetGid: 102,
+        sheetRowNumber: 45,
+        clearImportOrigin: true,
+      }),
+    );
+  });
+
+  it("moves an untagged sheet_import row across monthly tabs crash-safely (insert first, then clear old J:M)", async () => {
+    const callOrder: string[] = [];
+    const job = makeJob({
+      op: "update",
+      sheetSeq: 42,
+      memberSheetCode: "AQ",
+      txDate: "2026-12-02",
+      description: "Moved Coffee",
+      categoryType: "DINING OUT",
+      amountCents: 650,
+      sheetImportOrigin: {
+        sheetGid: 101,
+        txDate: "2026-11-30",
+        description: "Coffee",
+        categoryType: "DINING OUT",
+        amountCents: 650,
+        rowIndex: 52,
+      },
+    });
+    const tabs: SheetTabDescriptor[] = [
+      { sheetId: 101, title: "Nov26 AQ", rowCount: 150 },
+      { sheetId: 102, title: "Dec26 AQ", rowCount: 150 },
+    ];
+    const { repo, sheets } = makeMocks(
+      { id: HH_UUID, sheetConfig: MONTHLY_CONFIG },
+      [job],
+      tabs,
+    );
+    sheets.findUntaggedImportRow = vi.fn().mockResolvedValue({
+      sheetId: 101,
+      rowIndex: 52,
+    });
+    vi.mocked(sheets.insertRowAtomic).mockImplementation(async () => {
+      callOrder.push("insert_new");
+    });
+    vi.mocked(sheets.deleteRow).mockImplementation(async () => {
+      callOrder.push("clear_old");
+    });
+
+    const handler = createSyncHandler({ syncSecret: secret, repo, sheets });
+    await handler(makeAuthRequest());
+    expect(callOrder).toEqual(["insert_new", "clear_old"]);
+    expect(sheets.deleteRow).toHaveBeenCalledWith(MONTHLY_CONFIG, 101, 52, undefined);
+    expect(repo.completeOutboxJob).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sheetGid: 102,
+        clearImportOrigin: true,
+      }),
+    );
+  });
+
+  it("fails safely without duplicating when original untagged sheet_import row was modified/removed externally", async () => {
+    const job = makeJob({
+      op: "update",
+      sheetSeq: 42,
+      sheetImportOrigin: {
+        sheetGid: 102,
+        txDate: "2026-12-08",
+        description: "Vanished Row",
+        categoryType: "SHOPPING",
+        amountCents: 2000,
+        rowIndex: 40,
+      },
+    });
+    const { repo, sheets } = makeMocks(
+      { id: HH_UUID, sheetConfig: MONTHLY_CONFIG },
+      [job],
+    );
+    sheets.findUntaggedImportRow = vi.fn().mockResolvedValue(null);
+
+    const handler = createSyncHandler({ syncSecret: secret, repo, sheets });
+    const res = await handler(makeAuthRequest());
+    const json = (await res.json()) as { results: Array<{ failed: number }> };
+    expect(json.results[0]?.failed).toBe(1);
+    expect(sheets.insertRowAtomic).not.toHaveBeenCalled();
+    expect(sheets.updateRow).not.toHaveBeenCalled();
+    expect(repo.failOutboxJob).toHaveBeenCalledWith(
+      "job-1",
+      expect.stringContaining("Original imported row"),
+    );
+  });
+
+  it("deletes an untagged sheet_import row (and completes cleanly if already cleared)", async () => {
+    const origin = {
+      sheetGid: 102,
+      txDate: "2026-12-08",
+      description: "Old Entry",
+      categoryType: "AUTO",
+      amountCents: 3000,
+      rowIndex: 48,
+    };
+    const { repo, sheets } = makeMocks(
+      { id: HH_UUID, sheetConfig: MONTHLY_CONFIG },
+      [makeJob({ op: "delete", txStatus: "deleted", sheetImportOrigin: origin })],
+    );
+    sheets.findUntaggedImportRow = vi.fn().mockResolvedValue({ sheetId: 102, rowIndex: 48 });
+
+    const handler = createSyncHandler({ syncSecret: secret, repo, sheets });
+    await handler(makeAuthRequest());
+    expect(sheets.deleteRow).toHaveBeenCalledWith(MONTHLY_CONFIG, 102, 48, undefined);
+    expect(repo.completeOutboxJob).toHaveBeenCalledWith(
+      expect.objectContaining({ removeMapping: true, clearImportOrigin: true }),
+    );
+
+    // Already gone in Sheets -> completes without throwing
+    const mock2 = makeMocks(
+      { id: HH_UUID, sheetConfig: MONTHLY_CONFIG },
+      [makeJob({ op: "delete", txStatus: "deleted", sheetImportOrigin: origin })],
+    );
+    mock2.sheets.findUntaggedImportRow = vi.fn().mockResolvedValue(null);
+    await createSyncHandler({ syncSecret: secret, repo: mock2.repo, sheets: mock2.sheets })(
+      makeAuthRequest(),
+    );
+    expect(mock2.sheets.deleteRow).not.toHaveBeenCalled();
+    expect(mock2.repo.completeOutboxJob).toHaveBeenCalledWith(
+      expect.objectContaining({ removeMapping: true, clearImportOrigin: true }),
+    );
+  });
+
+  it("cleans up leftover untagged row on cross-month retry and preserves origin on skipped no-op update before delete", async () => {
+    const origin = {
+      sheetGid: 101,
+      txDate: "2026-11-28",
+      description: "Train",
+      categoryType: "TRAVEL",
+      amountCents: 890,
+      rowIndex: 41,
+    };
+    const tabs: SheetTabDescriptor[] = [
+      { sheetId: 101, title: "Nov26 AQ", rowCount: 150 },
+      { sheetId: 102, title: "Dec26 AQ", rowCount: 150 },
+    ];
+    // Retry where Dec26 AQ already received the syncTag before crash
+    const retry = makeMocks(
+      { id: HH_UUID, sheetConfig: MONTHLY_CONFIG },
+      [makeJob({ op: "update", txDate: "2026-12-01", sheetImportOrigin: origin })],
+      tabs,
+    );
+    vi.mocked(retry.sheets.findRowsBySyncTag).mockResolvedValue([
+      { sheetId: 102, rowIndex: 45, metadataId: 9 },
+    ]);
+    retry.sheets.findUntaggedImportRow = vi.fn().mockResolvedValue({ sheetId: 101, rowIndex: 41 });
+    await createSyncHandler({ syncSecret: secret, repo: retry.repo, sheets: retry.sheets })(
+      makeAuthRequest(),
+    );
+    expect(retry.sheets.deleteRow).toHaveBeenCalledWith(MONTHLY_CONFIG, 101, 41, undefined);
+    expect(retry.repo.completeOutboxJob).toHaveBeenCalledWith(
+      expect.objectContaining({ clearImportOrigin: true }),
+    );
+
+    // No-op earlier update when txStatus is already deleted must NOT clear sheet_import_origin
+    const noop = makeMocks(
+      { id: HH_UUID, sheetConfig: MONTHLY_CONFIG },
+      [makeJob({ op: "update", txStatus: "deleted", sheetImportOrigin: origin })],
+      tabs,
+    );
+    await createSyncHandler({ syncSecret: secret, repo: noop.repo, sheets: noop.sheets })(
+      makeAuthRequest(),
+    );
+    expect(noop.repo.completeOutboxJob).toHaveBeenCalledWith(
+      expect.not.objectContaining({ clearImportOrigin: true }),
+    );
+  });
+
+  it("buildUpdateRowBatchRequest attaches metadata when attachSyncTag is provided and matchUntaggedImportRow prefers rowIndex hint", () => {
+    const reqs = buildUpdateRowBatchRequest({
+      config: MONTHLY_CONFIG,
+      sheetId: 102,
+      rowIndex: 44,
+      txDate: "2026-12-08",
+      description: "Latte",
+      categoryType: "DINING OUT",
+      amountCents: 550,
+      attachSyncTag: "16",
+    });
+    expect(reqs).toHaveLength(5);
+    expect(reqs[4]).toMatchObject({
+      createDeveloperMetadata: {
+        developerMetadata: { metadataKey: "t", metadataValue: "16" },
+      },
+    });
+
+    const rows = [
+      { rowIndex: 40, txDate: "2026-12-08", description: "Cafe  A", categoryType: "DINING OUT", amountCents: 550 },
+      { rowIndex: 44, txDate: "2026-12-08", description: "cafe a", categoryType: "dining out", amountCents: 550 },
+    ];
+    const hinted = matchUntaggedImportRow(rows, {
+      sheetGid: 102,
+      txDate: "2026-12-08",
+      description: "Cafe A",
+      categoryType: "DINING OUT",
+      amountCents: 550,
+      rowIndex: 44,
+    });
+    expect(hinted?.rowIndex).toBe(44);
+
+    const fallback = matchUntaggedImportRow(rows, {
+      sheetGid: 102,
+      txDate: "2026-12-08",
+      description: "Cafe A",
+      categoryType: "DINING OUT",
+      amountCents: 550,
+      rowIndex: 99,
+    });
+    expect(fallback?.rowIndex).toBe(40);
   });
 });

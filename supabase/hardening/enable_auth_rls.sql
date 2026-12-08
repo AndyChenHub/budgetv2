@@ -377,6 +377,8 @@ declare
   v_row public.transactions%rowtype;
   v_new_version int;
   v_clean_category text := nullif(btrim(coalesce(p_category_type, '')), '');
+  v_origin jsonb;
+  v_next_source text;
 begin
   if v_clean_category is null then
     raise exception 'category_type is required for logged transactions';
@@ -393,10 +395,6 @@ begin
 
   if public.caller_member_id(v_row.household_id) is distinct from v_row.member_id then
     raise exception 'Forbidden: you can only edit your own transactions' using errcode = '42501';
-  end if;
-
-  if v_row.source = 'sheet_import' then
-    raise exception 'Imported Google Sheets rows are read-only in the app. Edit in Google Sheets and pull again.' using errcode = '42501';
   end if;
 
   select * into v_idem
@@ -422,10 +420,27 @@ begin
   end if;
 
   v_new_version := v_row.version + 1;
+  v_origin := v_row.sheet_import_origin;
+  v_next_source := v_row.source;
+
+  if v_row.source = 'sheet_import' then
+    if v_origin is null then
+      v_origin := jsonb_build_object(
+        'sheet_gid', v_row.sheet_import_gid,
+        'tx_date', v_row.tx_date::text,
+        'description', v_row.description,
+        'category_type', coalesce(v_row.category_type, 'UNCATEGORISED'),
+        'amount_cents', v_row.amount_cents,
+        'row_index', v_row.sheet_import_row_index
+      );
+    end if;
+    v_next_source := 'manual';
+  end if;
 
   update public.transactions
-  set tx_date = p_tx_date, description = btrim(p_description),
-      category_type = v_clean_category, amount_cents = p_amount_cents, version = v_new_version
+  set source = v_next_source, tx_date = p_tx_date, description = btrim(p_description),
+      category_type = v_clean_category, amount_cents = p_amount_cents,
+      sheet_import_origin = v_origin, version = v_new_version
   where id = v_row.id and version = p_expected_version;
 
   insert into public.mutation_idempotency_keys (
@@ -459,6 +474,8 @@ declare
   v_idem public.mutation_idempotency_keys%rowtype;
   v_row public.transactions%rowtype;
   v_new_version int;
+  v_origin jsonb;
+  v_next_source text;
 begin
   select * into v_row
   from public.transactions
@@ -471,10 +488,6 @@ begin
 
   if public.caller_member_id(v_row.household_id) is distinct from v_row.member_id then
     raise exception 'Forbidden: you can only delete your own transactions' using errcode = '42501';
-  end if;
-
-  if v_row.source = 'sheet_import' then
-    raise exception 'Imported Google Sheets rows are read-only in the app. Delete in Google Sheets and pull again.' using errcode = '42501';
   end if;
 
   select * into v_idem
@@ -500,9 +513,26 @@ begin
   end if;
 
   v_new_version := v_row.version + 1;
+  v_origin := v_row.sheet_import_origin;
+  v_next_source := v_row.source;
+
+  if v_row.source = 'sheet_import' then
+    if v_origin is null then
+      v_origin := jsonb_build_object(
+        'sheet_gid', v_row.sheet_import_gid,
+        'tx_date', v_row.tx_date::text,
+        'description', v_row.description,
+        'category_type', coalesce(v_row.category_type, 'UNCATEGORISED'),
+        'amount_cents', v_row.amount_cents,
+        'row_index', v_row.sheet_import_row_index
+      );
+    end if;
+    v_next_source := 'manual';
+  end if;
 
   update public.transactions
-  set status = 'deleted', version = v_new_version
+  set source = v_next_source, status = 'deleted',
+      sheet_import_origin = v_origin, version = v_new_version
   where id = v_row.id and version = p_expected_version;
 
   insert into public.mutation_idempotency_keys (

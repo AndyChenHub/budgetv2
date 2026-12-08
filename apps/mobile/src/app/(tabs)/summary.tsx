@@ -1,8 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import {
-  centsToDecimalNumber,
   formatCents,
-  parseCurrencyToCents,
+  type BudgetTransaction,
 } from "@budget-app/shared";
 import * as Haptics from "expo-haptics";
 import { useLocalSearchParams, useRouter } from "expo-router";
@@ -10,6 +9,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Modal,
+  Platform,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -21,20 +21,25 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { MonthStrip } from "../../components/MonthStrip";
 import { MonthlyTrendChart } from "../../components/MonthlyTrendChart";
+import { TransactionEditorModal } from "../../components/TransactionEditorModal";
+import { TransactionRow } from "../../components/TransactionRow";
 import { useBudget } from "../../context/BudgetContext";
 import { formatCategoryLabel, getCategoryVisual } from "../../lib/categories";
-import { getCurrentMonthKey } from "../../lib/id";
+import { getCurrentMonthKey, getLocalTodayIso } from "../../lib/id";
 import {
   buildContinuousMonthRange,
+  computeCategoryDetailBreakdown,
   computeMonthOverMonthDelta,
   computeMonthlySummary,
   computeMonthlyTrend,
+  formatMonthLabel,
   formatMonthShortLabel,
   getAvailableMonths,
 } from "../../lib/summary";
 import {
   countAllUnsorted,
   countUnsortedForMember,
+  groupTransactionsByDate,
 } from "../../lib/transactions";
 import {
   COLORS,
@@ -59,9 +64,12 @@ export default function SummaryScreen() {
     pullingSheets,
     pullFromSheets,
     reopenTriageDeck,
-    setCategoryBudget,
+    editLogged,
+    deleteTransaction,
+    retrySync,
   } = useBudget();
 
+  const todayIso = getLocalTodayIso();
   const currentMonth = getCurrentMonthKey();
   const dataMonths = useMemo(
     () => getAvailableMonths(transactions, currentMonth),
@@ -74,10 +82,14 @@ export default function SummaryScreen() {
   const months = monthRange.monthsDesc;
   const [selectedMonth, setSelectedMonth] = useState(currentMonth);
   const [memberScope, setMemberScope] = useState<string>("all");
-  const [editingCategory, setEditingCategory] = useState<string | null>(null);
-  const [budgetInput, setBudgetInput] = useState("");
-  const [budgetError, setBudgetError] = useState<string | null>(null);
-  const [savingBudget, setSavingBudget] = useState(false);
+  const [detailCategory, setDetailCategory] = useState<string | null>(null);
+  const [detailQuery, setDetailQuery] = useState("");
+  const [editingTx, setEditingTx] = useState<BudgetTransaction | null>(null);
+  const pendingEditTxRef = useRef<BudgetTransaction | null>(null);
+  const returnCategoryRef = useRef<string | null>(null);
+  const modalTransitionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null,
+  );
   const [toast, setToast] = useState<{ text: string; tone: "ok" | "err" } | null>(
     null,
   );
@@ -91,12 +103,19 @@ export default function SummaryScreen() {
   }, [params.month, months]);
 
   useEffect(() => {
-    setEditingCategory(null);
-  }, [activeMember?.id, memberScope]);
+    setDetailCategory(null);
+    setDetailQuery("");
+    setEditingTx(null);
+    pendingEditTxRef.current = null;
+    returnCategoryRef.current = null;
+  }, [activeMember?.id]);
 
   useEffect(() => {
     return () => {
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+      if (modalTransitionTimerRef.current) {
+        clearTimeout(modalTransitionTimerRef.current);
+      }
     };
   }, []);
 
@@ -171,57 +190,101 @@ export default function SummaryScreen() {
     [positiveSpendCategories],
   );
 
-  const canEditBudget =
-    activeMember !== null &&
-    (scopedMember === null || scopedMember.id === activeMember.id);
-  const budgetEditTarget = canEditBudget ? activeMember : null;
+  const categoryDetail = useMemo(
+    () =>
+      detailCategory
+        ? computeCategoryDetailBreakdown(
+            transactions,
+            members,
+            effectiveMonth,
+            detailCategory,
+            {
+              scopedMemberId: scopedMember?.id ?? null,
+              activeMemberId: activeMember?.id ?? null,
+              previousMonthKey: prevMonthKey,
+            },
+          )
+        : null,
+    [
+      detailCategory,
+      transactions,
+      members,
+      effectiveMonth,
+      scopedMember?.id,
+      activeMember?.id,
+      prevMonthKey,
+    ],
+  );
 
-  function openBudgetEditor(category: string) {
-    if (!budgetEditTarget) return;
-    const currentCents = budgetEditTarget.categoryBudgets?.[category] ?? 0;
-    setEditingCategory(category);
-    setBudgetInput(
-      currentCents > 0 ? centsToDecimalNumber(currentCents).toFixed(2) : "0",
+  const filteredDetailOwnTx = useMemo(() => {
+    if (!categoryDetail) return [];
+    const q = detailQuery.trim().toLowerCase();
+    if (!q) return categoryDetail.ownTransactions;
+    return categoryDetail.ownTransactions.filter((t) =>
+      t.description.toLowerCase().includes(q),
     );
-    setBudgetError(null);
+  }, [categoryDetail, detailQuery]);
+
+  const detailDayGroups = useMemo(
+    () => groupTransactionsByDate(filteredDetailOwnTx, todayIso),
+    [filteredDetailOwnTx, todayIso],
+  );
+
+  function openCategoryBreakdown(category: string) {
+    setDetailQuery("");
+    setDetailCategory(category);
   }
 
-  async function saveBudget() {
-    if (!budgetEditTarget || !editingCategory) return;
-    setBudgetError(null);
-    const trimmed = budgetInput.trim();
-    let cents = 0;
-    if (
-      trimmed !== "" &&
-      trimmed !== "0" &&
-      trimmed !== "0.00" &&
-      trimmed !== "$0"
-    ) {
-      try {
-        cents = parseCurrencyToCents(trimmed);
-      } catch (err) {
-        setBudgetError(
-          err instanceof Error
-            ? err.message
-            : "Enter 0 or a valid positive amount.",
-        );
-        return;
+  function flushPendingEdit() {
+    if (modalTransitionTimerRef.current) {
+      clearTimeout(modalTransitionTimerRef.current);
+      modalTransitionTimerRef.current = null;
+    }
+    const next = pendingEditTxRef.current;
+    if (next) {
+      pendingEditTxRef.current = null;
+      setEditingTx(next);
+    }
+  }
+
+  function startEditFromBreakdown(tx: BudgetTransaction) {
+    returnCategoryRef.current = detailCategory;
+    if (Platform.OS === "ios") {
+      // Wait for iOS pageSheet dismissal before presenting the editor modal.
+      pendingEditTxRef.current = tx;
+      setDetailCategory(null);
+      if (modalTransitionTimerRef.current) {
+        clearTimeout(modalTransitionTimerRef.current);
+      }
+      modalTransitionTimerRef.current = setTimeout(flushPendingEdit, 320);
+    } else {
+      setDetailCategory(null);
+      setEditingTx(tx);
+    }
+  }
+
+  function handleCloseEditor() {
+    setEditingTx(null);
+    const prevCat = returnCategoryRef.current;
+    returnCategoryRef.current = null;
+    if (prevCat) {
+      if (Platform.OS === "ios") {
+        if (modalTransitionTimerRef.current) {
+          clearTimeout(modalTransitionTimerRef.current);
+        }
+        modalTransitionTimerRef.current = setTimeout(() => {
+          setDetailCategory(prevCat);
+        }, 280);
+      } else {
+        setDetailCategory(prevCat);
       }
     }
-    setSavingBudget(true);
-    try {
-      await setCategoryBudget(budgetEditTarget.id, editingCategory, cents);
-      setEditingCategory(null);
-      showToast(
-        `Saved ${formatCategoryLabel(editingCategory)} cap`,
-      );
-    } catch (err) {
-      setBudgetError(
-        err instanceof Error ? err.message : "Failed to save budget cap.",
-      );
-    } finally {
-      setSavingBudget(false);
-    }
+  }
+
+  function openBudgetsInSettings() {
+    setDetailCategory(null);
+    returnCategoryRef.current = null;
+    router.push("/(tabs)/settings");
   }
 
   async function handlePullSheets() {
@@ -577,16 +640,27 @@ export default function SummaryScreen() {
 
         <View style={styles.section}>
           <View style={styles.sectionHeader}>
-            <Text style={styles.sectionTitle}>Category Breakdown</Text>
-            <Text style={styles.sectionHint}>
-              {canEditBudget
-                ? scopedMember
-                  ? "Tap to edit cap"
-                  : `Tap for ${activeMember.displayName}'s cap`
-                : scopedMember
-                  ? "View only"
-                  : ""}
-            </Text>
+            <View>
+              <Text style={styles.sectionTitle}>Category Breakdown</Text>
+              <Text style={styles.sectionSubHint}>Tap a category for details</Text>
+            </View>
+            <Pressable
+              onPress={openBudgetsInSettings}
+              hitSlop={10}
+              style={({ pressed }) => [
+                styles.settingsLinkBtn,
+                pressed && styles.catRowPressed,
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel="Manage monthly budgets in Settings"
+            >
+              <Text style={styles.settingsLinkText}>Budgets</Text>
+              <Ionicons
+                name="settings-outline"
+                size={13}
+                color={COLORS.primaryText}
+              />
+            </Pressable>
           </View>
 
           {positiveSpendSum > 0 ? (
@@ -625,23 +699,14 @@ export default function SummaryScreen() {
               return (
                 <Pressable
                   key={row.category}
-                  onPress={
-                    canEditBudget
-                      ? () => openBudgetEditor(row.category)
-                      : undefined
-                  }
-                  disabled={!canEditBudget}
+                  onPress={() => openCategoryBreakdown(row.category)}
                   style={({ pressed }) => [
                     styles.catRow,
                     !isLast && styles.catRowBorder,
-                    pressed && canEditBudget && styles.catRowPressed,
+                    pressed && styles.catRowPressed,
                   ]}
-                  accessibilityRole={canEditBudget ? "button" : undefined}
-                  accessibilityLabel={
-                    canEditBudget
-                      ? `Edit ${vis.label} monthly budget`
-                      : `${vis.label} monthly budget`
-                  }
+                  accessibilityRole="button"
+                  accessibilityLabel={`View ${vis.label} breakdown: ${formatCents(row.totalCents, household.currencyCode)}`}
                 >
                   <View style={[styles.catIcon, { backgroundColor: vis.bg }]}>
                     <Ionicons name={vis.icon} size={17} color={vis.color} />
@@ -709,6 +774,11 @@ export default function SummaryScreen() {
                       ) : null}
                     </View>
                   </View>
+                  <Ionicons
+                    name="chevron-forward"
+                    size={16}
+                    color={COLORS.inkSubtle}
+                  />
                 </Pressable>
               );
             })}
@@ -810,58 +880,511 @@ export default function SummaryScreen() {
         ) : null}
       </ScrollView>
 
+      {/* Category Breakdown Drill-Down Sheet */}
       <Modal
-        visible={editingCategory !== null}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setEditingCategory(null)}
+        visible={detailCategory !== null}
+        animationType="slide"
+        presentationStyle="pageSheet"
+        onRequestClose={() => setDetailCategory(null)}
+        onDismiss={flushPendingEdit}
       >
-        <View style={styles.modalBackdrop}>
-          <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>
-              {budgetEditTarget?.displayName} ·{" "}
-              {formatCategoryLabel(editingCategory)}
-            </Text>
-            <Text style={styles.modalSub}>
-              Monthly budget cap ({household.currencyCode}). Enter 0 for no cap.
-            </Text>
-            {budgetError ? (
-              <Text style={styles.modalError} accessibilityRole="alert">
-                {budgetError}
-              </Text>
-            ) : null}
-            <TextInput
-              value={budgetInput}
-              onChangeText={setBudgetInput}
-              keyboardType="decimal-pad"
-              placeholder="0.00"
-              placeholderTextColor={COLORS.inkMuted}
-              style={styles.modalInput}
-              autoFocus
-              accessibilityLabel={`Monthly budget cap in ${household.currencyCode}`}
-            />
-            <View style={styles.modalActions}>
+        {categoryDetail ? (
+          <SafeAreaView style={styles.sheetRoot}>
+            <View style={styles.sheetHeader}>
               <Pressable
-                onPress={() => setEditingCategory(null)}
-                style={styles.modalCancelBtn}
+                onPress={() => setDetailCategory(null)}
+                hitSlop={10}
+                style={styles.sheetHeaderBtn}
                 accessibilityRole="button"
+                accessibilityLabel="Close category breakdown"
               >
-                <Text style={styles.modalCancelText}>Cancel</Text>
+                <Text style={styles.sheetDoneText}>Done</Text>
               </Pressable>
-              <Pressable
-                onPress={() => void saveBudget()}
-                disabled={savingBudget}
-                style={styles.modalSaveBtn}
-                accessibilityRole="button"
-              >
-                <Text style={styles.modalSaveText}>
-                  {savingBudget ? "Saving…" : "Save"}
+              <View style={styles.sheetTitleBlock}>
+                <Text style={styles.sheetTitle} numberOfLines={1}>
+                  {formatCategoryLabel(categoryDetail.category)}
                 </Text>
+                <Text style={styles.sheetSubtitle} numberOfLines={1}>
+                  {formatMonthLabel(effectiveMonth)} ·{" "}
+                  {scopedMember ? scopedMember.displayName : "Everyone"}
+                </Text>
+              </View>
+              <Pressable
+                onPress={openBudgetsInSettings}
+                hitSlop={10}
+                style={[styles.sheetHeaderBtn, styles.sheetHeaderBtnRight]}
+                accessibilityRole="button"
+                accessibilityLabel="Edit monthly budgets in Settings"
+              >
+                <Text style={styles.sheetActionText}>Caps</Text>
               </Pressable>
             </View>
-          </View>
-        </View>
+
+            <ScrollView
+              contentContainerStyle={styles.sheetContent}
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+            >
+              {(() => {
+                const vis = getCategoryVisual(categoryDetail.category);
+                const hasCap = categoryDetail.budgetCents > 0;
+                const pct = categoryDetail.budgetPercent ?? 0;
+                const fillColor = categoryDetail.isOverBudget
+                  ? COLORS.dangerMark
+                  : hasCap && pct >= 85
+                    ? COLORS.warning
+                    : vis.color;
+                const parts = splitFormattedCurrency(
+                  formatCents(
+                    Math.abs(categoryDetail.totalCents),
+                    household.currencyCode,
+                  ),
+                );
+                const isNetCredit = categoryDetail.totalCents < 0;
+
+                return (
+                  <View style={styles.heroCard}>
+                    <View style={styles.heroTopRow}>
+                      <View style={styles.detailHeroBadgeRow}>
+                        <View
+                          style={[
+                            styles.detailCatIcon,
+                            { backgroundColor: vis.bg },
+                          ]}
+                        >
+                          <Ionicons
+                            name={vis.icon}
+                            size={18}
+                            color={vis.color}
+                          />
+                        </View>
+                        <Text style={styles.heroLabel}>
+                          {categoryDetail.shareOfMonthPercent > 0
+                            ? `${categoryDetail.shareOfMonthPercent}% of monthly spend`
+                            : isNetCredit
+                              ? "Net refund / credit"
+                              : "No spend this month"}
+                        </Text>
+                      </View>
+                      {categoryDetail.momDelta && prevMonthKey ? (
+                        <View
+                          style={[
+                            styles.deltaPill,
+                            categoryDetail.momDelta.direction === "down"
+                              ? styles.deltaDown
+                              : categoryDetail.momDelta.direction === "up"
+                                ? styles.deltaUp
+                                : styles.deltaFlat,
+                          ]}
+                        >
+                          <Ionicons
+                            name={
+                              categoryDetail.momDelta.direction === "down"
+                                ? "trending-down"
+                                : categoryDetail.momDelta.direction === "up"
+                                  ? "trending-up"
+                                  : "remove"
+                            }
+                            size={12}
+                            color={
+                              categoryDetail.momDelta.direction === "down"
+                                ? COLORS.success
+                                : categoryDetail.momDelta.direction === "up"
+                                  ? COLORS.danger
+                                  : COLORS.inkSecondary
+                            }
+                          />
+                          <Text
+                            style={[
+                              styles.deltaText,
+                              categoryDetail.momDelta.direction === "down"
+                                ? styles.heroUnder
+                                : categoryDetail.momDelta.direction === "up"
+                                  ? styles.heroOver
+                                  : styles.deltaFlatText,
+                            ]}
+                          >
+                            {categoryDetail.momDelta.direction === "flat"
+                              ? `Same vs ${formatMonthShortLabel(prevMonthKey)}`
+                              : `${categoryDetail.momDelta.percentChange}% vs ${formatMonthShortLabel(prevMonthKey)}`}
+                          </Text>
+                        </View>
+                      ) : null}
+                    </View>
+
+                    <Text
+                      style={[
+                        styles.heroValue,
+                        isNetCredit && styles.heroUnder,
+                      ]}
+                    >
+                      {isNetCredit ? "+" : ""}
+                      {parts.whole}
+                      {parts.cents ? (
+                        <Text
+                          style={[
+                            styles.heroCents,
+                            isNetCredit && styles.heroUnder,
+                          ]}
+                        >
+                          {parts.cents}
+                        </Text>
+                      ) : null}
+                    </Text>
+
+                    <Text style={styles.heroSub}>
+                      {categoryDetail.count} transaction
+                      {categoryDetail.count === 1 ? "" : "s"}
+                      {categoryDetail.expenseCount > 0
+                        ? ` · avg ${formatCents(categoryDetail.averageExpenseCents, household.currencyCode)}`
+                        : ""}
+                      {categoryDetail.refundTotalCents < 0
+                        ? ` · ${formatCents(Math.abs(categoryDetail.refundTotalCents), household.currencyCode)} refunded`
+                        : ""}
+                    </Text>
+
+                    {hasCap ? (
+                      <>
+                        <View style={styles.heroTrack}>
+                          <View
+                            style={[
+                              styles.heroFill,
+                              {
+                                width: `${Math.min(
+                                  Math.max(
+                                    pct,
+                                    categoryDetail.totalCents > 0 ? 2 : 0,
+                                  ),
+                                  100,
+                                )}%`,
+                                backgroundColor: fillColor,
+                              },
+                            ]}
+                          />
+                        </View>
+
+                        <View style={styles.heroStatsRow}>
+                          <View style={styles.heroStat}>
+                            <Text style={styles.heroStatLabel}>Budget</Text>
+                            <Text style={styles.heroStatValue}>
+                              {formatCents(
+                                categoryDetail.budgetCents,
+                                household.currencyCode,
+                              )}
+                            </Text>
+                          </View>
+                          <View style={styles.heroStatDivider} />
+                          <View style={styles.heroStat}>
+                            <Text style={styles.heroStatLabel}>Used</Text>
+                            <Text style={styles.heroStatValue}>{pct}%</Text>
+                          </View>
+                          <View style={styles.heroStatDivider} />
+                          <View style={styles.heroStat}>
+                            <Text style={styles.heroStatLabel}>
+                              {categoryDetail.isOverBudget ? "Over" : "Left"}
+                            </Text>
+                            <Text
+                              style={[
+                                styles.heroStatValue,
+                                categoryDetail.isOverBudget
+                                  ? styles.heroOver
+                                  : styles.heroUnder,
+                              ]}
+                            >
+                              {formatCents(
+                                Math.abs(categoryDetail.leftToSpendCents),
+                                household.currencyCode,
+                              )}
+                            </Text>
+                          </View>
+                        </View>
+                      </>
+                    ) : (
+                      <Pressable
+                        onPress={openBudgetsInSettings}
+                        style={styles.setCapLinkRow}
+                        accessibilityRole="button"
+                      >
+                        <Text style={styles.setCapLinkText}>
+                          No monthly cap set — configure in Settings
+                        </Text>
+                        <Ionicons
+                          name="chevron-forward"
+                          size={14}
+                          color={COLORS.primaryText}
+                        />
+                      </Pressable>
+                    )}
+
+                    {categoryDetail.refundCount > 0 &&
+                    categoryDetail.expenseCount > 0 ? (
+                      <View style={styles.grossRefundStrip}>
+                        <Text style={styles.grossRefundText}>
+                          Purchases ({categoryDetail.expenseCount}):{" "}
+                          {formatCents(
+                            categoryDetail.grossSpendCents,
+                            household.currencyCode,
+                          )}
+                        </Text>
+                        <Text style={styles.grossRefundCredit}>
+                          Refunds ({categoryDetail.refundCount}): +
+                          {formatCents(
+                            Math.abs(categoryDetail.refundTotalCents),
+                            household.currencyCode,
+                          )}
+                        </Text>
+                      </View>
+                    ) : null}
+                  </View>
+                );
+              })()}
+
+              {memberScope === "all" && categoryDetail.byMember.length > 0 ? (
+                <View style={styles.section}>
+                  <View style={styles.sectionHeader}>
+                    <Text style={styles.sectionTitle}>Member Split</Text>
+                    <Text style={styles.sectionHint}>
+                      {formatCategoryLabel(categoryDetail.category)}
+                    </Text>
+                  </View>
+                  {categoryDetail.byMember.map((mRow, idx) => {
+                    const fillPct =
+                      mRow.budgetPercent !== null
+                        ? Math.min(mRow.budgetPercent, 100)
+                        : mRow.sharePercent;
+                    const isLast = idx === categoryDetail.byMember.length - 1;
+                    return (
+                      <View
+                        key={mRow.memberId}
+                        style={[
+                          styles.detailMemberRow,
+                          !isLast && styles.catRowBorder,
+                        ]}
+                      >
+                        <View
+                          style={[
+                            styles.memberAvatar,
+                            { backgroundColor: mRow.avatarColor },
+                          ]}
+                        >
+                          <Text style={styles.memberAvatarText}>
+                            {mRow.displayName.slice(0, 1).toUpperCase()}
+                          </Text>
+                        </View>
+                        <View style={styles.catMain}>
+                          <View style={styles.barTop}>
+                            <Text style={styles.barName} numberOfLines={1}>
+                              {mRow.displayName}{" "}
+                              <Text style={styles.barCount}>
+                                · {mRow.count}
+                              </Text>
+                            </Text>
+                            <Text style={styles.barAmount}>
+                              {formatCents(
+                                mRow.totalCents,
+                                household.currencyCode,
+                              )}
+                              {mRow.budgetCents > 0 ? (
+                                <Text style={styles.barBudgetCap}>
+                                  {" "}
+                                  /{" "}
+                                  {formatCents(
+                                    mRow.budgetCents,
+                                    household.currencyCode,
+                                  )}
+                                </Text>
+                              ) : mRow.sharePercent > 0 ? (
+                                <Text style={styles.barBudgetCap}>
+                                  {" "}
+                                  · {mRow.sharePercent}%
+                                </Text>
+                              ) : null}
+                            </Text>
+                          </View>
+                          <View style={styles.track}>
+                            {fillPct > 0 ? (
+                              <View
+                                style={[
+                                  styles.fill,
+                                  {
+                                    width: `${Math.max(fillPct, 2)}%`,
+                                    backgroundColor: mRow.isOverBudget
+                                      ? COLORS.danger
+                                      : mRow.avatarColor,
+                                  },
+                                ]}
+                              />
+                            ) : null}
+                          </View>
+                          <View style={styles.catFoot}>
+                            <Text style={styles.catFootMuted}>
+                              {mRow.sharePercent > 0
+                                ? `${mRow.sharePercent}% of category`
+                                : mRow.totalCents < 0
+                                  ? "Net credit"
+                                  : "No spend"}
+                            </Text>
+                            {mRow.budgetCents > 0 ? (
+                              <Text
+                                style={[
+                                  styles.catLeft,
+                                  mRow.isOverBudget
+                                    ? styles.catLeftOver
+                                    : styles.catLeftOk,
+                                ]}
+                              >
+                                {mRow.leftToSpendCents >= 0
+                                  ? `${formatCents(mRow.leftToSpendCents, household.currencyCode)} left`
+                                  : `Over ${formatCents(Math.abs(mRow.leftToSpendCents), household.currencyCode)}`}
+                              </Text>
+                            ) : null}
+                          </View>
+                        </View>
+                      </View>
+                    );
+                  })}
+                </View>
+              ) : null}
+
+              {scopedMember && scopedMember.id !== activeMember?.id ? (
+                <View style={styles.privacyCard}>
+                  <Ionicons
+                    name="lock-closed-outline"
+                    size={18}
+                    color={COLORS.inkSecondary}
+                  />
+                  <Text style={styles.privacyCardText}>
+                    {scopedMember.displayName}&apos;s individual transactions
+                    stay private on their account. Category totals and budget
+                    progress are shared here.
+                  </Text>
+                </View>
+              ) : (
+                <View style={styles.detailTxSection}>
+                  <View style={styles.detailTxHeader}>
+                    <Text style={styles.sectionTitle}>
+                      Your Transactions ({categoryDetail.ownTransactions.length})
+                    </Text>
+                    {categoryDetail.ownTransactions.length > 0 ? (
+                      <Text style={styles.sectionHint}>Tap row to edit</Text>
+                    ) : null}
+                  </View>
+
+                  {categoryDetail.otherMembersTxCount > 0 ? (
+                    <Text style={styles.privacyNote}>
+                      Showing your own entries ({activeMember?.displayName}).{" "}
+                      {categoryDetail.otherMembersTxCount} item
+                      {categoryDetail.otherMembersTxCount === 1 ? "" : "s"} from{" "}
+                      {categoryDetail.otherMemberNames.join(", ")} stay private
+                      and are reflected in the totals above.
+                    </Text>
+                  ) : null}
+
+                  {categoryDetail.ownTransactions.length >= 6 ? (
+                    <View style={styles.searchWrap}>
+                      <Ionicons
+                        name="search-outline"
+                        size={16}
+                        color={COLORS.inkMuted}
+                      />
+                      <TextInput
+                        value={detailQuery}
+                        onChangeText={setDetailQuery}
+                        placeholder="Search merchant…"
+                        placeholderTextColor={COLORS.inkMuted}
+                        style={styles.searchInput}
+                        accessibilityLabel="Search merchant in category"
+                      />
+                      {detailQuery.length > 0 ? (
+                        <Pressable
+                          onPress={() => setDetailQuery("")}
+                          hitSlop={8}
+                          accessibilityRole="button"
+                          accessibilityLabel="Clear search"
+                        >
+                          <Ionicons
+                            name="close-circle"
+                            size={16}
+                            color={COLORS.inkMuted}
+                          />
+                        </Pressable>
+                      ) : null}
+                    </View>
+                  ) : null}
+
+                  {detailDayGroups.length === 0 ? (
+                    <View style={styles.emptyDetailCard}>
+                      <Ionicons
+                        name="receipt-outline"
+                        size={24}
+                        color={COLORS.inkSubtle}
+                      />
+                      <Text style={styles.emptyDetailText}>
+                        {detailQuery.trim().length > 0
+                          ? "No transactions match your search."
+                          : `You have no logged ${formatCategoryLabel(categoryDetail.category).toLowerCase()} entries in ${formatMonthLabel(effectiveMonth)}.`}
+                      </Text>
+                    </View>
+                  ) : (
+                    detailDayGroups.map((group) => (
+                      <View key={group.key} style={styles.dayGroup}>
+                        <View style={styles.dayHeader}>
+                          <Text style={styles.dayTitle}>{group.title}</Text>
+                          <Text style={styles.dayTotal}>
+                            {group.totalCents < 0
+                              ? `+${formatCents(Math.abs(group.totalCents), household.currencyCode)}`
+                              : formatCents(
+                                  group.totalCents,
+                                  household.currencyCode,
+                                )}
+                          </Text>
+                        </View>
+                        {group.data.map((item, idx) => (
+                          <TransactionRow
+                            key={item.id}
+                            item={item}
+                            currencyCode={household.currencyCode}
+                            onSort={startEditFromBreakdown}
+                            onEdit={startEditFromBreakdown}
+                            onRetrySync={(id) => void retrySync(id)}
+                            grouped
+                            isFirst={idx === 0}
+                            isLast={idx === group.data.length - 1}
+                          />
+                        ))}
+                      </View>
+                    ))
+                  )}
+                </View>
+              )}
+            </ScrollView>
+          </SafeAreaView>
+        ) : null}
       </Modal>
+
+      <TransactionEditorModal
+        visible={editingTx !== null}
+        mode="edit"
+        transaction={editingTx}
+        categories={household.categories}
+        currencyCode={household.currencyCode}
+        onClose={handleCloseEditor}
+        onSubmit={async (values) => {
+          if (!editingTx) return;
+          await editLogged(editingTx, values);
+          await Haptics.notificationAsync(
+            Haptics.NotificationFeedbackType.Success,
+          ).catch(() => undefined);
+          showToast("Updated & queued Sheet sync");
+        }}
+        onDelete={async (tx) => {
+          await deleteTransaction(tx);
+          await Haptics.notificationAsync(
+            Haptics.NotificationFeedbackType.Success,
+          ).catch(() => undefined);
+          showToast("Deleted & queued Sheet clear");
+        }}
+      />
     </SafeAreaView>
   );
 }
@@ -1141,6 +1664,25 @@ const styles = StyleSheet.create({
     fontWeight: "600",
     textAlign: "right",
   },
+  sectionSubHint: {
+    fontSize: 12,
+    color: COLORS.inkMuted,
+    marginTop: 1,
+  },
+  settingsLinkBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    paddingHorizontal: 10,
+    minHeight: 32,
+    borderRadius: RADIUS.pill,
+    backgroundColor: COLORS.primarySoft,
+  },
+  settingsLinkText: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: COLORS.primaryText,
+  },
   mixBar: {
     flexDirection: "row",
     height: 9,
@@ -1237,59 +1779,200 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: "800",
   },
-  modalBackdrop: {
-    flex: 1,
-    backgroundColor: COLORS.scrim,
-    alignItems: "center",
-    justifyContent: "center",
-    padding: SPACING.xl,
-  },
-  modalCard: {
-    width: "100%",
-    maxWidth: 360,
-    backgroundColor: COLORS.surface,
-    borderRadius: RADIUS.xl,
-    padding: SPACING.xl,
-    gap: SPACING.md,
-    ...SHADOWS.elevated,
-  },
-  modalTitle: { fontSize: 17, fontWeight: "800", color: COLORS.ink },
-  modalSub: { fontSize: 13, color: COLORS.inkSecondary },
-  modalError: { fontSize: 13, color: COLORS.danger, fontWeight: "600" },
-  modalInput: {
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: RADIUS.md,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    fontSize: 24,
-    fontWeight: "700",
-    color: COLORS.ink,
-    backgroundColor: COLORS.surfaceMuted,
-    fontVariant: ["tabular-nums"],
-  },
-  modalActions: {
+  sheetRoot: { flex: 1, backgroundColor: COLORS.bg },
+  sheetHeader: {
     flexDirection: "row",
-    justifyContent: "flex-end",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: SPACING.lg,
+    paddingVertical: 12,
+    backgroundColor: COLORS.surface,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: COLORS.divider,
     gap: SPACING.sm,
   },
-  modalCancelBtn: {
-    paddingHorizontal: 16,
+  sheetHeaderBtn: {
+    minWidth: 56,
     minHeight: 44,
     justifyContent: "center",
-    borderRadius: RADIUS.md,
   },
-  modalCancelText: {
+  sheetHeaderBtnRight: {
+    alignItems: "flex-end",
+  },
+  sheetDoneText: {
+    fontSize: 16,
+    fontWeight: "600",
+    color: COLORS.primaryText,
+  },
+  sheetActionText: {
     fontSize: 15,
+    fontWeight: "600",
+    color: COLORS.primaryText,
+  },
+  sheetTitleBlock: {
+    flex: 1,
+    alignItems: "center",
+    gap: 1,
+  },
+  sheetTitle: {
+    fontSize: 16.5,
+    fontWeight: "700",
+    color: COLORS.ink,
+    letterSpacing: -0.2,
+  },
+  sheetSubtitle: {
+    fontSize: 12,
+    color: COLORS.inkMuted,
     fontWeight: "500",
-    color: COLORS.inkSecondary,
   },
-  modalSaveBtn: {
-    backgroundColor: COLORS.primary,
-    paddingHorizontal: 20,
-    minHeight: 44,
+  sheetContent: {
+    padding: SPACING.lg,
+    gap: SPACING.md,
+    paddingBottom: 40,
+    maxWidth: 680,
+    width: "100%",
+    alignSelf: "center",
+  },
+  detailHeroBadgeRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    flexShrink: 1,
+  },
+  detailCatIcon: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    alignItems: "center",
     justifyContent: "center",
-    borderRadius: RADIUS.md,
   },
-  modalSaveText: { fontSize: 15, fontWeight: "600", color: COLORS.white },
+  setCapLinkRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginTop: SPACING.sm,
+    paddingTop: SPACING.md,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: COLORS.divider,
+    minHeight: 40,
+  },
+  setCapLinkText: {
+    fontSize: 13,
+    fontWeight: "600",
+    color: COLORS.primaryText,
+  },
+  grossRefundStrip: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    flexWrap: "wrap",
+    gap: 8,
+    marginTop: SPACING.sm,
+    paddingTop: SPACING.sm,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: COLORS.divider,
+  },
+  grossRefundText: {
+    fontSize: 12,
+    color: COLORS.inkSecondary,
+    fontWeight: "500",
+    fontVariant: ["tabular-nums"],
+  },
+  grossRefundCredit: {
+    fontSize: 12,
+    color: COLORS.success,
+    fontWeight: "600",
+    fontVariant: ["tabular-nums"],
+  },
+  detailMemberRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: SPACING.md,
+    paddingVertical: 10,
+  },
+  privacyCard: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: SPACING.sm,
+    backgroundColor: COLORS.surface,
+    borderRadius: RADIUS.lg,
+    padding: SPACING.lg,
+    ...SHADOWS.card,
+  },
+  privacyCardText: {
+    flex: 1,
+    fontSize: 13,
+    color: COLORS.inkSecondary,
+    lineHeight: 19,
+  },
+  detailTxSection: {
+    gap: SPACING.sm,
+    marginTop: 2,
+  },
+  detailTxHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 4,
+  },
+  privacyNote: {
+    fontSize: 12,
+    color: COLORS.inkMuted,
+    lineHeight: 17,
+    paddingHorizontal: 4,
+  },
+  searchWrap: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    backgroundColor: COLORS.surface,
+    borderRadius: RADIUS.md,
+    paddingHorizontal: 12,
+    minHeight: 42,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  searchInput: {
+    flex: 1,
+    fontSize: 15,
+    color: COLORS.ink,
+    paddingVertical: 8,
+  },
+  emptyDetailCard: {
+    backgroundColor: COLORS.surface,
+    borderRadius: RADIUS.xl,
+    paddingVertical: 28,
+    paddingHorizontal: SPACING.lg,
+    alignItems: "center",
+    gap: 8,
+    ...SHADOWS.card,
+  },
+  emptyDetailText: {
+    fontSize: 13.5,
+    color: COLORS.inkMuted,
+    textAlign: "center",
+    lineHeight: 19,
+  },
+  dayGroup: {
+    gap: 0,
+    marginTop: 4,
+  },
+  dayHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 6,
+    paddingBottom: 6,
+  },
+  dayTitle: {
+    fontSize: 12.5,
+    fontWeight: "600",
+    color: COLORS.inkMuted,
+  },
+  dayTotal: {
+    fontSize: 12.5,
+    fontWeight: "600",
+    color: COLORS.inkSecondary,
+    fontVariant: ["tabular-nums"],
+  },
 });

@@ -426,3 +426,243 @@ export function computeMonthlySummary(
     byMember,
   };
 }
+
+export interface CategoryMemberSplit {
+  memberId: string;
+  displayName: string;
+  sheetCode: string;
+  avatarColor: string;
+  totalCents: number;
+  grossSpendCents: number;
+  refundTotalCents: number;
+  budgetCents: number;
+  leftToSpendCents: number;
+  count: number;
+  /** Share of this category's positive net spend (0..100). */
+  sharePercent: number;
+  /** Usage % of this member's personal cap for this category (null if no cap). */
+  budgetPercent: number | null;
+  isOverBudget: boolean;
+}
+
+export interface CategoryDetailBreakdown {
+  category: string;
+  monthKey: string;
+  totalCents: number;
+  grossSpendCents: number;
+  refundTotalCents: number;
+  expenseCount: number;
+  refundCount: number;
+  count: number;
+  /** Average positive purchase amount in integer cents (0 when no expenses). */
+  averageExpenseCents: number;
+  budgetCents: number;
+  leftToSpendCents: number;
+  budgetPercent: number | null;
+  isOverBudget: boolean;
+  shareOfMonthPercent: number;
+  momDelta: MonthDelta | null;
+  byMember: CategoryMemberSplit[];
+  /** Strictly scoped to `activeMemberId` so other members' individual entries remain private. */
+  ownTransactions: BudgetTransaction[];
+  otherMembersTxCount: number;
+  otherMemberNames: string[];
+}
+
+export interface ComputeCategoryDetailOptions {
+  /** Filter totals and budgets to a single member (null = whole household). */
+  scopedMemberId?: string | null;
+  /** Signed-in member id whose individual entries are permitted in `ownTransactions`. */
+  activeMemberId?: string | null;
+  /** Optional prior month key (`YYYY-MM`) for category month-over-month delta. */
+  previousMonthKey?: string | null;
+}
+
+/**
+ * Computes a complete integer-cent breakdown for a single category in a month,
+ * including per-member share, expenses vs refunds, MoM delta, and strictly
+ * private `ownTransactions` belonging only to `activeMemberId`.
+ */
+export function computeCategoryDetailBreakdown(
+  transactions: ReadonlyArray<BudgetTransaction>,
+  members: ReadonlyArray<Member>,
+  monthKey: string,
+  category: string,
+  options: ComputeCategoryDetailOptions = {},
+): CategoryDetailBreakdown {
+  const normalizedCat = category.trim() || "UNCATEGORISED";
+  const scopedMemberId = options.scopedMemberId ?? null;
+  const activeMemberId = options.activeMemberId ?? null;
+  const previousMonthKey = options.previousMonthKey ?? null;
+
+  const scopedMembers = scopedMemberId
+    ? members.filter((m) => m.id === scopedMemberId)
+    : members;
+
+  let monthNetSpendCents = 0;
+  let prevCatTotalCents = 0;
+  let totalCents = 0;
+  let grossSpendCents = 0;
+  let refundTotalCents = 0;
+  let expenseCount = 0;
+  let refundCount = 0;
+  let otherMembersTxCount = 0;
+  const otherMemberIdSet = new Set<string>();
+  const ownTransactions: BudgetTransaction[] = [];
+
+  const perMember = new Map<
+    string,
+    {
+      totalCents: number;
+      grossSpendCents: number;
+      refundTotalCents: number;
+      count: number;
+    }
+  >();
+
+  for (const tx of transactions) {
+    if (tx.status !== "logged") continue;
+    if (scopedMemberId !== null && tx.memberId !== scopedMemberId) continue;
+
+    const txCat = tx.categoryType?.trim() || "UNCATEGORISED";
+
+    if (previousMonthKey && tx.txDate.startsWith(previousMonthKey) && txCat === normalizedCat) {
+      prevCatTotalCents += tx.amountCents;
+      continue;
+    }
+
+    if (!tx.txDate.startsWith(monthKey)) continue;
+    monthNetSpendCents += tx.amountCents;
+
+    if (txCat !== normalizedCat) continue;
+
+    totalCents += tx.amountCents;
+    if (tx.amountCents < 0) {
+      refundTotalCents += tx.amountCents;
+      refundCount += 1;
+    } else {
+      grossSpendCents += tx.amountCents;
+      expenseCount += 1;
+    }
+
+    const prev = perMember.get(tx.memberId) ?? {
+      totalCents: 0,
+      grossSpendCents: 0,
+      refundTotalCents: 0,
+      count: 0,
+    };
+    perMember.set(tx.memberId, {
+      totalCents: prev.totalCents + tx.amountCents,
+      grossSpendCents: prev.grossSpendCents + (tx.amountCents > 0 ? tx.amountCents : 0),
+      refundTotalCents: prev.refundTotalCents + (tx.amountCents < 0 ? tx.amountCents : 0),
+      count: prev.count + 1,
+    });
+
+    if (activeMemberId && tx.memberId === activeMemberId) {
+      ownTransactions.push(tx);
+    } else {
+      otherMembersTxCount += 1;
+      otherMemberIdSet.add(tx.memberId);
+    }
+  }
+
+  ownTransactions.sort(
+    (a, b) =>
+      b.txDate.localeCompare(a.txDate) ||
+      (b.occurredAt || "").localeCompare(a.occurredAt || "") ||
+      b.createdAt.localeCompare(a.createdAt),
+  );
+
+  let budgetCents = 0;
+  for (const m of scopedMembers) {
+    const rawCap = m.categoryBudgets?.[normalizedCat];
+    if (typeof rawCap === "number" && Number.isSafeInteger(rawCap) && rawCap > 0) {
+      budgetCents += rawCap;
+    }
+  }
+
+  const positiveMemberSum = Array.from(perMember.values()).reduce(
+    (sum, agg) => (agg.totalCents > 0 ? sum + agg.totalCents : sum),
+    0,
+  );
+
+  const memberLookup = new Map(members.map((m) => [m.id, m]));
+  const memberIds = Array.from(
+    new Set([...scopedMembers.map((m) => m.id), ...perMember.keys()]),
+  );
+
+  const byMember: CategoryMemberSplit[] = memberIds
+    .map((memberId) => {
+      const m = memberLookup.get(memberId);
+      const agg = perMember.get(memberId) ?? {
+        totalCents: 0,
+        grossSpendCents: 0,
+        refundTotalCents: 0,
+        count: 0,
+      };
+      const rawCap = m?.categoryBudgets?.[normalizedCat];
+      const cap =
+        typeof rawCap === "number" && Number.isSafeInteger(rawCap) && rawCap > 0
+          ? rawCap
+          : 0;
+      return {
+        memberId,
+        displayName: m?.displayName ?? "Member",
+        sheetCode: m?.sheetCode ?? "",
+        avatarColor: m?.avatarColor ?? "#64748B",
+        totalCents: agg.totalCents,
+        grossSpendCents: agg.grossSpendCents,
+        refundTotalCents: agg.refundTotalCents,
+        budgetCents: cap,
+        leftToSpendCents: cap - agg.totalCents,
+        count: agg.count,
+        sharePercent:
+          positiveMemberSum > 0 && agg.totalCents > 0
+            ? Math.round((agg.totalCents / positiveMemberSum) * 100)
+            : 0,
+        budgetPercent:
+          cap > 0 ? Math.max(0, Math.round((agg.totalCents / cap) * 100)) : null,
+        isOverBudget: cap > 0 && agg.totalCents > cap,
+      };
+    })
+    .filter((row) => row.count > 0 || row.budgetCents > 0)
+    .sort((a, b) => b.totalCents - a.totalCents || b.budgetCents - a.budgetCents);
+
+  const otherMemberNames = Array.from(otherMemberIdSet).map(
+    (id) => memberLookup.get(id)?.displayName ?? "another member",
+  );
+
+  const count = expenseCount + refundCount;
+  const leftToSpendCents = budgetCents - totalCents;
+  const budgetPercent =
+    budgetCents > 0 ? Math.max(0, Math.round((totalCents / budgetCents) * 100)) : null;
+  const shareOfMonthPercent =
+    monthNetSpendCents > 0 && totalCents > 0
+      ? Math.round((totalCents / monthNetSpendCents) * 100)
+      : 0;
+
+  return {
+    category: normalizedCat,
+    monthKey,
+    totalCents,
+    grossSpendCents,
+    refundTotalCents,
+    expenseCount,
+    refundCount,
+    count,
+    averageExpenseCents:
+      expenseCount > 0 ? Math.round(grossSpendCents / expenseCount) : 0,
+    budgetCents,
+    leftToSpendCents,
+    budgetPercent,
+    isOverBudget: budgetCents > 0 && totalCents > budgetCents,
+    shareOfMonthPercent,
+    momDelta: previousMonthKey
+      ? computeMonthOverMonthDelta(totalCents, prevCatTotalCents)
+      : null,
+    byMember,
+    ownTransactions,
+    otherMembersTxCount,
+    otherMemberNames,
+  };
+}

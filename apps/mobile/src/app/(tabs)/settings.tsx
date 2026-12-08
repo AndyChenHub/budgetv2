@@ -1,16 +1,24 @@
 import { Ionicons } from "@expo/vector-icons";
+import {
+  centsToDecimalNumber,
+  formatCents,
+  parseCurrencyToCents,
+} from "@budget-app/shared";
 import * as Clipboard from "expo-clipboard";
 import Constants from "expo-constants";
+import * as Haptics from "expo-haptics";
 import * as Linking from "expo-linking";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
+  KeyboardAvoidingView,
   Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -24,9 +32,31 @@ import {
   normalizeGithubRepo,
   type AppUpdateCheckResult,
 } from "../../lib/appUpdate";
+import { getCategoryVisual } from "../../lib/categories";
 import { getCurrentMonthKey } from "../../lib/id";
+import { MIN_GOAL_CENTS } from "../../lib/savingsGoal";
 import { getMemberMonthTabLabel } from "../../lib/transactions";
 import { COLORS, RADIUS, SHADOWS, SPACING } from "../../theme";
+
+function formatBudgetDraft(cents: number): string {
+  if (!Number.isSafeInteger(cents) || cents <= 0) return "";
+  return cents % 100 === 0
+    ? String(cents / 100)
+    : centsToDecimalNumber(cents).toFixed(2);
+}
+
+function parseNonNegativeCentsOrNull(raw: string): number | null {
+  const trimmed = raw.trim();
+  const stripped = trimmed.replace(/[$,\s]/g, "");
+  if (stripped === "" || /^0+(?:\.0{1,2})?$/.test(stripped)) {
+    return 0;
+  }
+  try {
+    return parseCurrencyToCents(trimmed);
+  } catch {
+    return null;
+  }
+}
 
 const SHORTCUT_JSON_TEMPLATE = JSON.stringify(
   {
@@ -61,16 +91,226 @@ export default function SettingsScreen() {
     pullingSheets,
     lastSheetPull,
     pullFromSheets,
+    setCategoryBudget,
+    savingsGoal,
+    updateSavingsGoal,
   } = useBudget();
 
   const [copiedField, setCopiedField] = useState<string | null>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const budgetToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const goalToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const [budgetDrafts, setBudgetDrafts] = useState<Record<string, string>>({});
+  const [savingBudgets, setSavingBudgets] = useState(false);
+  const [budgetError, setBudgetError] = useState<string | null>(null);
+  const [budgetSavedMsg, setBudgetSavedMsg] = useState<string | null>(null);
+
+  const [goalNameInput, setGoalNameInput] = useState(savingsGoal.name);
+  const [goalTargetInput, setGoalTargetInput] = useState(
+    formatBudgetDraft(savingsGoal.targetCents),
+  );
+  const [goalAutoTrack, setGoalAutoTrack] = useState(
+    savingsGoal.savedOverrideCents === null,
+  );
+  const [goalSavedInput, setGoalSavedInput] = useState(
+    savingsGoal.savedOverrideCents !== null
+      ? formatBudgetDraft(savingsGoal.savedOverrideCents)
+      : "",
+  );
+  const [savingGoal, setSavingGoal] = useState(false);
+  const [goalError, setGoalError] = useState<string | null>(null);
+  const [goalSavedMsg, setGoalSavedMsg] = useState<string | null>(null);
+
+  const activeBudgetsSignature = useMemo(() => {
+    if (!activeMember) return "";
+    return `${activeMember.id}:${household.categories
+      .map((c) => `${c}=${activeMember.categoryBudgets?.[c] ?? 0}`)
+      .join("|")}`;
+  }, [activeMember, household.categories]);
+
+  useEffect(() => {
+    const next: Record<string, string> = {};
+    for (const cat of household.categories) {
+      next[cat] = formatBudgetDraft(activeMember?.categoryBudgets?.[cat] ?? 0);
+    }
+    setBudgetDrafts(next);
+    setBudgetError(null);
+  }, [activeBudgetsSignature, household.categories, activeMember]);
+
+  useEffect(() => {
+    setGoalNameInput(savingsGoal.name);
+    setGoalTargetInput(formatBudgetDraft(savingsGoal.targetCents));
+    setGoalAutoTrack(savingsGoal.savedOverrideCents === null);
+    setGoalSavedInput(
+      savingsGoal.savedOverrideCents !== null
+        ? formatBudgetDraft(savingsGoal.savedOverrideCents)
+        : "",
+    );
+    setGoalError(null);
+  }, [savingsGoal]);
 
   useEffect(() => {
     return () => {
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      if (budgetToastTimerRef.current) clearTimeout(budgetToastTimerRef.current);
+      if (goalToastTimerRef.current) clearTimeout(goalToastTimerRef.current);
     };
   }, []);
+
+  const { myDraftTotalCents, dirtyBudgetCount, householdSavedTotalCents } =
+    useMemo(() => {
+      let draftTotal = 0;
+      let dirty = 0;
+      for (const cat of household.categories) {
+        const saved = activeMember?.categoryBudgets?.[cat] ?? 0;
+        const raw = budgetDrafts[cat] ?? "";
+        const parsed = parseNonNegativeCentsOrNull(raw);
+        if (parsed === null) {
+          dirty += 1;
+          draftTotal += saved;
+        } else {
+          draftTotal += parsed;
+          if (parsed !== saved) dirty += 1;
+        }
+      }
+      let hhTotal = 0;
+      for (const m of members) {
+        for (const rawCap of Object.values(m.categoryBudgets ?? {})) {
+          if (Number.isSafeInteger(rawCap) && rawCap > 0) {
+            hhTotal += rawCap;
+          }
+        }
+      }
+      return {
+        myDraftTotalCents: draftTotal,
+        dirtyBudgetCount: dirty,
+        householdSavedTotalCents: hhTotal,
+      };
+    }, [household.categories, activeMember, budgetDrafts, members]);
+
+  const goalIsDirty = useMemo(() => {
+    const nameClean = goalNameInput.trim() || "Monthly Savings Goal";
+    if (nameClean !== savingsGoal.name) return true;
+    const targetParsed = parseNonNegativeCentsOrNull(goalTargetInput);
+    if (targetParsed !== savingsGoal.targetCents) return true;
+    const savedAuto = savingsGoal.savedOverrideCents === null;
+    if (goalAutoTrack !== savedAuto) return true;
+    if (!goalAutoTrack) {
+      const overrideParsed = parseNonNegativeCentsOrNull(goalSavedInput);
+      if (overrideParsed !== savingsGoal.savedOverrideCents) return true;
+    }
+    return false;
+  }, [
+    goalNameInput,
+    goalTargetInput,
+    goalAutoTrack,
+    goalSavedInput,
+    savingsGoal,
+  ]);
+
+  function resetBudgetDrafts() {
+    const next: Record<string, string> = {};
+    for (const cat of household.categories) {
+      next[cat] = formatBudgetDraft(activeMember?.categoryBudgets?.[cat] ?? 0);
+    }
+    setBudgetDrafts(next);
+    setBudgetError(null);
+    setBudgetSavedMsg(null);
+  }
+
+  async function handleSaveAllBudgets() {
+    if (!activeMember || savingBudgets) return;
+    setBudgetError(null);
+    setBudgetSavedMsg(null);
+
+    const updates: Array<{ category: string; cents: number }> = [];
+    for (const cat of household.categories) {
+      const vis = getCategoryVisual(cat);
+      const raw = budgetDrafts[cat] ?? "";
+      const parsed = parseNonNegativeCentsOrNull(raw);
+      if (parsed === null) {
+        setBudgetError(
+          `Enter 0 or a valid positive amount for ${vis.label}.`,
+        );
+        return;
+      }
+      const saved = activeMember.categoryBudgets?.[cat] ?? 0;
+      if (parsed !== saved) {
+        updates.push({ category: cat, cents: parsed });
+      }
+    }
+
+    if (updates.length === 0) return;
+
+    setSavingBudgets(true);
+    try {
+      // Save sequentially so each RPC merges cleanly on the latest JSONB state.
+      for (const item of updates) {
+        await setCategoryBudget(activeMember.id, item.category, item.cents);
+      }
+      await Haptics.notificationAsync(
+        Haptics.NotificationFeedbackType.Success,
+      ).catch(() => undefined);
+      if (budgetToastTimerRef.current) {
+        clearTimeout(budgetToastTimerRef.current);
+      }
+      setBudgetSavedMsg(
+        `Saved ${updates.length} monthly budget cap${updates.length === 1 ? "" : "s"}.`,
+      );
+      budgetToastTimerRef.current = setTimeout(
+        () => setBudgetSavedMsg(null),
+        3200,
+      );
+    } catch (err) {
+      setBudgetError(
+        err instanceof Error ? err.message : "Failed to save monthly budgets.",
+      );
+    } finally {
+      setSavingBudgets(false);
+    }
+  }
+
+  async function handleSaveGoal() {
+    if (savingGoal) return;
+    setGoalError(null);
+    setGoalSavedMsg(null);
+
+    const targetCents = parseNonNegativeCentsOrNull(goalTargetInput);
+    if (targetCents === null || targetCents < MIN_GOAL_CENTS) {
+      setGoalError("Enter a monthly savings target of at least $1.00.");
+      return;
+    }
+
+    let savedOverrideCents: number | null = null;
+    if (!goalAutoTrack) {
+      const parsedOverride = parseNonNegativeCentsOrNull(goalSavedInput);
+      if (parsedOverride === null) {
+        setGoalError("Enter 0 or a valid positive saved amount.");
+        return;
+      }
+      savedOverrideCents = parsedOverride;
+    }
+
+    setSavingGoal(true);
+    try {
+      await updateSavingsGoal({
+        name: goalNameInput.trim() || "Monthly Savings Goal",
+        targetCents,
+        savedOverrideCents,
+      });
+      await Haptics.notificationAsync(
+        Haptics.NotificationFeedbackType.Success,
+      ).catch(() => undefined);
+      if (goalToastTimerRef.current) clearTimeout(goalToastTimerRef.current);
+      setGoalSavedMsg("Saved monthly savings goal.");
+      goalToastTimerRef.current = setTimeout(() => setGoalSavedMsg(null), 3200);
+    } catch {
+      setGoalError("Could not save goal. Please try again.");
+    } finally {
+      setSavingGoal(false);
+    }
+  }
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [pullError, setPullError] = useState<string | null>(null);
@@ -172,9 +412,14 @@ export default function SettingsScreen() {
         </View>
       </View>
 
+      <KeyboardAvoidingView
+        style={styles.flexOne}
+        behavior={Platform.OS === "ios" ? "padding" : undefined}
+      >
       <ScrollView
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
       >
 
         {mode === "supabase" ? (
@@ -286,6 +531,299 @@ export default function SettingsScreen() {
           </View>
         )}
 
+        {activeMember ? (
+          <View style={styles.card}>
+            <View style={styles.updateHeaderRow}>
+              <Text style={styles.cardTitle}>Monthly Budgets</Text>
+              <Text style={styles.versionPill}>
+                {formatCents(myDraftTotalCents, household.currencyCode)} / mo
+              </Text>
+            </View>
+            <Text style={styles.cardSub}>
+              Set {activeMember.displayName}&apos;s monthly category caps (
+              {household.currencyCode}). Leave blank or enter 0 for no cap.
+            </Text>
+
+            <View style={styles.budgetList}>
+              {household.categories.map((cat, idx) => {
+                const vis = getCategoryVisual(cat);
+                const isLast = idx === household.categories.length - 1;
+                const rawVal = budgetDrafts[cat] ?? "";
+                const savedCents = activeMember.categoryBudgets?.[cat] ?? 0;
+                const parsedVal = parseNonNegativeCentsOrNull(rawVal);
+                const isDirty = parsedVal === null || parsedVal !== savedCents;
+                const isInvalid = parsedVal === null;
+
+                return (
+                  <View
+                    key={cat}
+                    style={[
+                      styles.budgetRow,
+                      !isLast && styles.budgetRowDivider,
+                    ]}
+                  >
+                    <View
+                      style={[
+                        styles.budgetIconCircle,
+                        { backgroundColor: vis.bg },
+                      ]}
+                    >
+                      <Ionicons name={vis.icon} size={16} color={vis.color} />
+                    </View>
+                    <Text style={styles.budgetCatLabel} numberOfLines={1}>
+                      {vis.label}
+                    </Text>
+                    <View
+                      style={[
+                        styles.budgetInputWrap,
+                        isDirty && styles.budgetInputDirty,
+                        isInvalid && styles.budgetInputError,
+                      ]}
+                    >
+                      <Text style={styles.budgetPrefix}>$</Text>
+                      <TextInput
+                        value={rawVal}
+                        onChangeText={(text) => {
+                          setBudgetDrafts((prev) => ({ ...prev, [cat]: text }));
+                          setBudgetError(null);
+                          setBudgetSavedMsg(null);
+                        }}
+                        placeholder="0"
+                        placeholderTextColor={COLORS.inkMuted}
+                        keyboardType="decimal-pad"
+                        style={styles.budgetInput}
+                        accessibilityLabel={`${vis.label} monthly budget cap in ${household.currencyCode}`}
+                      />
+                    </View>
+                  </View>
+                );
+              })}
+            </View>
+
+            {budgetError ? (
+              <View style={styles.warnBox} accessibilityRole="alert">
+                <Ionicons
+                  name="alert-circle-outline"
+                  size={16}
+                  color={COLORS.danger}
+                />
+                <Text style={styles.errText}>{budgetError}</Text>
+              </View>
+            ) : null}
+
+            {budgetSavedMsg ? (
+              <View style={styles.okBox} accessibilityRole="status">
+                <Ionicons
+                  name="checkmark-circle-outline"
+                  size={16}
+                  color={COLORS.success}
+                />
+                <Text style={styles.okText}>{budgetSavedMsg}</Text>
+              </View>
+            ) : null}
+
+            {dirtyBudgetCount > 0 ? (
+              <View style={styles.budgetActionsRow}>
+                <Pressable
+                  onPress={resetBudgetDrafts}
+                  disabled={savingBudgets}
+                  style={styles.budgetResetBtn}
+                  accessibilityRole="button"
+                >
+                  <Text style={styles.budgetResetText}>Reset</Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => void handleSaveAllBudgets()}
+                  disabled={savingBudgets}
+                  style={[
+                    styles.budgetSaveBtn,
+                    savingBudgets && styles.actionBtnDisabled,
+                  ]}
+                  accessibilityRole="button"
+                >
+                  <Text style={styles.actionBtnText}>
+                    {savingBudgets
+                      ? "Saving…"
+                      : `Save ${dirtyBudgetCount} Change${dirtyBudgetCount === 1 ? "" : "s"}`}
+                  </Text>
+                </Pressable>
+              </View>
+            ) : null}
+
+            {members.length > 1 ? (
+              <Text style={styles.footnote}>
+                Household combined budget:{" "}
+                <Text style={styles.codeInline}>
+                  {formatCents(householdSavedTotalCents, household.currencyCode)}{" "}
+                  / mo
+                </Text>
+                . Each household member sets their own caps when signed in;
+                Summary totals everyone together.
+              </Text>
+            ) : null}
+          </View>
+        ) : null}
+
+        <View style={styles.card}>
+          <View style={styles.updateHeaderRow}>
+            <Text style={styles.cardTitle}>Monthly Savings Goal</Text>
+            <Text style={styles.versionPill}>
+              {formatCents(savingsGoal.targetCents, household.currencyCode)}
+            </Text>
+          </View>
+          <Text style={styles.cardSub}>
+            Shown below the spending donut on Home. Auto mode tracks unspent
+            monthly budget automatically.
+          </Text>
+
+          <View style={styles.goalField}>
+            <Text style={styles.goalLabel}>Goal Name</Text>
+            <TextInput
+              value={goalNameInput}
+              onChangeText={(t) => {
+                setGoalNameInput(t);
+                setGoalError(null);
+                setGoalSavedMsg(null);
+              }}
+              placeholder="e.g. Emergency Fund, Holiday"
+              placeholderTextColor={COLORS.inkMuted}
+              style={styles.goalTextInput}
+              maxLength={60}
+              accessibilityLabel="Savings goal name"
+            />
+          </View>
+
+          <View style={styles.goalField}>
+            <Text style={styles.goalLabel}>
+              Monthly Target ({household.currencyCode})
+            </Text>
+            <View style={styles.goalMoneyRow}>
+              <Text style={styles.budgetPrefix}>$</Text>
+              <TextInput
+                value={goalTargetInput}
+                onChangeText={(t) => {
+                  setGoalTargetInput(t);
+                  setGoalError(null);
+                  setGoalSavedMsg(null);
+                }}
+                placeholder="1000"
+                placeholderTextColor={COLORS.inkMuted}
+                keyboardType="decimal-pad"
+                style={styles.goalMoneyInput}
+                accessibilityLabel={`Monthly savings target in ${household.currencyCode}`}
+              />
+            </View>
+          </View>
+
+          <View style={styles.goalModeRow} accessibilityRole="radiogroup">
+            <Pressable
+              onPress={() => {
+                setGoalAutoTrack(true);
+                setGoalError(null);
+                setGoalSavedMsg(null);
+              }}
+              style={[
+                styles.goalModeBtn,
+                goalAutoTrack && styles.goalModeBtnActive,
+              ]}
+              accessibilityRole="radio"
+              aria-checked={goalAutoTrack}
+              accessibilityState={{ checked: goalAutoTrack }}
+            >
+              <Text
+                style={[
+                  styles.goalModeText,
+                  goalAutoTrack && styles.goalModeTextActive,
+                ]}
+              >
+                Auto (unspent)
+              </Text>
+            </Pressable>
+            <Pressable
+              onPress={() => {
+                setGoalAutoTrack(false);
+                setGoalError(null);
+                setGoalSavedMsg(null);
+              }}
+              style={[
+                styles.goalModeBtn,
+                !goalAutoTrack && styles.goalModeBtnActive,
+              ]}
+              accessibilityRole="radio"
+              aria-checked={!goalAutoTrack}
+              accessibilityState={{ checked: !goalAutoTrack }}
+            >
+              <Text
+                style={[
+                  styles.goalModeText,
+                  !goalAutoTrack && styles.goalModeTextActive,
+                ]}
+              >
+                Custom saved
+              </Text>
+            </Pressable>
+          </View>
+
+          {!goalAutoTrack ? (
+            <View style={styles.goalField}>
+              <Text style={styles.goalLabel}>
+                Amount Saved ({household.currencyCode})
+              </Text>
+              <View style={styles.goalMoneyRow}>
+                <Text style={styles.budgetPrefix}>$</Text>
+                <TextInput
+                  value={goalSavedInput}
+                  onChangeText={(t) => {
+                    setGoalSavedInput(t);
+                    setGoalError(null);
+                    setGoalSavedMsg(null);
+                  }}
+                  placeholder="0"
+                  placeholderTextColor={COLORS.inkMuted}
+                  keyboardType="decimal-pad"
+                  style={styles.goalMoneyInput}
+                  accessibilityLabel={`Amount saved in ${household.currencyCode}`}
+                />
+              </View>
+            </View>
+          ) : null}
+
+          {goalError ? (
+            <View style={styles.warnBox} accessibilityRole="alert">
+              <Ionicons
+                name="alert-circle-outline"
+                size={16}
+                color={COLORS.danger}
+              />
+              <Text style={styles.errText}>{goalError}</Text>
+            </View>
+          ) : null}
+
+          {goalSavedMsg ? (
+            <View style={styles.okBox} accessibilityRole="status">
+              <Ionicons
+                name="checkmark-circle-outline"
+                size={16}
+                color={COLORS.success}
+              />
+              <Text style={styles.okText}>{goalSavedMsg}</Text>
+            </View>
+          ) : null}
+
+          {goalIsDirty ? (
+            <Pressable
+              onPress={() => void handleSaveGoal()}
+              disabled={savingGoal}
+              style={[styles.actionBtn, savingGoal && styles.actionBtnDisabled]}
+              accessibilityRole="button"
+            >
+              <Text style={styles.actionBtnText}>
+                {savingGoal ? "Saving…" : "Save Savings Goal"}
+              </Text>
+            </Pressable>
+          ) : null}
+        </View>
+
         <View style={styles.card}>
           <View style={styles.updateHeaderRow}>
             <Text style={styles.cardTitle}>Google Sheets History</Text>
@@ -297,9 +835,10 @@ export default function SettingsScreen() {
             ) : null}
           </View>
           <Text style={styles.cardSub}>
-            Pulls past and edited rows from every monthly member tab (
-            <Text style={styles.codeInline}>J:M</Text>, strictly read-only).
-            Rows already pushed from the app are skipped so nothing duplicates.
+            Pulls past rows from every monthly member tab (
+            <Text style={styles.codeInline}>J:M</Text>). Any edits you make to
+            your own historical rows sync back in place without duplicating
+            rows or touching workbook formulas.
           </Text>
 
           <Pressable
@@ -652,12 +1191,14 @@ export default function SettingsScreen() {
           </Text>
         </View>
       </ScrollView>
+      </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: COLORS.bg },
+  flexOne: { flex: 1 },
   content: {
     paddingHorizontal: SPACING.lg,
     paddingTop: 6,
@@ -898,4 +1439,159 @@ const styles = StyleSheet.create({
   },
   mono: { fontSize: 12, color: COLORS.ink },
   footnote: { fontSize: 12, color: COLORS.inkMuted, lineHeight: 17 },
+  errText: { flex: 1, fontSize: 12, color: COLORS.danger, fontWeight: "600", lineHeight: 17 },
+  budgetList: {
+    marginTop: 2,
+    borderRadius: RADIUS.lg,
+    backgroundColor: COLORS.bg,
+    paddingHorizontal: 12,
+  },
+  budgetRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    minHeight: 52,
+    paddingVertical: 6,
+  },
+  budgetRowDivider: {
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: COLORS.divider,
+  },
+  budgetIconCircle: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    alignItems: "center",
+    justifyContent: "center",
+    flexShrink: 0,
+  },
+  budgetCatLabel: {
+    flex: 1,
+    fontSize: 14.5,
+    fontWeight: "600",
+    color: COLORS.ink,
+  },
+  budgetInputWrap: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: RADIUS.sm,
+    paddingHorizontal: 10,
+    minWidth: 108,
+    maxWidth: 124,
+    minHeight: 38,
+  },
+  budgetInputDirty: {
+    borderColor: COLORS.primary,
+    backgroundColor: COLORS.primarySoft,
+  },
+  budgetInputError: {
+    borderColor: COLORS.danger,
+    backgroundColor: COLORS.dangerSoft,
+  },
+  budgetPrefix: {
+    fontSize: 14,
+    fontWeight: "600",
+    color: COLORS.inkMuted,
+    marginRight: 3,
+  },
+  budgetInput: {
+    flex: 1,
+    fontSize: 14.5,
+    fontWeight: "600",
+    color: COLORS.ink,
+    textAlign: "right",
+    paddingVertical: 6,
+    fontVariant: ["tabular-nums"],
+  },
+  budgetActionsRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: SPACING.sm,
+    marginTop: SPACING.xs,
+  },
+  budgetResetBtn: {
+    minHeight: 46,
+    paddingHorizontal: 16,
+    justifyContent: "center",
+    alignItems: "center",
+    borderRadius: RADIUS.md,
+    backgroundColor: COLORS.surfaceSubtle,
+  },
+  budgetResetText: {
+    fontSize: 14,
+    fontWeight: "600",
+    color: COLORS.inkSecondary,
+  },
+  budgetSaveBtn: {
+    flex: 1,
+    backgroundColor: COLORS.primary,
+    borderRadius: RADIUS.md,
+    minHeight: 46,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  goalField: { gap: 5 },
+  goalLabel: {
+    fontSize: 12.5,
+    fontWeight: "600",
+    color: COLORS.inkSecondary,
+  },
+  goalTextInput: {
+    backgroundColor: COLORS.bg,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: RADIUS.md,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 15,
+    color: COLORS.ink,
+    minHeight: 44,
+  },
+  goalMoneyRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: COLORS.bg,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: RADIUS.md,
+    paddingHorizontal: 12,
+    minHeight: 44,
+  },
+  goalMoneyInput: {
+    flex: 1,
+    fontSize: 16,
+    fontWeight: "600",
+    color: COLORS.ink,
+    paddingVertical: 9,
+    fontVariant: ["tabular-nums"],
+  },
+  goalModeRow: {
+    flexDirection: "row",
+    backgroundColor: COLORS.surfaceSubtle,
+    borderRadius: RADIUS.md,
+    padding: 3,
+  },
+  goalModeBtn: {
+    flex: 1,
+    minHeight: 38,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: RADIUS.sm,
+  },
+  goalModeBtnActive: {
+    backgroundColor: COLORS.surface,
+    ...SHADOWS.pill,
+  },
+  goalModeText: {
+    fontSize: 13,
+    fontWeight: "600",
+    color: COLORS.inkMuted,
+  },
+  goalModeTextActive: {
+    color: COLORS.ink,
+    fontWeight: "700",
+  },
 });

@@ -11,13 +11,18 @@ import {
   type SheetConfig,
   type SheetTabDescriptor,
 } from "./domain.ts";
-import type { FoundSheetRow, SheetsGateway } from "./sheets-client.ts";
+import type {
+  FoundSheetRow,
+  SheetImportOrigin,
+  SheetsGateway,
+} from "./sheets-client.ts";
 
 const MAX_SYNC_SECRET_LEN = 256;
 const MAX_SYNC_BODY_BYTES = 4_096;
 
 export interface SyncHouseholdRecord {
   id: string;
+  categories?: string[];
   sheetConfig: SheetConfig;
 }
 
@@ -37,6 +42,8 @@ export interface OutboxJob {
   amountCents: number;
   txStatus: "inbox" | "logged" | "dismissed" | "deleted";
   txVersion: number;
+  /** Pre-edit snapshot for rows originally pulled via `pull-sheets` (untagged in Sheets). */
+  sheetImportOrigin?: SheetImportOrigin | null;
 }
 
 export interface CompleteOutboxJobParams {
@@ -47,6 +54,7 @@ export interface CompleteOutboxJobParams {
   sheetRowNumber: number | null;
   syncedVersion: number;
   removeMapping?: boolean;
+  clearImportOrigin?: boolean;
 }
 
 export interface SyncRepository {
@@ -155,33 +163,90 @@ async function cleanupStaleRows(
   }
 }
 
+function resolveOriginTab(
+  config: SheetConfig,
+  job: OutboxJob,
+  origin: SheetImportOrigin,
+  tabs: ReadonlyArray<SheetTabDescriptor>,
+): SheetTabDescriptor | null {
+  if (origin.sheetGid !== null && Number.isSafeInteger(origin.sheetGid)) {
+    const byGid = tabs.find((t) => t.sheetId === origin.sheetGid);
+    if (byGid) return byGid;
+  }
+  if (config.tabRoutingMode === "fixed") {
+    return tabs.find((t) => t.sheetId === config.sheetGid) ?? null;
+  }
+  const code = job.memberSheetCode?.trim() ?? "";
+  if (code.length === 0) return null;
+  return resolveMonthlySheetTab(tabs, origin.txDate, code);
+}
+
+async function locateUntaggedOriginRow(
+  config: SheetConfig,
+  job: OutboxJob,
+  origin: SheetImportOrigin,
+  tabs: ReadonlyArray<SheetTabDescriptor>,
+  categories: ReadonlyArray<string> | undefined,
+  sheets: SheetsGateway,
+): Promise<FoundSheetRow | null> {
+  if (!sheets.findUntaggedImportRow) return null;
+  const originTab = resolveOriginTab(config, job, origin, tabs);
+  if (!originTab) return null;
+  return await sheets.findUntaggedImportRow({
+    config,
+    tab: originTab,
+    categories,
+    origin,
+  });
+}
+
 async function processSingleJob(
   job: OutboxJob,
   config: SheetConfig,
   tabs: SheetTabDescriptor[],
   sheets: SheetsGateway,
   repo: SyncRepository,
+  categories?: ReadonlyArray<string>,
 ): Promise<void> {
   const syncTag = encodeSyncTag(job.sheetSeq);
   const matches = await sheets.findRowsBySyncTag(config, syncTag, tabs);
+  const origin = job.sheetImportOrigin ?? null;
 
   if (job.op === "delete") {
+    let clearedSheetId = matches[0]?.sheetId ?? config.sheetGid;
     if (matches.length > 0) {
       await cleanupStaleRows(config, sheets, matches);
+    } else if (origin) {
+      const legacyRow = await locateUntaggedOriginRow(
+        config,
+        job,
+        origin,
+        tabs,
+        categories,
+        sheets,
+      );
+      if (legacyRow) {
+        clearedSheetId = legacyRow.sheetId;
+        await cleanupStaleRows(config, sheets, [legacyRow]);
+      } else if (origin.sheetGid !== null) {
+        clearedSheetId = origin.sheetGid;
+      }
     }
     await repo.completeOutboxJob({
       jobId: job.jobId,
       spreadsheetId: config.spreadsheetId,
-      sheetGid: matches[0]?.sheetId ?? config.sheetGid,
+      sheetGid: clearedSheetId,
       syncTag,
       sheetRowNumber: null,
       syncedVersion: job.targetVersion,
       removeMapping: true,
+      ...(origin ? { clearImportOrigin: true } : {}),
     });
     return;
   }
 
   // If the transaction was soft-deleted before this earlier insert/update ran, no-op cleanly.
+  // Intentionally do NOT clear `sheet_import_origin` here so the subsequent `delete` job can still find it.
   if (job.txStatus === "deleted") {
     await repo.completeOutboxJob({
       jobId: job.jobId,
@@ -246,7 +311,7 @@ async function processSingleJob(
     return;
   }
 
-  // job.op === "update" (handles both in-place edit and crash-safe cross-month tab moves)
+  // job.op === "update" (handles in-place edit, legacy `sheet_import` promotion, and cross-month moves)
   if (onTarget) {
     await sheets.updateRow({
       config,
@@ -260,6 +325,24 @@ async function processSingleJob(
     if (staleElsewhere.length > 0) {
       await cleanupStaleRows(config, sheets, staleElsewhere);
     }
+    // Retry safety: if a prior cross-month move inserted into target & crashed before clearing
+    // the original untagged row on a different tab, clean up that leftover row now.
+    if (origin) {
+      const originTab = resolveOriginTab(config, job, origin, tabs);
+      if (originTab && originTab.sheetId !== target.sheetId) {
+        const leftover = await locateUntaggedOriginRow(
+          config,
+          job,
+          origin,
+          tabs,
+          categories,
+          sheets,
+        );
+        if (leftover) {
+          await cleanupStaleRows(config, sheets, [leftover]);
+        }
+      }
+    }
     await repo.completeOutboxJob({
       jobId: job.jobId,
       spreadsheetId: config.spreadsheetId,
@@ -267,6 +350,77 @@ async function processSingleJob(
       syncTag,
       sheetRowNumber: onTarget.rowIndex + 1,
       syncedVersion: job.targetVersion,
+      ...(origin ? { clearImportOrigin: true } : {}),
+    });
+    return;
+  }
+
+  // First-time edit of an untagged historical `sheet_import` row: find exact row before writing
+  // so we update in place (or move safely) and NEVER create a silent duplicate.
+  if (matches.length === 0 && origin) {
+    const legacyRow = await locateUntaggedOriginRow(
+      config,
+      job,
+      origin,
+      tabs,
+      categories,
+      sheets,
+    );
+    if (!legacyRow) {
+      throw new Error(
+        "Original imported row was edited or removed in Google Sheets — pull Sheets to refresh before retrying",
+      );
+    }
+    if (legacyRow.sheetId === target.sheetId) {
+      await sheets.updateRow({
+        config,
+        sheetId: target.sheetId,
+        rowIndex: legacyRow.rowIndex,
+        txDate: job.txDate,
+        description: job.description,
+        categoryType,
+        amountCents: job.amountCents,
+        attachSyncTag: syncTag,
+      });
+      await repo.completeOutboxJob({
+        jobId: job.jobId,
+        spreadsheetId: config.spreadsheetId,
+        sheetGid: target.sheetId,
+        syncTag,
+        sheetRowNumber: legacyRow.rowIndex + 1,
+        syncedVersion: job.targetVersion,
+        clearImportOrigin: true,
+      });
+      return;
+    }
+
+    // Cross-month move of an imported row: insert tagged copy into destination tab FIRST,
+    // then clear only J:M cells on the original untagged row.
+    const moveSlot = await sheets.getInsertSlot(config, target);
+    await sheets.insertRowAtomic({
+      config,
+      sheetId: target.sheetId,
+      targetRowIndex: moveSlot.targetRowIndex,
+      gridRowCount: moveSlot.gridRowCount,
+      insertRowAt: moveSlot.insertRowAt,
+      syncTag,
+      txDate: job.txDate,
+      description: job.description,
+      categoryType,
+      amountCents: job.amountCents,
+    });
+    if (moveSlot.insertRowAt !== null) {
+      target.rowCount += 1;
+    }
+    await cleanupStaleRows(config, sheets, [legacyRow]);
+    await repo.completeOutboxJob({
+      jobId: job.jobId,
+      spreadsheetId: config.spreadsheetId,
+      sheetGid: target.sheetId,
+      syncTag,
+      sheetRowNumber: moveSlot.targetRowIndex + 1,
+      syncedVersion: job.targetVersion,
+      clearImportOrigin: true,
     });
     return;
   }
@@ -298,6 +452,7 @@ async function processSingleJob(
     syncTag,
     sheetRowNumber: slot.targetRowIndex + 1,
     syncedVersion: job.targetVersion,
+    ...(origin ? { clearImportOrigin: true } : {}),
   });
 }
 
@@ -444,7 +599,7 @@ export function createSyncHandler(deps: {
             if (cachedTabs === null) {
               cachedTabs = await deps.sheets.listTabs(cfg.spreadsheetId);
             }
-            await processSingleJob(job, cfg, cachedTabs, deps.sheets, deps.repo);
+            await processSingleJob(job, cfg, cachedTabs, deps.sheets, deps.repo, hh.categories);
             processed += 1;
           } catch (err) {
             failedTxIds.add(job.transactionId);

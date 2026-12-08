@@ -43,6 +43,7 @@ export interface ReconcileRowPayload {
   description: string;
   category_type: string;
   amount_cents: number;
+  row_index: number;
 }
 
 export interface ReconcileTabResult {
@@ -384,6 +385,7 @@ export function createPullHandler(deps: {
             description: r.description,
             category_type: r.categoryType,
             amount_cents: r.amountCents,
+            row_index: r.rowIndex,
           });
         }
 

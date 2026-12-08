@@ -1,8 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
 import {
-  centsToDecimalNumber,
   formatCents,
-  parseCurrencyToCents,
   type BudgetTransaction,
 } from "@budget-app/shared";
 import * as Haptics from "expo-haptics";
@@ -11,6 +9,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Modal,
+  Platform,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -83,7 +82,6 @@ export default function FinanceDashboardScreen() {
     pullFromSheets,
     reopenTriageDeck,
     savingsGoal,
-    updateSavingsGoal,
     simulateApplePayTap,
   } = useBudget();
 
@@ -116,31 +114,56 @@ export default function FinanceDashboardScreen() {
   const [editorMode, setEditorMode] = useState<EditorMode>("create");
   const [selectedTx, setSelectedTx] = useState<BudgetTransaction | null>(null);
 
-  // Savings goal editor state
-  const [goalModalOpen, setGoalModalOpen] = useState(false);
-  const [goalNameInput, setGoalNameInput] = useState("");
-  const [goalTargetInput, setGoalTargetInput] = useState("");
-  const [goalAutoTrack, setGoalAutoTrack] = useState(true);
-  const [goalSavedInput, setGoalSavedInput] = useState("");
-  const [goalError, setGoalError] = useState<string | null>(null);
-  const [savingGoal, setSavingGoal] = useState(false);
-
   const [toast, setToast] = useState<{ text: string; tone: "ok" | "err" } | null>(
     null,
   );
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingDrawerActionRef = useRef<{
+    mode: EditorMode;
+    tx: BudgetTransaction | null;
+  } | null>(null);
+  const drawerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     setEditorVisible(false);
     setSelectedTx(null);
     setDrawerCategory(null);
+    pendingDrawerActionRef.current = null;
   }, [activeMember?.id]);
 
   useEffect(() => {
     return () => {
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+      if (drawerTimerRef.current) clearTimeout(drawerTimerRef.current);
     };
   }, []);
+
+  function flushPendingDrawerAction() {
+    if (drawerTimerRef.current) {
+      clearTimeout(drawerTimerRef.current);
+      drawerTimerRef.current = null;
+    }
+    const action = pendingDrawerActionRef.current;
+    if (!action) return;
+    pendingDrawerActionRef.current = null;
+    setSelectedTx(action.tx);
+    setEditorMode(action.mode);
+    setEditorVisible(true);
+  }
+
+  function transitionDrawerToEditor(mode: EditorMode, tx: BudgetTransaction | null) {
+    if (Platform.OS === "ios") {
+      pendingDrawerActionRef.current = { mode, tx };
+      setDrawerCategory(null);
+      if (drawerTimerRef.current) clearTimeout(drawerTimerRef.current);
+      drawerTimerRef.current = setTimeout(flushPendingDrawerAction, 320);
+    } else {
+      setDrawerCategory(null);
+      setSelectedTx(tx);
+      setEditorMode(mode);
+      setEditorVisible(true);
+    }
+  }
 
   function showToast(text: string, tone: "ok" | "err" = "ok") {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
@@ -313,68 +336,6 @@ export default function FinanceDashboardScreen() {
     setSelectedTx(tx);
     setEditorMode("edit");
     setEditorVisible(true);
-  }
-
-  function openGoalEditor() {
-    setGoalNameInput(savingsGoal.name);
-    setGoalTargetInput(
-      centsToDecimalNumber(savingsGoal.targetCents).toFixed(2),
-    );
-    setGoalAutoTrack(savingsGoal.savedOverrideCents === null);
-    setGoalSavedInput(
-      savingsGoal.savedOverrideCents !== null
-        ? centsToDecimalNumber(savingsGoal.savedOverrideCents).toFixed(2)
-        : centsToDecimalNumber(goalProgress.savedCents).toFixed(2),
-    );
-    setGoalError(null);
-    setGoalModalOpen(true);
-  }
-
-  async function saveGoal() {
-    if (savingGoal) return;
-    setGoalError(null);
-    let targetCents: number;
-    try {
-      targetCents = parseCurrencyToCents(goalTargetInput);
-    } catch {
-      setGoalError("Enter a valid positive target amount.");
-      return;
-    }
-    if (targetCents < 100) {
-      setGoalError("Target amount must be at least $1.00.");
-      return;
-    }
-
-    let savedOverrideCents: number | null = null;
-    if (!goalAutoTrack) {
-      const trimmed = goalSavedInput.trim();
-      const normalized = trimmed.replace(/[$,\s]/g, "");
-      if (normalized === "" || /^0+(?:\.0+)?$/.test(normalized)) {
-        savedOverrideCents = 0;
-      } else {
-        try {
-          savedOverrideCents = parseCurrencyToCents(trimmed);
-        } catch {
-          setGoalError("Enter 0 or a valid positive saved amount.");
-          return;
-        }
-      }
-    }
-
-    setSavingGoal(true);
-    try {
-      await updateSavingsGoal({
-        name: goalNameInput.trim() || "Monthly Savings Goal",
-        targetCents,
-        savedOverrideCents,
-      });
-      setGoalModalOpen(false);
-      showToast("Savings goal updated");
-    } catch {
-      setGoalError("Could not save goal. Please try again.");
-    } finally {
-      setSavingGoal(false);
-    }
   }
 
   async function handlePullSheets() {
@@ -868,15 +829,15 @@ export default function FinanceDashboardScreen() {
               </View>
             </View>
 
-            {/* Docked Savings Goal progress bar directly beneath the donut chart */}
+            {/* Docked Savings Goal progress bar (opens Settings where all monthly budgets live) */}
             <Pressable
-              onPress={openGoalEditor}
+              onPress={() => router.push("/(tabs)/settings")}
               style={({ pressed }) => [
                 styles.goalDock,
                 pressed && styles.goalDockPressed,
               ]}
               accessibilityRole="button"
-              accessibilityLabel={`Edit ${goalProgress.name}: ${goalProgress.percent}% complete`}
+              accessibilityLabel={`Manage ${goalProgress.name} in Settings: ${goalProgress.percent}% complete`}
             >
               <View style={styles.goalTop}>
                 <Text style={styles.goalDockTitle} numberOfLines={1}>
@@ -1119,6 +1080,7 @@ export default function FinanceDashboardScreen() {
         animationType="slide"
         presentationStyle="pageSheet"
         onRequestClose={() => setDrawerCategory(null)}
+        onDismiss={flushPendingDrawerAction}
       >
         <SafeAreaView style={styles.drawerRoot}>
           <View style={styles.drawerHeader}>
@@ -1141,10 +1103,7 @@ export default function FinanceDashboardScreen() {
               </Text>
             </View>
             <Pressable
-              onPress={() => {
-                setDrawerCategory(null);
-                openQuickAdd();
-              }}
+              onPress={() => transitionDrawerToEditor("create", null)}
               hitSlop={10}
               accessibilityRole="button"
               accessibilityLabel="Add transaction"
@@ -1216,16 +1175,8 @@ export default function FinanceDashboardScreen() {
                       key={item.id}
                       item={item}
                       currencyCode={household.currencyCode}
-                      onSort={(t) => {
-                        setDrawerCategory(null);
-                        setSelectedTx(t);
-                        setEditorMode("approve");
-                        setEditorVisible(true);
-                      }}
-                      onEdit={(t) => {
-                        setDrawerCategory(null);
-                        openEdit(t);
-                      }}
+                      onSort={(t) => transitionDrawerToEditor("approve", t)}
+                      onEdit={(t) => transitionDrawerToEditor("edit", t)}
                       onRetrySync={(id) => void retrySync(id)}
                       grouped
                       isFirst={idx === 0}
@@ -1239,138 +1190,7 @@ export default function FinanceDashboardScreen() {
         </SafeAreaView>
       </Modal>
 
-      {/* Edit Savings Goal Modal */}
-      <Modal
-        visible={goalModalOpen}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setGoalModalOpen(false)}
-      >
-        <View style={styles.modalBackdrop}>
-          <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>Savings Goal</Text>
-            <Text style={styles.modalSub}>
-              Customize your goal name and monthly target ({household.currencyCode}).
-            </Text>
-            {goalError ? (
-              <Text style={styles.modalError} accessibilityRole="alert">
-                {goalError}
-              </Text>
-            ) : null}
-
-            <View style={styles.modalField}>
-              <Text style={styles.modalLabel}>Goal Name</Text>
-              <TextInput
-                value={goalNameInput}
-                onChangeText={setGoalNameInput}
-                placeholder="e.g. Emergency Fund, Holiday"
-                placeholderTextColor={COLORS.inkMuted}
-                style={styles.modalTextInput}
-                maxLength={60}
-                accessibilityLabel="Goal name"
-              />
-            </View>
-
-            <View style={styles.modalField}>
-              <Text style={styles.modalLabel}>
-                Target Amount ({household.currencyCode})
-              </Text>
-              <TextInput
-                value={goalTargetInput}
-                onChangeText={setGoalTargetInput}
-                keyboardType="decimal-pad"
-                placeholder="1000.00"
-                placeholderTextColor={COLORS.inkMuted}
-                style={styles.modalNumInput}
-                accessibilityLabel={`Target amount in ${household.currencyCode}`}
-              />
-            </View>
-
-            <View style={styles.goalModeRow} accessibilityRole="radiogroup">
-              <Pressable
-                onPress={() => setGoalAutoTrack(true)}
-                style={[
-                  styles.goalModeBtn,
-                  goalAutoTrack && styles.goalModeBtnActive,
-                ]}
-                accessibilityRole="radio"
-                aria-checked={goalAutoTrack}
-                accessibilityState={{ checked: goalAutoTrack }}
-              >
-                <Text
-                  style={[
-                    styles.goalModeText,
-                    goalAutoTrack && styles.goalModeTextActive,
-                  ]}
-                >
-                  Auto (unspent)
-                </Text>
-              </Pressable>
-              <Pressable
-                onPress={() => setGoalAutoTrack(false)}
-                style={[
-                  styles.goalModeBtn,
-                  !goalAutoTrack && styles.goalModeBtnActive,
-                ]}
-                accessibilityRole="radio"
-                aria-checked={!goalAutoTrack}
-                accessibilityState={{ checked: !goalAutoTrack }}
-              >
-                <Text
-                  style={[
-                    styles.goalModeText,
-                    !goalAutoTrack && styles.goalModeTextActive,
-                  ]}
-                >
-                  Custom saved
-                </Text>
-              </Pressable>
-            </View>
-
-            {!goalAutoTrack ? (
-              <View style={styles.modalField}>
-                <Text style={styles.modalLabel}>
-                  Amount Saved ({household.currencyCode})
-                </Text>
-                <TextInput
-                  value={goalSavedInput}
-                  onChangeText={setGoalSavedInput}
-                  keyboardType="decimal-pad"
-                  placeholder="0.00"
-                  placeholderTextColor={COLORS.inkMuted}
-                  style={styles.modalNumInput}
-                  accessibilityLabel={`Amount saved in ${household.currencyCode}`}
-                />
-              </View>
-            ) : null}
-
-            <View style={styles.modalActions}>
-              <Pressable
-                onPress={() => setGoalModalOpen(false)}
-                disabled={savingGoal}
-                style={styles.modalCancelBtn}
-                accessibilityRole="button"
-                accessibilityState={{ disabled: savingGoal }}
-              >
-                <Text style={styles.modalCancelText}>Cancel</Text>
-              </Pressable>
-              <Pressable
-                onPress={() => void saveGoal()}
-                disabled={savingGoal}
-                style={[styles.modalSaveBtn, savingGoal && { opacity: 0.6 }]}
-                accessibilityRole="button"
-                accessibilityState={{ disabled: savingGoal }}
-              >
-                <Text style={styles.modalSaveText}>
-                  {savingGoal ? "Saving…" : "Save Goal"}
-                </Text>
-              </Pressable>
-            </View>
-          </View>
-        </View>
-      </Modal>
-
-      {/* Transaction Create / Edit / Read-Only Sheet Modal */}
+      {/* Transaction Create / Edit Modal */}
       <TransactionEditorModal
         visible={editorVisible}
         mode={editorMode}

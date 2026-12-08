@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { BudgetTransaction, Member } from "@budget-app/shared";
-import { computeMonthlySummary, formatMonthLabel, getAvailableMonths } from "../summary";
+import {
+  computeCategoryDetailBreakdown,
+  computeMonthlySummary,
+  formatMonthLabel,
+  getAvailableMonths,
+} from "../summary";
 import { getCurrentMonthKey } from "../id";
 
 const MEMBERS: Member[] = [
@@ -130,5 +135,73 @@ describe("summary helpers", () => {
     expect(formatMonthLabel("2026-12")).toContain("2026");
     expect(formatMonthLabel("invalid")).toBe("invalid");
     expect(getCurrentMonthKey(new Date(2026, 11, 8))).toBe("2026-12");
+  });
+
+  it("computes category detail breakdown with per-member split, refunds, MoM delta, and strict privacy", () => {
+    const txs = [
+      // Prior month (Nov) GROCERIES: $100.00
+      tx({ id: "p1", memberId: "m1", txDate: "2026-11-10", categoryType: "GROCERIES", amountCents: 10000 }),
+      // Current month (Dec) GROCERIES: Annie $120 + $30 - $20 refund = $130; Andrew $50 -> net $180
+      tx({ id: "c1", memberId: "m1", txDate: "2026-12-03", description: "Coles", categoryType: "GROCERIES", amountCents: 12000 }),
+      tx({ id: "c2", memberId: "m1", txDate: "2026-12-07", description: "Aldi", categoryType: "GROCERIES", amountCents: 3000 }),
+      tx({ id: "c3", memberId: "m1", txDate: "2026-12-08", description: "Coles Refund", categoryType: "GROCERIES", amountCents: -2000 }),
+      tx({ id: "c4", memberId: "m2", txDate: "2026-12-05", description: "Secret Andrew Shop", categoryType: "GROCERIES", amountCents: 5000 }),
+      // Other category in Dec so total month net spend is $280 ($180 + $100)
+      tx({ id: "o1", memberId: "m2", txDate: "2026-12-06", description: "Fuel", categoryType: "AUTO", amountCents: 10000 }),
+      // Ignored inbox item
+      tx({ id: "i1", memberId: "m1", status: "inbox", categoryType: "GROCERIES", amountCents: 9999 }),
+    ];
+
+    const detail = computeCategoryDetailBreakdown(txs, MEMBERS, "2026-12", "GROCERIES", {
+      activeMemberId: "m1",
+      previousMonthKey: "2026-11",
+    });
+
+    expect(detail.totalCents).toBe(18000);
+    expect(detail.grossSpendCents).toBe(20000);
+    expect(detail.refundTotalCents).toBe(-2000);
+    expect(detail.expenseCount).toBe(3);
+    expect(detail.refundCount).toBe(1);
+    expect(detail.count).toBe(4);
+    expect(detail.averageExpenseCents).toBe(6667);
+    expect(detail.budgetCents).toBe(80000);
+    expect(detail.leftToSpendCents).toBe(62000);
+    expect(detail.budgetPercent).toBe(23);
+    expect(detail.isOverBudget).toBe(false);
+    expect(detail.shareOfMonthPercent).toBe(64);
+    expect(detail.momDelta).toEqual({ diffCents: 8000, percentChange: 80, direction: "up" });
+
+    // Member split reflects both members accurately
+    expect(detail.byMember).toHaveLength(2);
+    expect(detail.byMember[0]).toMatchObject({
+      memberId: "m1",
+      totalCents: 13000,
+      count: 3,
+      sharePercent: 72,
+      budgetCents: 40000,
+    });
+    expect(detail.byMember[1]).toMatchObject({
+      memberId: "m2",
+      totalCents: 5000,
+      count: 1,
+      sharePercent: 28,
+      budgetCents: 40000,
+    });
+
+    // Strict privacy: ownTransactions contains ONLY m1's entries, sorted newest-first
+    expect(detail.ownTransactions.map((t) => t.id)).toEqual(["c3", "c2", "c1"]);
+    expect(detail.ownTransactions.some((t) => t.description.includes("Secret"))).toBe(false);
+    expect(detail.otherMembersTxCount).toBe(1);
+    expect(detail.otherMemberNames).toEqual(["Andrew"]);
+
+    // Scoped to another member (m2) still hides individual items when activeMemberId is m1
+    const andrewScoped = computeCategoryDetailBreakdown(txs, MEMBERS, "2026-12", "GROCERIES", {
+      scopedMemberId: "m2",
+      activeMemberId: "m1",
+    });
+    expect(andrewScoped.totalCents).toBe(5000);
+    expect(andrewScoped.budgetCents).toBe(40000);
+    expect(andrewScoped.ownTransactions).toEqual([]);
+    expect(andrewScoped.otherMembersTxCount).toBe(1);
   });
 });

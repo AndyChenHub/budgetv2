@@ -1,7 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
 import {
   centsToDecimalNumber,
-  formatCents,
   isValidIsoDate,
   parseCurrencyToCents,
   type BudgetTransaction,
@@ -19,7 +18,6 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { getCategoryVisual } from "../lib/categories";
 import { getLocalTodayIso } from "../lib/id";
 import { COLORS, RADIUS, SHADOWS, SPACING } from "../theme";
 import { CategoryPicker } from "./CategoryPicker";
@@ -64,7 +62,7 @@ export function TransactionEditorModal({
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
-  const isReadOnlySheetImport =
+  const isSheetImport =
     mode === "edit" && transaction?.source === "sheet_import";
 
   useEffect(() => {
@@ -88,9 +86,8 @@ export function TransactionEditorModal({
     }
   }, [visible, transaction, categories]);
 
-  const title = isReadOnlySheetImport
-    ? "Sheet Transaction"
-    : mode === "approve"
+  const title =
+    mode === "approve"
       ? "Classify Transaction"
       : mode === "edit"
         ? isRefund
@@ -110,7 +107,6 @@ export function TransactionEditorModal({
           : "Log Expense";
 
   async function handleSave() {
-    if (isReadOnlySheetImport) return;
     setError(null);
     const cleanDate = txDate.trim();
     const cleanDesc = description.trim();
@@ -163,7 +159,7 @@ export function TransactionEditorModal({
   }
 
   async function executeDelete() {
-    if (!transaction || !onDelete || isReadOnlySheetImport) return;
+    if (!transaction || !onDelete) return;
     setSaving(true);
     try {
       await onDelete(transaction);
@@ -178,7 +174,7 @@ export function TransactionEditorModal({
   }
 
   function confirmDelete() {
-    if (!transaction || !onDelete || isReadOnlySheetImport) return;
+    if (!transaction || !onDelete) return;
     const msg =
       "This removes the entry from the app and clears its J:M cells in Google Sheets.";
     if (Platform.OS === "web") {
@@ -218,8 +214,6 @@ export function TransactionEditorModal({
     }
   }
 
-  const readOnlyVis = getCategoryVisual(transaction?.categoryType);
-
   return (
     <Modal
       visible={visible}
@@ -236,105 +230,46 @@ export function TransactionEditorModal({
             onPress={onClose}
             hitSlop={10}
             accessibilityRole="button"
-            accessibilityLabel={isReadOnlySheetImport ? "Close" : "Cancel"}
+            accessibilityLabel="Cancel"
           >
-            <Text style={styles.cancelText}>
-              {isReadOnlySheetImport ? "Done" : "Cancel"}
-            </Text>
+            <Text style={styles.cancelText}>Cancel</Text>
           </Pressable>
           <Text style={styles.headerTitle}>{title}</Text>
           <View style={styles.headerSpacer} />
         </View>
 
-        {isReadOnlySheetImport && transaction ? (
-          <ScrollView
-            style={styles.scroll}
-            contentContainerStyle={styles.scrollContent}
-          >
-            <View style={styles.detailHero}>
-              <View
-                style={[styles.detailIcon, { backgroundColor: readOnlyVis.bg }]}
-              >
-                <Ionicons
-                  name={readOnlyVis.icon}
-                  size={26}
-                  color={readOnlyVis.color}
-                />
-              </View>
-              <Text
-                style={[
-                  styles.detailAmount,
-                  transaction.amountCents < 0 && styles.amountFieldRefund,
-                ]}
-              >
-                {transaction.amountCents < 0
-                  ? `+${formatCents(Math.abs(transaction.amountCents), currencyCode)}`
-                  : formatCents(transaction.amountCents, currencyCode)}
-              </Text>
-              <Text style={styles.detailDesc}>{transaction.description}</Text>
-            </View>
-
-            <View style={styles.detailCard}>
-              <View style={styles.detailRow}>
-                <Text style={styles.detailKey}>Category</Text>
-                <Text style={styles.detailVal}>{readOnlyVis.label}</Text>
-              </View>
-              <View style={styles.detailDivider} />
-              <View style={styles.detailRow}>
-                <Text style={styles.detailKey}>Date</Text>
-                <Text style={[styles.detailVal, styles.monoInput]}>
-                  {transaction.txDate}
-                </Text>
-              </View>
-              <View style={styles.detailDivider} />
-              <View style={styles.detailRow}>
-                <Text style={styles.detailKey}>Source Tab</Text>
-                <Text style={styles.detailVal}>
-                  {transaction.cardLabel ?? "Google Sheets"}
-                </Text>
-              </View>
-              <View style={styles.detailDivider} />
-              <View style={styles.detailRow}>
-                <Text style={styles.detailKey}>Type</Text>
-                <Text style={styles.detailVal}>
-                  {transaction.amountCents < 0 ? "Refund / Credit" : "Expense"}
-                </Text>
-              </View>
-            </View>
-
-            <View style={styles.infoBanner}>
+        <ScrollView
+          style={styles.scroll}
+          contentContainerStyle={styles.scrollContent}
+          keyboardShouldPersistTaps="handled"
+        >
+          {transaction?.source === "apple_pay_shortcut" &&
+          transaction.cardLabel ? (
+            <View style={styles.metaPill}>
               <Ionicons
-                name="document-text-outline"
-                size={18}
+                name="wallet-outline"
+                size={14}
                 color={COLORS.primaryText}
               />
-              <Text style={styles.infoBannerText}>
-                Pulled from Google Sheets. To avoid duplicating historical rows,
-                edit or delete this entry directly in Google Sheets, then tap
-                the sync button in the app to refresh.
+              <Text style={styles.metaText}>
+                Apple Pay · {transaction.cardLabel}
               </Text>
             </View>
-          </ScrollView>
-        ) : (
-          <>
-            <ScrollView
-              style={styles.scroll}
-              contentContainerStyle={styles.scrollContent}
-              keyboardShouldPersistTaps="handled"
-            >
-              {transaction?.source === "apple_pay_shortcut" &&
-              transaction.cardLabel ? (
-                <View style={styles.metaPill}>
-                  <Ionicons
-                    name="wallet-outline"
-                    size={14}
-                    color={COLORS.primaryText}
-                  />
-                  <Text style={styles.metaText}>
-                    Apple Pay · {transaction.cardLabel}
-                  </Text>
-                </View>
-              ) : null}
+          ) : null}
+
+          {isSheetImport ? (
+            <View style={styles.metaPill}>
+              <Ionicons
+                name="document-text-outline"
+                size={14}
+                color={COLORS.primaryText}
+              />
+              <Text style={styles.metaText}>
+                Google Sheets
+                {transaction?.cardLabel ? ` · ${transaction.cardLabel}` : ""}
+              </Text>
+            </View>
+          ) : null}
 
               {error ? (
                 <View style={styles.errorBox} accessibilityRole="alert">
@@ -433,11 +368,18 @@ export function TransactionEditorModal({
                   onChangeText={setTxDate}
                   placeholder="2026-12-08"
                   placeholderTextColor={COLORS.inkMuted}
+                  keyboardType={Platform.OS === "ios" ? "numbers-and-punctuation" : "default"}
                   style={[styles.input, styles.monoInput]}
                   autoCapitalize="none"
                   autoCorrect={false}
+                  maxLength={10}
                   accessibilityLabel="Transaction date"
                 />
+                {mode === "edit" ? (
+                  <Text style={styles.fieldHint}>
+                    Updates sync to Google Sheets (J:M). Changing the month moves the row to that month&apos;s tab.
+                  </Text>
+                ) : null}
               </View>
 
               <View style={styles.field}>
@@ -490,8 +432,6 @@ export function TransactionEditorModal({
                 </Pressable>
               ) : null}
             </View>
-          </>
-        )}
       </KeyboardAvoidingView>
     </Modal>
   );
@@ -634,81 +574,10 @@ const styles = StyleSheet.create({
     fontWeight: "600",
   },
   dangerBtnText: { color: COLORS.danger, fontSize: 14, fontWeight: "700" },
-  detailHero: {
-    alignItems: "center",
-    backgroundColor: COLORS.surface,
-    borderRadius: RADIUS.xl,
-    paddingVertical: SPACING.xxl,
-    paddingHorizontal: SPACING.xl,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    gap: SPACING.sm,
-    ...SHADOWS.card,
-  },
-  detailIcon: {
-    width: 56,
-    height: 56,
-    borderRadius: 28,
-    alignItems: "center",
-    justifyContent: "center",
-    marginBottom: 4,
-  },
-  detailAmount: {
-    fontSize: 34,
-    fontWeight: "800",
-    color: COLORS.ink,
-    fontVariant: ["tabular-nums"],
-    letterSpacing: -0.6,
-  },
-  detailDesc: {
-    fontSize: 16,
-    fontWeight: "600",
-    color: COLORS.inkSecondary,
-    textAlign: "center",
-  },
-  detailCard: {
-    backgroundColor: COLORS.surface,
-    borderRadius: RADIUS.lg,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    paddingHorizontal: SPACING.lg,
-    ...SHADOWS.card,
-  },
-  detailRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingVertical: 14,
-    gap: SPACING.md,
-  },
-  detailDivider: {
-    height: StyleSheet.hairlineWidth,
-    backgroundColor: COLORS.divider,
-  },
-  detailKey: {
-    fontSize: 14,
+  fieldHint: {
+    fontSize: 12,
     color: COLORS.inkMuted,
-    fontWeight: "500",
-  },
-  detailVal: {
-    fontSize: 14,
-    color: COLORS.ink,
-    fontWeight: "700",
-  },
-  infoBanner: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    gap: SPACING.sm,
-    backgroundColor: COLORS.primarySoft,
-    padding: SPACING.md,
-    borderRadius: RADIUS.md,
-    borderWidth: 1,
-    borderColor: COLORS.primaryBorder,
-  },
-  infoBannerText: {
-    flex: 1,
-    fontSize: 13,
-    color: COLORS.primaryText,
-    lineHeight: 19,
+    lineHeight: 16,
+    marginTop: 2,
   },
 });
