@@ -230,72 +230,150 @@ jobs:
         run: pod install || pod install --repo-update
 
       - name: Build unsigned arm64 Release archive
+        id: archive
         if: steps.config.outputs.should_run == 'true'
         working-directory: apps/mobile/ios
+        shell: bash
         env:
           CI: 1
           RCT_NO_LAUNCH_PACKAGER: 1
         run: |
           set -euo pipefail
-          WORKSPACE="$(find . -maxdepth 1 -name '*.xcworkspace' ! -name 'project.xcworkspace' | head -n 1 | sed 's|^\./||')"
+          shopt -s nullglob
+
+          WORKSPACE=""
+          for ws in *.xcworkspace; do
+            if [ "$ws" != "project.xcworkspace" ]; then
+              WORKSPACE="$ws"
+              break
+            fi
+          done
           if [ -z "$WORKSPACE" ]; then
             echo "::error::No .xcworkspace found in apps/mobile/ios"
             exit 1
           fi
-          SCHEME="$(xcodebuild -workspace "$WORKSPACE" -list -json | node -e '
-            const data = JSON.parse(require("fs").readFileSync(0, "utf8"));
-            const schemes = data.workspace?.schemes ?? [];
-            const pick = schemes.find((s) => !s.startsWith("Pods-")) ?? schemes[0] ?? "";
-            process.stdout.write(pick);
-          ')"
-          if [ -z "$SCHEME" ]; then
-            echo "::error::Could not determine Xcode scheme for $WORKSPACE"
+
+          PROJECTS=(*.xcodeproj)
+          PROJECT="${PROJECTS[0]:-}"
+          if [ -z "$PROJECT" ]; then
+            echo "::error::No .xcodeproj found in apps/mobile/ios"
             exit 1
           fi
-          echo "Archiving workspace=$WORKSPACE scheme=$SCHEME"
+
+          # Query the app .xcodeproj directly so CocoaPods target schemes in the
+          # workspace (e.g. boost, EXConstants) are never picked over the app scheme.
+          EXPECTED_SCHEME="${WORKSPACE%.xcworkspace}"
+          PROJ_JSON="$(xcodebuild -project "$PROJECT" -list -json 2>/dev/null || true)"
+          WS_JSON="$(xcodebuild -workspace "$WORKSPACE" -list -json 2>/dev/null || true)"
+          SCHEME="$(
+            PROJ_JSON="$PROJ_JSON" WS_JSON="$WS_JSON" EXPECTED_SCHEME="$EXPECTED_SCHEME" node -e '
+              const parse = (raw) => {
+                const idx = raw.indexOf("{");
+                if (idx < 0) return {};
+                try { return JSON.parse(raw.slice(idx)); } catch { return {}; }
+              };
+              const projSchemes = parse(process.env.PROJ_JSON || "").project?.schemes ?? [];
+              const wsSchemes = parse(process.env.WS_JSON || "").workspace?.schemes ?? [];
+              const expected = process.env.EXPECTED_SCHEME || "";
+              console.error("Project schemes:", JSON.stringify(projSchemes));
+              console.error("Workspace scheme count:", wsSchemes.length);
+              const pick =
+                projSchemes.find((s) => s === expected) ??
+                projSchemes.find((s) => !s.startsWith("Pods-") && !s.endsWith("Tests")) ??
+                wsSchemes.find((s) => s === expected) ??
+                projSchemes[0] ??
+                "";
+              if (!pick) {
+                console.error(`::error::Could not determine app scheme (expected=${expected}, projectSchemes=${JSON.stringify(projSchemes)})`);
+                process.exit(1);
+              }
+              if (wsSchemes.length > 0 && !wsSchemes.includes(pick)) {
+                console.error(`::error::App scheme "${pick}" is not exposed by workspace (count=${wsSchemes.length}).`);
+                process.exit(1);
+              }
+              process.stdout.write(pick);
+            '
+          )"
+          echo "Archiving workspace=$WORKSPACE project=$PROJECT scheme=$SCHEME"
+          printf 'scheme=%s\n' "$SCHEME" >> "$GITHUB_OUTPUT"
 
           mkdir -p build
+          rm -rf build/BudgetApp.xcarchive build/xcodebuild-archive.log
+          XCODE_ARGS=(
+            -workspace "$WORKSPACE"
+            -scheme "$SCHEME"
+            -configuration Release
+            -sdk iphoneos
+            -destination "generic/platform=iOS"
+            -archivePath "$PWD/build/BudgetApp.xcarchive"
+            CODE_SIGN_IDENTITY=
+            CODE_SIGNING_REQUIRED=NO
+            CODE_SIGNING_ALLOWED=NO
+            AD_HOC_CODE_SIGNING_ALLOWED=YES
+            archive
+          )
+
+          set +e
           if command -v xcbeautify >/dev/null 2>&1; then
-            xcodebuild \
-              -workspace "$WORKSPACE" \
-              -scheme "$SCHEME" \
-              -configuration Release \
-              -sdk iphoneos \
-              -destination "generic/platform=iOS" \
-              -archivePath "$PWD/build/BudgetApp.xcarchive" \
-              CODE_SIGN_IDENTITY="" \
-              CODE_SIGNING_REQUIRED=NO \
-              CODE_SIGNING_ALLOWED=NO \
-              AD_HOC_CODE_SIGNING_ALLOWED=YES \
-              archive | xcbeautify
+            xcodebuild "${XCODE_ARGS[@]}" 2>&1 | tee build/xcodebuild-archive.log | xcbeautify
+            XB_STATUS="${PIPESTATUS[0]}"
           else
-            xcodebuild \
-              -workspace "$WORKSPACE" \
-              -scheme "$SCHEME" \
-              -configuration Release \
-              -sdk iphoneos \
-              -destination "generic/platform=iOS" \
-              -archivePath "$PWD/build/BudgetApp.xcarchive" \
-              CODE_SIGN_IDENTITY="" \
-              CODE_SIGNING_REQUIRED=NO \
-              CODE_SIGNING_ALLOWED=NO \
-              AD_HOC_CODE_SIGNING_ALLOWED=YES \
-              archive
+            xcodebuild "${XCODE_ARGS[@]}" 2>&1 | tee build/xcodebuild-archive.log
+            XB_STATUS="${PIPESTATUS[0]}"
           fi
+          set -e
+
+          if [ "$XB_STATUS" -ne 0 ]; then
+            echo "::error::xcodebuild archive failed for scheme=$SCHEME with exit code $XB_STATUS."
+            { grep -E '(^|[[:space:]])(fatal )?error:|ARCHIVE FAILED|Command PhaseScriptExecution failed' build/xcodebuild-archive.log || true; } | head -n 15 | while IFS= read -r err_line; do
+              printf '::error::%s\n' "${err_line:0:400}"
+            done || true
+            echo "=== Last 100 lines of xcodebuild-archive.log ==="
+            tail -n 100 build/xcodebuild-archive.log
+            exit "$XB_STATUS"
+          fi
+
+          APPS_DIR="build/BudgetApp.xcarchive/Products/Applications"
+          BUILT_APPS=("$APPS_DIR"/*.app)
+          if [ ! -d "$APPS_DIR" ] || [ "${#BUILT_APPS[@]}" -eq 0 ]; then
+            CONTENTS="$(find build/BudgetApp.xcarchive -maxdepth 3 2>/dev/null | tr '\n' ' ' || true)"
+            echo "::error::Archive for scheme=$SCHEME produced no .app bundle under $APPS_DIR. Contents: ${CONTENTS:0:400}"
+            exit 1
+          fi
+          echo "Verified archived app bundle: ${BUILT_APPS[0]}"
+
+      - name: Upload Xcode archive log on failure
+        if: failure() && steps.config.outputs.should_run == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: xcodebuild-archive-log-${{ github.run_number }}
+          path: apps/mobile/ios/build/xcodebuild-archive.log
+          retention-days: 7
+          if-no-files-found: ignore
 
       - name: Package versioned unsigned .ipa and verify JS bundle
         id: package
         if: steps.config.outputs.should_run == 'true'
         working-directory: apps/mobile/ios
+        shell: bash
         env:
           SUFFIX: ${{ inputs.version_suffix || '' }}
           APP_DEMO: ${{ inputs.demo_mode || false }}
           APP_VER: ${{ steps.meta.outputs.app_version }}
         run: |
           set -euo pipefail
-          APP_PATH="$(find build/BudgetApp.xcarchive/Products/Applications -maxdepth 1 -name '*.app' | head -n 1)"
+          shopt -s nullglob
+
+          APPS_DIR="build/BudgetApp.xcarchive/Products/Applications"
+          if [ ! -d "$APPS_DIR" ]; then
+            CONTENTS="$(find build/BudgetApp.xcarchive -maxdepth 3 2>/dev/null | tr '\n' ' ' || true)"
+            echo "::error::Missing $APPS_DIR in archive. Contents: ${CONTENTS:0:400}"
+            exit 1
+          fi
+          BUILT_APPS=("$APPS_DIR"/*.app)
+          APP_PATH="${BUILT_APPS[0]:-}"
           if [ -z "$APP_PATH" ] || [ ! -d "$APP_PATH" ]; then
-            echo "::error::Built .app bundle not found in archive"
+            echo "::error::Built .app bundle not found in $APPS_DIR"
             exit 1
           fi
           if [ ! -f "$APP_PATH/Info.plist" ]; then
@@ -308,6 +386,7 @@ jobs:
             exit 1
           fi
 
+          MIN_IOS="$(/usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$APP_PATH/Info.plist" 2>/dev/null || printf '16.4')"
           SAFE_SUFFIX="$(printf '%s' "$SUFFIX" | tr -cd 'A-Za-z0-9._-')"
           MODE_TAG=""
           if [ "$APP_DEMO" = "true" ]; then
@@ -323,8 +402,9 @@ jobs:
           rm -rf build/Payload "build/$IPA_NAME" build/SHA256SUMS.txt
           mkdir -p build/Payload
           cp -R "$APP_PATH" build/Payload/
+          APP_BASENAME="$(basename "$APP_PATH")"
           # Strip any placeholder signature so FlareStore / AltStore / Sideloadly re-signs cleanly.
-          rm -rf build/Payload/*.app/_CodeSignature
+          rm -rf "build/Payload/${APP_BASENAME}/_CodeSignature"
 
           (cd build && zip -qry "$IPA_NAME" Payload)
           IPA_SIZE="$(stat -f%z "build/$IPA_NAME")"
@@ -333,6 +413,7 @@ jobs:
           cat build/SHA256SUMS.txt
           printf 'ipa_name=%s\n' "$IPA_NAME" >> "$GITHUB_OUTPUT"
           printf 'ipa_size=%s\n' "$IPA_SIZE" >> "$GITHUB_OUTPUT"
+          printf 'min_ios=%s\n' "$MIN_IOS" >> "$GITHUB_OUTPUT"
           printf 'artifact_name=%s\n' "$BASE_NAME" >> "$GITHUB_OUTPUT"
 
       - name: Clean temporary .env
@@ -361,6 +442,7 @@ jobs:
           BUNDLE_ID: ${{ steps.meta.outputs.bundle_id }}
           IPA_NAME: ${{ steps.package.outputs.ipa_name }}
           IPA_SIZE: ${{ steps.package.outputs.ipa_size }}
+          MIN_IOS: ${{ steps.package.outputs.min_ios }}
         run: |
           set -euo pipefail
           COMMIT_SHA="$(git rev-parse HEAD)"
@@ -399,6 +481,7 @@ jobs:
             --build "$BUILD_NUM" \
             --tag "$REL_TAG" \
             --bundle-id "$BUNDLE_ID" \
+            --min-ios "$MIN_IOS" \
             --ipa-name "$IPA_NAME" \
             --size "$IPA_SIZE" \
             --notes "$SHORT_NOTES" \
@@ -413,6 +496,13 @@ jobs:
           if gh release view "$REL_TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
             gh release upload "$REL_TAG" "$IPA_FILE" "$SOURCE_FILE" "$SUMS_FILE" --clobber --repo "$GH_REPO"
             gh release edit "$REL_TAG" --title "$TITLE" --notes-file "$NOTES_FILE" --latest --repo "$GH_REPO"
+          elif git rev-parse -q --verify "refs/tags/${REL_TAG}" >/dev/null; then
+            gh release create "$REL_TAG" "$IPA_FILE" "$SOURCE_FILE" "$SUMS_FILE" \
+              --verify-tag \
+              --title "$TITLE" \
+              --notes-file "$NOTES_FILE" \
+              --latest \
+              --repo "$GH_REPO"
           else
             gh release create "$REL_TAG" "$IPA_FILE" "$SOURCE_FILE" "$SUMS_FILE" \
               --target "$COMMIT_SHA" \

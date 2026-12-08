@@ -21,6 +21,21 @@ import path from "node:path";
 
 const MAX_VERSION_HISTORY = 10;
 
+const VALUE_FLAGS = new Set([
+  "repo",
+  "version",
+  "build",
+  "tag",
+  "ipa-name",
+  "size",
+  "date",
+  "notes",
+  "out",
+  "prev",
+  "bundle-id",
+  "min-ios",
+]);
+
 function parseArgs(argv) {
   const args = {};
   for (let i = 0; i < argv.length; i += 1) {
@@ -28,6 +43,13 @@ function parseArgs(argv) {
     if (!flag.startsWith("--")) continue;
     const key = flag.slice(2);
     const val = argv[i + 1];
+    if (VALUE_FLAGS.has(key)) {
+      if (val !== undefined) {
+        args[key] = val;
+        i += 1;
+      }
+      continue;
+    }
     if (val === undefined || val.startsWith("--")) {
       args[key] = "true";
     } else {
@@ -50,7 +72,7 @@ const notes = (args.notes || `Build ${buildVersion} (${tag})`).trim().slice(0, 1
 const outPath = args.out;
 const prevPath = args.prev;
 const bundleId = (args["bundle-id"] || "com.household.budgetapp").trim();
-const minOSVersion = (args["min-ios"] || "15.1").trim();
+const minOSVersion = (args["min-ios"] || "16.4").trim();
 
 if (!repo || !outPath || !Number.isFinite(size) || size <= 0) {
   console.error("Required: --repo <owner/repo> --size <positive-bytes> --out <path>");
