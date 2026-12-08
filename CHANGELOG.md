@@ -3,6 +3,13 @@
 All notable changes to **Budget App** are documented in this file.
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] - 2026-12-08
+
+Move all monthly budgets and savings goal editing into Settings, add tappable Category Breakdown sheets in Summary, and unlock editing/deleting historical Google Sheets transactions with safe in-place and cross-month sync.
+
+### Features
+- feat: centralize monthly budgets in Settings, add Summary category breakdown, and enable historical Sheet row editing (5095c2d)
+
 ## [1.0.1] - 2026-12-08
 
 Fix iOS Hermes 'Cryptographically secure random source unavailable' error when logging, sorting, editing, or deleting transactions.
