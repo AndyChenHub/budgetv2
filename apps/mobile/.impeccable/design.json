@@ -627,11 +627,11 @@
       },
       "display-summary": {
         "displayName": "Display — Summary Hero",
-        "purpose": "Monthly household or member spend hero figure on the Summary tab; cents drop to 24px weight 500 in #636366."
+        "purpose": "Monthly household or member spend hero figure on the Summary obsidian hero slab (50px / -1.9px white); cents drop to 27px weight 500 in #A8A8B2."
       },
       "display-balance": {
         "displayName": "Display — Balance Hero",
-        "purpose": "Available balance or monthly spend hero figure on the Home Balance card; cents drop to 22px weight 500 in #636366."
+        "purpose": "Available balance or monthly spend hero figure on the Home obsidian hero slab (48px / -1.8px white); cents drop to 26px weight 500 in #A8A8B2."
       },
       "headline": {
         "displayName": "Headline — iOS Large Title",
@@ -680,6 +680,11 @@
         "name": "elevated",
         "value": "0 6px 20px rgba(0, 0, 0, 0.08)",
         "purpose": "SHADOWS.elevated — Centered fade dialog modals floating over rgba(0,0,0,0.36) scrim. iOS/web: offset(0,6) r=20 opacity=0.08; Android: elevation 4."
+      },
+      {
+        "name": "obsidian",
+        "value": "0 12px 28px rgba(0, 0, 0, 0.18)",
+        "purpose": "SHADOWS.obsidian — Flagship matte #111214 hero slabs on Home and Summary (applied to non-clipping outer wrapper). iOS: offset(0,10) r=24 opacity=0.20; Android: elevation 8; web: offset(0,12) r=28 opacity=0.18."
       },
       {
         "name": "dock",
@@ -749,9 +754,39 @@
         "purpose": "Auto-dismiss timer for status toasts on Home (Summary uses 3200ms; Settings clipboard badge resets after 2000ms)."
       },
       {
+        "name": "spring-press",
+        "value": "spring(tension: 320, friction: 22)",
+        "purpose": "SpringPressable tactile compression (0.89-0.985 scale) via useNativeDriver: true with optional expo-haptics."
+      },
+      {
+        "name": "sliding-segment-thumb",
+        "value": "spring(tension: 260, friction: 26)",
+        "purpose": "SlidingSegmentedControl equal-width active pill glide on Home (obsidian compact You|All) and Summary (light Everyone|members)."
+      },
+      {
+        "name": "animated-bar-fill",
+        "value": "340ms cubic-bezier(0.33, 1, 0.68, 1)",
+        "purpose": "AnimatedBar left-anchored GPU translateX + scaleX progress transition across hero, savings goal, category, and member rows."
+      },
+      {
+        "name": "currency-counter-roll",
+        "value": "320ms quartic ease-out",
+        "purpose": "AnimatedCurrencyText integer-cent rolling hero readout on month switch or scope toggle (always settles to exact integer cents)."
+      },
+      {
+        "name": "donut-radial-bloom",
+        "value": "360ms cubic-bezier(0.33, 1, 0.68, 1)",
+        "purpose": "DonutChart GPU data-change bloom (scale 0.93->1, rotate -10deg->0deg) plus interactive slice-focus pulse and sibling dimming (opacity 0.24)."
+      },
+      {
+        "name": "hero-scroll-recede",
+        "value": "scrollY 0..140 -> scale 1..0.975, y 0..-6, opacity 1..0.94",
+        "purpose": "Native scroll-linked recede on Home and Summary obsidian hero slabs paired with compact obsidian header chip cross-fade over scrollY 80..140."
+      },
+      {
         "name": "reduce-motion-policy",
         "value": "instant snap (0ms), rotate 0deg",
-        "purpose": "Monitors AccessibilityInfo.isReduceMotionEnabled() and reduceMotionChanged: skips 185ms fly-out, pins rotation to 0deg, and snaps pan and progressAnim directly without springs or timing."
+        "purpose": "useReducedMotion() monitors AccessibilityInfo.isReduceMotionEnabled() and Web prefers-reduced-motion: reduce; snaps counters/bars/springs and disables scroll parallax, pulsing halos, and tab-icon bounce."
       }
     ],
     "breakpoints": [

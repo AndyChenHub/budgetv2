@@ -51,6 +51,36 @@ export const COLORS = {
 
   white: "#FFFFFF",
   scrim: "rgba(0, 0, 0, 0.36)",
+
+  // Inverted obsidian hero card tokens (Apple Card flagship slab; AA/AAA verified on #111214)
+  obsidian: "#111214",
+  obsidianRaised: "#18191D",
+  obsidianRim: "rgba(255, 255, 255, 0.09)",
+  obsidianRimTop: "rgba(255, 255, 255, 0.19)",
+  obsidianDivider: "rgba(255, 255, 255, 0.11)",
+  obsidianTrack: "rgba(255, 255, 255, 0.14)",
+  obsidianPillTrack: "rgba(255, 255, 255, 0.11)",
+  obsidianInk: "#FFFFFF",
+  obsidianInkSecondary: "#D1D1D8",
+  /** Cool-slate secondary ink on #111214 (~8.0:1 contrast). */
+  obsidianInkMuted: "#A8A8B2",
+  obsidianSuccess: "#7AE596",
+  obsidianSuccessSoft: "rgba(48, 209, 88, 0.19)",
+  obsidianDanger: "#FF8A82",
+  obsidianDangerSoft: "rgba(255, 69, 58, 0.22)",
+  obsidianTint: "#0A84FF",
+} as const;
+
+/** Shared crisp iOS spring & timing calibration (150–400ms). */
+export const MOTION = {
+  pressTension: 320,
+  pressFriction: 22,
+  pillTension: 260,
+  pillFriction: 26,
+  barDuration: 340,
+  counterDuration: 320,
+  donutDuration: 360,
+  fastMs: 140,
 } as const;
 
 export const SPACING = {
@@ -71,6 +101,7 @@ export const RADIUS = {
   lg: 16,
   xl: 20,
   card: 22,
+  hero: 26,
   pill: 999,
 } as const;
 
@@ -108,6 +139,23 @@ export const SHADOWS = {
       shadowOpacity: 0.08,
       shadowRadius: 20,
       shadowOffset: { width: 0, height: 6 },
+    },
+  }),
+  obsidian: Platform.select({
+    ios: {
+      shadowColor: "#000000",
+      shadowOpacity: 0.2,
+      shadowRadius: 24,
+      shadowOffset: { width: 0, height: 10 },
+    },
+    android: {
+      elevation: 8,
+    },
+    default: {
+      shadowColor: "#000000",
+      shadowOpacity: 0.18,
+      shadowRadius: 28,
+      shadowOffset: { width: 0, height: 12 },
     },
   }),
   dock: Platform.select({

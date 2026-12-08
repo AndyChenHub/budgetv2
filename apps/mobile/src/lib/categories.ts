@@ -14,6 +14,8 @@ export interface CategoryVisual {
   shortLabel: string;
   icon: CategoryIconName;
   color: string;
+  /** Vivid Apple HIG dark-mode graphic hue for bar segments on obsidian (#111214) cards only. */
+  darkColor: string;
   bg: string;
 }
 
@@ -27,6 +29,7 @@ const CATEGORY_VISUALS: Record<string, CategoryVisual> = {
     shortLabel: "Groceries",
     icon: "basket-outline",
     color: "#1B6E30",
+    darkColor: "#30D158",
     bg: "#EAF7ED",
   },
   "DINING OUT": {
@@ -34,6 +37,7 @@ const CATEGORY_VISUALS: Record<string, CategoryVisual> = {
     shortLabel: "Dining",
     icon: "restaurant-outline",
     color: "#9E4F00",
+    darkColor: "#FF9F0A",
     bg: "#FFF4E5",
   },
   SHOPPING: {
@@ -41,6 +45,7 @@ const CATEGORY_VISUALS: Record<string, CategoryVisual> = {
     shortLabel: "Shopping",
     icon: "bag-handle-outline",
     color: "#B81845",
+    darkColor: "#FF375F",
     bg: "#FFEBF0",
   },
   TRAVEL: {
@@ -48,6 +53,7 @@ const CATEGORY_VISUALS: Record<string, CategoryVisual> = {
     shortLabel: "Travel",
     icon: "airplane-outline",
     color: "#005EC4",
+    darkColor: "#0A84FF",
     bg: "#EBF3FF",
   },
   AUTO: {
@@ -55,6 +61,7 @@ const CATEGORY_VISUALS: Record<string, CategoryVisual> = {
     shortLabel: "Auto",
     icon: "car-outline",
     color: "#423EB5",
+    darkColor: "#5E5CE6",
     bg: "#EFEFFD",
   },
   ENTERTAINMENT: {
@@ -62,6 +69,7 @@ const CATEGORY_VISUALS: Record<string, CategoryVisual> = {
     shortLabel: "Fun",
     icon: "film-outline",
     color: "#7C369E",
+    darkColor: "#BF5AF2",
     bg: "#F5ECFC",
   },
   "PERSONAL CARE": {
@@ -69,6 +77,7 @@ const CATEGORY_VISUALS: Record<string, CategoryVisual> = {
     shortLabel: "Care",
     icon: "sparkles-outline",
     color: "#066788",
+    darkColor: "#64D2FF",
     bg: "#E8F6FC",
   },
   UNCATEGORISED: {
@@ -76,6 +85,7 @@ const CATEGORY_VISUALS: Record<string, CategoryVisual> = {
     shortLabel: "Other",
     icon: "ellipsis-horizontal-circle-outline",
     color: "#545458",
+    darkColor: "#98989D",
     bg: "#EEEEF0",
   },
 };
@@ -151,6 +161,7 @@ export function getCategoryVisual(
     shortLabel: titled.length > 10 ? `${titled.slice(0, 9)}…` : titled,
     icon: "pricetag-outline",
     color: "#0066D6",
+    darkColor: "#0A84FF",
     bg: "#EBF3FF",
   };
 }

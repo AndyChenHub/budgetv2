@@ -1,8 +1,50 @@
 import { Ionicons } from "@expo/vector-icons";
 import { Tabs } from "expo-router";
-import { Platform, StyleSheet } from "react-native";
+import { useEffect, useRef, type ComponentProps } from "react";
+import { Animated, Platform, StyleSheet } from "react-native";
+import { useReducedMotion } from "../../components/Motion";
 import { useBudget } from "../../context/BudgetContext";
-import { COLORS } from "../../theme";
+import { COLORS, MOTION } from "../../theme";
+
+type IoniconName = ComponentProps<typeof Ionicons>["name"];
+
+function AnimatedTabIcon({
+  name,
+  size,
+  color,
+  focused,
+}: {
+  name: IoniconName;
+  size: number;
+  color: string;
+  focused: boolean;
+}) {
+  const reducedMotion = useReducedMotion();
+  const scale = useRef(new Animated.Value(1)).current;
+  const prevFocusedRef = useRef(focused);
+
+  useEffect(() => {
+    const wasFocused = prevFocusedRef.current;
+    prevFocusedRef.current = focused;
+    if (!wasFocused && focused && !reducedMotion) {
+      scale.setValue(0.86);
+      Animated.spring(scale, {
+        toValue: 1,
+        tension: MOTION.pressTension,
+        friction: 15,
+        useNativeDriver: true,
+      }).start();
+    } else if (reducedMotion) {
+      scale.setValue(1);
+    }
+  }, [focused, reducedMotion, scale]);
+
+  return (
+    <Animated.View style={{ transform: [{ scale }] }}>
+      <Ionicons name={name} size={size} color={color} />
+    </Animated.View>
+  );
+}
 
 export default function TabsLayout() {
   const { myUnsortedCount } = useBudget();
@@ -58,9 +100,10 @@ export default function TabsLayout() {
             lineHeight: 16,
           },
           tabBarIcon: ({ color, focused }) => (
-            <Ionicons
+            <AnimatedTabIcon
               name={focused ? "wallet" : "wallet-outline"}
               size={23}
+              focused={focused}
               color={
                 focused
                   ? COLORS.tint
@@ -77,9 +120,10 @@ export default function TabsLayout() {
         options={{
           title: "Summary",
           tabBarIcon: ({ color, focused }) => (
-            <Ionicons
+            <AnimatedTabIcon
               name={focused ? "stats-chart" : "stats-chart-outline"}
               size={22}
+              focused={focused}
               color={
                 focused
                   ? COLORS.tint
@@ -96,9 +140,10 @@ export default function TabsLayout() {
         options={{
           title: "Settings",
           tabBarIcon: ({ color, focused }) => (
-            <Ionicons
+            <AnimatedTabIcon
               name={focused ? "settings" : "settings-outline"}
               size={22}
+              focused={focused}
               color={
                 focused
                   ? COLORS.tint

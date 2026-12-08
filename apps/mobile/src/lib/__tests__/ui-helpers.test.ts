@@ -74,7 +74,24 @@ describe("UI & analytics helpers", () => {
     expect(getCategoryVisual("PET SUPPLIES")).toMatchObject({
       label: "Pet Supplies",
       icon: "pricetag-outline",
+      darkColor: "#0A84FF",
     });
+
+    const canonical = [
+      "GROCERIES",
+      "DINING OUT",
+      "SHOPPING",
+      "TRAVEL",
+      "AUTO",
+      "ENTERTAINMENT",
+      "PERSONAL CARE",
+      "UNCATEGORISED",
+    ];
+    const darkHexes = canonical.map((key) => getCategoryVisual(key).darkColor);
+    for (const hex of darkHexes) {
+      expect(hex).toMatch(/^#[0-9A-F]{6}$/);
+    }
+    expect(new Set(darkHexes).size).toBe(canonical.length);
   });
 
   it("formats short month labels and compact currency values", () => {

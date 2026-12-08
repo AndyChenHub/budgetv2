@@ -7,6 +7,7 @@ import {
   formatRecentTransactionTimestamp,
 } from "../lib/transactions";
 import { COLORS, RADIUS, SHADOWS, SPACING } from "../theme";
+import { SpringPressable } from "./Motion";
 
 interface RecentTransactionsCardProps {
   /** Personal logged transactions already sorted newest-first (strictly scoped to `activeMember`). */
@@ -86,12 +87,11 @@ export function RecentTransactionsCard({
 
             return (
               <View key={tx.id}>
-                <Pressable
+                <SpringPressable
                   onPress={() => onPressItem(tx)}
-                  style={({ pressed }) => [
-                    styles.row,
-                    pressed && styles.rowPressed,
-                  ]}
+                  scaleTo={0.985}
+                  haptic="selection"
+                  contentStyle={styles.row}
                   accessibilityRole="button"
                   accessibilityLabel={`Edit ${displayMerchant}, ${subtitle}, ${isCredit ? `refund ${formatted}` : formatted}`}
                 >
@@ -121,7 +121,7 @@ export function RecentTransactionsCard({
                   >
                     {formatted}
                   </Text>
-                </Pressable>
+                </SpringPressable>
                 {!isLast ? <View style={styles.insetDivider} /> : null}
               </View>
             );
@@ -176,9 +176,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 15,
     gap: 13,
     minHeight: 58,
-  },
-  rowPressed: {
-    backgroundColor: COLORS.surfaceMuted,
   },
   insetDivider: {
     height: StyleSheet.hairlineWidth,

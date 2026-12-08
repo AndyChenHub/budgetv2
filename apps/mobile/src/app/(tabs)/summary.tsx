@@ -8,6 +8,7 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  Animated,
   Modal,
   Platform,
   Pressable,
@@ -21,6 +22,15 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { MonthStrip } from "../../components/MonthStrip";
 import { MonthlyTrendChart } from "../../components/MonthlyTrendChart";
+import {
+  AnimatedBar,
+  AnimatedCurrencyText,
+  PulsingDot,
+  SlidingSegmentedControl,
+  SpringPressable,
+  useReducedMotion,
+  type SegmentedOption,
+} from "../../components/Motion";
 import { TransactionEditorModal } from "../../components/TransactionEditorModal";
 import { TransactionRow } from "../../components/TransactionRow";
 import { useBudget } from "../../context/BudgetContext";
@@ -32,6 +42,7 @@ import {
   computeMonthOverMonthDelta,
   computeMonthlySummary,
   computeMonthlyTrend,
+  formatCompactCents,
   formatMonthLabel,
   formatMonthShortLabel,
   getAvailableMonths,
@@ -69,6 +80,8 @@ export default function SummaryScreen() {
     retrySync,
   } = useBudget();
 
+  const reducedMotion = useReducedMotion();
+  const scrollY = useRef(new Animated.Value(0)).current;
   const todayIso = getLocalTodayIso();
   const currentMonth = getCurrentMonthKey();
   const dataMonths = useMemo(
@@ -182,12 +195,48 @@ export default function SummaryScreen() {
   );
 
   const positiveSpendCategories = useMemo(
-    () => summary.byCategory.filter((r) => r.totalCents > 0),
+    () =>
+      summary.byCategory
+        .filter((r) => r.totalCents > 0)
+        .sort((a, b) => b.totalCents - a.totalCents),
     [summary.byCategory],
   );
   const positiveSpendSum = useMemo(
     () => positiveSpendCategories.reduce((s, r) => s + r.totalCents, 0),
     [positiveSpendCategories],
+  );
+  const topCategoryRow = positiveSpendCategories[0] ?? null;
+
+  const purchaseStats = useMemo(() => {
+    let expenseCount = 0;
+    let grossExpenseCents = 0;
+    for (const tx of transactions) {
+      if (tx.status !== "logged" || !tx.txDate.startsWith(effectiveMonth)) {
+        continue;
+      }
+      if (scopedMember && tx.memberId !== scopedMember.id) continue;
+      if (tx.amountCents > 0) {
+        expenseCount += 1;
+        grossExpenseCents += tx.amountCents;
+      }
+    }
+    return {
+      expenseCount,
+      avgExpenseCents:
+        expenseCount > 0 ? Math.round(grossExpenseCents / expenseCount) : 0,
+    };
+  }, [transactions, effectiveMonth, scopedMember]);
+
+  const memberSegmentOptions = useMemo<ReadonlyArray<SegmentedOption>>(
+    () => [
+      { key: "all", label: "Everyone" },
+      ...members.map((m) => ({
+        key: m.id,
+        label: m.displayName,
+        dotColor: m.avatarColor,
+      })),
+    ],
+    [members],
   );
 
   const categoryDetail = useMemo(
@@ -231,6 +280,7 @@ export default function SummaryScreen() {
   );
 
   function openCategoryBreakdown(category: string) {
+    void Haptics.selectionAsync().catch(() => undefined);
     setDetailQuery("");
     setDetailCategory(category);
   }
@@ -316,48 +366,119 @@ export default function SummaryScreen() {
         Math.round((summary.totalCents / summary.totalBudgetCents) * 100),
       )
     : 0;
-  const overallFillColor = overallOver ? COLORS.dangerMark : COLORS.tint;
+  const heroIsCredit = summary.totalCents < 0;
+  const heroBarFraction = hasAnyBudget
+    ? Math.min(Math.max(overallPct, summary.totalCents > 0 ? 3 : 0), 100) / 100
+    : positiveSpendSum > 0
+      ? 1
+      : 0;
+  const compactSpendLabel = `${heroIsCredit ? "+" : ""}${formatCompactCents(Math.abs(summary.totalCents))}`;
+
+  const demoTagOpacity = scrollY.interpolate({
+    inputRange: [60, 110],
+    outputRange: [1, 0],
+    extrapolate: "clamp",
+  });
+  const headerChipOpacity = scrollY.interpolate({
+    inputRange: [80, 140],
+    outputRange: [0, 1],
+    extrapolate: "clamp",
+  });
+  const headerChipTranslateY = scrollY.interpolate({
+    inputRange: [80, 140],
+    outputRange: [6, 0],
+    extrapolate: "clamp",
+  });
+  const heroScale = scrollY.interpolate({
+    inputRange: [0, 140],
+    outputRange: [1, 0.975],
+    extrapolate: "clamp",
+  });
+  const heroTranslateY = scrollY.interpolate({
+    inputRange: [0, 140],
+    outputRange: [0, -6],
+    extrapolate: "clamp",
+  });
+  const heroOpacity = scrollY.interpolate({
+    inputRange: [0, 140],
+    outputRange: [1, 0.94],
+    extrapolate: "clamp",
+  });
+  const handleScroll = useMemo(
+    () =>
+      Animated.event(
+        [{ nativeEvent: { contentOffset: { y: scrollY } } }],
+        { useNativeDriver: true },
+      ),
+    [scrollY],
+  );
 
   return (
     <SafeAreaView style={styles.safe} edges={["top"]}>
       <View style={styles.topHeader}>
         <View style={styles.titleCluster}>
-          <Text style={styles.title}>Summary</Text>
-          {mode === "demo" ? (
-            <View style={styles.demoTag}>
-              <Text style={styles.demoTagText}>Demo</Text>
-            </View>
-          ) : null}
-        </View>
-        <Pressable
-          onPress={() => void handlePullSheets()}
-          disabled={pullingSheets}
-          hitSlop={4}
-          style={({ pressed }) => [
-            styles.syncPill,
-            pressed && styles.syncPillPressed,
-          ]}
-          accessibilityRole="button"
-          accessibilityLabel="Pull historical data from Google Sheets"
-        >
-          {pullingSheets ? (
-            <ActivityIndicator size="small" color={COLORS.primary} />
-          ) : (
-            <Ionicons
-              name="cloud-download-outline"
-              size={15}
-              color={COLORS.primaryText}
-            />
-          )}
-          <Text style={styles.syncPillText}>
-            {pullingSheets ? "Syncing…" : "Pull sheets"}
+          <Text style={styles.title} numberOfLines={1}>
+            Summary
           </Text>
-        </Pressable>
+          <View style={styles.headerBadgeSlot} pointerEvents="none">
+            {mode === "demo" ? (
+              <Animated.View
+                style={[styles.demoTag, { opacity: demoTagOpacity }]}
+              >
+                <Text style={styles.demoTagText}>Demo</Text>
+              </Animated.View>
+            ) : null}
+            <Animated.View
+              style={[
+                styles.headerChip,
+                mode === "demo" && styles.headerChipOverlay,
+                overallOver && styles.headerChipOver,
+                {
+                  opacity: headerChipOpacity,
+                  transform: reducedMotion
+                    ? []
+                    : [{ translateY: headerChipTranslateY }],
+                },
+              ]}
+            >
+              <Text style={styles.headerChipText} numberOfLines={1}>
+                {compactSpendLabel}
+              </Text>
+            </Animated.View>
+          </View>
+        </View>
+        <View style={styles.headerRight}>
+          <SpringPressable
+            onPress={() => void handlePullSheets()}
+            disabled={pullingSheets}
+            hitSlop={4}
+            scaleTo={0.94}
+            haptic="light"
+            contentStyle={styles.syncPill}
+            accessibilityRole="button"
+            accessibilityLabel="Pull historical data from Google Sheets"
+          >
+            {pullingSheets ? (
+              <ActivityIndicator size="small" color={COLORS.primary} />
+            ) : (
+              <Ionicons
+                name="cloud-download-outline"
+                size={15}
+                color={COLORS.primaryText}
+              />
+            )}
+            <Text style={styles.syncPillText}>
+              {pullingSheets ? "Syncing…" : "Pull sheets"}
+            </Text>
+          </SpringPressable>
+        </View>
       </View>
 
-      <ScrollView
+      <Animated.ScrollView
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}
+        onScroll={handleScroll}
+        scrollEventThrottle={16}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -400,65 +521,26 @@ export default function SummaryScreen() {
           horizontalPadding={0}
         />
 
-        <View style={styles.segmented} accessibilityRole="tablist">
-          <Pressable
-            onPress={() => setMemberScope("all")}
-            hitSlop={{ top: 3, bottom: 3 }}
-            style={[
-              styles.segBtn,
-              memberScope === "all" && styles.segBtnActive,
-            ]}
-            accessibilityRole="tab"
-            aria-selected={memberScope === "all"}
-            accessibilityState={{ selected: memberScope === "all" }}
-          >
-            <Text
-              style={[
-                styles.segText,
-                memberScope === "all" && styles.segTextActive,
-              ]}
-            >
-              Everyone
-            </Text>
-          </Pressable>
-          {members.map((m) => {
-            const active = memberScope === m.id;
-            return (
-              <Pressable
-                key={m.id}
-                onPress={() => setMemberScope(m.id)}
-                hitSlop={{ top: 3, bottom: 3 }}
-                style={[styles.segBtn, active && styles.segBtnActive]}
-                accessibilityRole="tab"
-                aria-selected={active}
-                accessibilityState={{ selected: active }}
-              >
-                <View style={styles.segInner}>
-                  <View
-                    style={[styles.segDot, { backgroundColor: m.avatarColor }]}
-                  />
-                  <Text
-                    style={[styles.segText, active && styles.segTextActive]}
-                  >
-                    {m.displayName}
-                  </Text>
-                </View>
-              </Pressable>
-            );
-          })}
-        </View>
+        <SlidingSegmentedControl
+          options={memberSegmentOptions}
+          selectedKey={memberScope}
+          onSelect={setMemberScope}
+          variant="light"
+        />
 
         {myUnsortedCount > 0 ? (
-          <Pressable
+          <SpringPressable
             onPress={() => {
               reopenTriageDeck();
               router.push("/(tabs)");
             }}
-            style={styles.pendingBanner}
+            scaleTo={0.985}
+            haptic="selection"
+            contentStyle={styles.pendingBanner}
             accessibilityRole="button"
           >
             <View style={styles.pendingLeft}>
-              <View style={styles.pendingDot} />
+              <PulsingDot color={COLORS.tint} size={8} />
               <Text style={styles.pendingText}>
                 Your {myUnsortedCount} pending transaction
                 {myUnsortedCount === 1 ? "" : "s"} to sort
@@ -469,126 +551,166 @@ export default function SummaryScreen() {
               size={15}
               color={COLORS.primaryText}
             />
-          </Pressable>
+          </SpringPressable>
         ) : null}
 
-        <View style={styles.heroCard}>
-          <View style={styles.heroTopRow}>
-            <Text style={styles.heroLabel}>
-              {scopedMember ? `${scopedMember.displayName}'s Spend` : "Household Spend"}
-            </Text>
-            {momDelta && prevMonthKey ? (
-              <View
-                style={[
-                  styles.deltaPill,
-                  momDelta.direction === "down"
-                    ? styles.deltaDown
-                    : momDelta.direction === "up"
-                      ? styles.deltaUp
-                      : styles.deltaFlat,
-                ]}
-              >
-                <Ionicons
-                  name={
-                    momDelta.direction === "down"
-                      ? "trending-down"
-                      : momDelta.direction === "up"
-                        ? "trending-up"
-                        : "remove"
-                  }
-                  size={12}
-                  color={
-                    momDelta.direction === "down"
-                      ? COLORS.success
-                      : momDelta.direction === "up"
-                        ? COLORS.danger
-                        : COLORS.inkSecondary
-                  }
-                />
-                <Text
-                  style={[
-                    styles.deltaText,
-                    momDelta.direction === "down"
-                      ? styles.heroUnder
-                      : momDelta.direction === "up"
-                        ? styles.heroOver
-                        : styles.deltaFlatText,
-                  ]}
-                >
-                  {momDelta.direction === "flat"
-                    ? `Same vs ${formatMonthShortLabel(prevMonthKey)}`
-                    : `${momDelta.percentChange}% vs ${formatMonthShortLabel(prevMonthKey)}`}
+        {/* OBSIDIAN HERO SPEND SLAB */}
+        <Animated.View
+          style={[
+            styles.obsidianShadowWrap,
+            !reducedMotion && {
+              opacity: heroOpacity,
+              transform: [{ translateY: heroTranslateY }, { scale: heroScale }],
+            },
+          ]}
+        >
+          <View style={styles.obsidianHeroCard}>
+            <View style={styles.obsidianHeroBody}>
+              <View style={styles.heroTopRow}>
+                <Text style={styles.obsidianHeroLabel}>
+                  {scopedMember
+                    ? `${scopedMember.displayName}'s Spend`
+                    : "Household Spend"}
                 </Text>
+                {momDelta && prevMonthKey ? (
+                  <View
+                    style={[
+                      styles.deltaPill,
+                      momDelta.direction === "down"
+                        ? styles.obsidianDeltaDown
+                        : momDelta.direction === "up"
+                          ? styles.obsidianDeltaUp
+                          : styles.obsidianDeltaFlat,
+                    ]}
+                  >
+                    <Ionicons
+                      name={
+                        momDelta.direction === "down"
+                          ? "trending-down"
+                          : momDelta.direction === "up"
+                            ? "trending-up"
+                            : "remove"
+                      }
+                      size={12}
+                      color={
+                        momDelta.direction === "down"
+                          ? COLORS.obsidianSuccess
+                          : momDelta.direction === "up"
+                            ? COLORS.obsidianDanger
+                            : COLORS.obsidianInkSecondary
+                      }
+                    />
+                    <Text
+                      style={[
+                        styles.deltaText,
+                        momDelta.direction === "down"
+                          ? styles.obsidianUnder
+                          : momDelta.direction === "up"
+                            ? styles.obsidianOver
+                            : styles.obsidianFlatText,
+                      ]}
+                    >
+                      {momDelta.direction === "flat"
+                        ? `Same vs ${formatMonthShortLabel(prevMonthKey)}`
+                        : `${momDelta.percentChange}% vs ${formatMonthShortLabel(prevMonthKey)}`}
+                    </Text>
+                  </View>
+                ) : null}
               </View>
-            ) : null}
-          </View>
 
-          <Text style={styles.heroValue}>
-            {(() => {
-              const parts = splitFormattedCurrency(
-                formatCents(summary.totalCents, household.currencyCode),
-              );
-              return (
-                <>
-                  {parts.whole}
-                  {parts.cents ? (
-                    <Text style={styles.heroCents}>{parts.cents}</Text>
+              <AnimatedCurrencyText
+                cents={Math.abs(summary.totalCents)}
+                currencyCode={household.currencyCode}
+                prefix={heroIsCredit ? "+" : ""}
+                style={[
+                  styles.obsidianHeroValue,
+                  heroIsCredit && styles.obsidianUnder,
+                ]}
+                centsStyle={[
+                  styles.obsidianHeroCents,
+                  heroIsCredit && styles.obsidianUnder,
+                ]}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.72}
+              />
+
+              <Text style={styles.obsidianHeroSub}>
+                {summary.transactionCount} transaction
+                {summary.transactionCount === 1 ? "" : "s"}
+                {summary.refundTotalCents < 0
+                  ? ` · ${formatCents(Math.abs(summary.refundTotalCents), household.currencyCode)} refunded`
+                  : ""}
+                {scopedUnsortedCount > 0
+                  ? ` · ${scopedUnsortedCount} pending`
+                  : ""}
+              </Text>
+
+              {hasAnyBudget || positiveSpendSum > 0 ? (
+                <AnimatedBar
+                  progress={heroBarFraction}
+                  height={10}
+                  borderRadius={5}
+                  trackColor={COLORS.obsidianTrack}
+                  fillColor={
+                    overallOver ? COLORS.obsidianDanger : COLORS.obsidianTint
+                  }
+                  style={styles.obsidianBarWrap}
+                >
+                  {positiveSpendSum > 0 ? (
+                    <View style={styles.obsidianSegRow}>
+                      {positiveSpendCategories.map((row) => {
+                        const vis = getCategoryVisual(row.category);
+                        return (
+                          <View
+                            key={row.category}
+                            style={[
+                              styles.obsidianSeg,
+                              {
+                                flexGrow: Math.max(row.totalCents, 1),
+                                backgroundColor: overallOver
+                                  ? COLORS.obsidianDanger
+                                  : vis.darkColor,
+                              },
+                            ]}
+                          />
+                        );
+                      })}
+                    </View>
                   ) : null}
-                </>
-              );
-            })()}
-          </Text>
-          <Text style={styles.heroSub}>
-            {summary.transactionCount} transaction
-            {summary.transactionCount === 1 ? "" : "s"}
-            {summary.refundTotalCents < 0
-              ? `, includes ${formatCents(Math.abs(summary.refundTotalCents), household.currencyCode)} refunded`
-              : ""}
-            {scopedUnsortedCount > 0 ? `, ${scopedUnsortedCount} pending` : ""}
-          </Text>
+                </AnimatedBar>
+              ) : null}
+            </View>
 
-          {hasAnyBudget ? (
-            <>
-              <View style={styles.heroTrack}>
-                <View
-                  style={[
-                    styles.heroFill,
-                    {
-                      width: `${Math.min(
-                        Math.max(overallPct, summary.totalCents > 0 ? 2 : 0),
-                        100,
-                      )}%`,
-                      backgroundColor: overallFillColor,
-                    },
-                  ]}
-                />
-              </View>
-
-              <View style={styles.heroStatsRow}>
+            {hasAnyBudget ? (
+              <View style={styles.obsidianStatsRow}>
                 <View style={styles.heroStat}>
-                  <Text style={styles.heroStatLabel}>Budget</Text>
-                  <Text style={styles.heroStatValue}>
+                  <Text style={styles.obsidianStatLabel}>Budget</Text>
+                  <Text style={styles.obsidianStatValue} numberOfLines={1}>
                     {formatCents(
                       summary.totalBudgetCents,
                       household.currencyCode,
                     )}
                   </Text>
                 </View>
-                <View style={styles.heroStatDivider} />
-                <View style={styles.heroStat}>
-                  <Text style={styles.heroStatLabel}>Used</Text>
-                  <Text style={styles.heroStatValue}>{overallPct}%</Text>
+                <View style={styles.obsidianStatDivider} />
+                <View style={styles.heroStatCenter}>
+                  <Text style={styles.obsidianStatLabel}>Used</Text>
+                  <Text style={styles.obsidianStatValue} numberOfLines={1}>
+                    {overallPct}%
+                  </Text>
                 </View>
-                <View style={styles.heroStatDivider} />
-                <View style={styles.heroStat}>
-                  <Text style={styles.heroStatLabel}>
+                <View style={styles.obsidianStatDivider} />
+                <View style={styles.heroStatRight}>
+                  <Text style={styles.obsidianStatLabel}>
                     {overallOver ? "Over" : "Left"}
                   </Text>
                   <Text
                     style={[
-                      styles.heroStatValue,
-                      overallOver ? styles.heroOver : styles.heroUnder,
+                      styles.obsidianStatValue,
+                      overallOver ? styles.obsidianOver : styles.obsidianUnder,
                     ]}
+                    numberOfLines={1}
                   >
                     {formatCents(
                       Math.abs(summary.leftToSpendCents),
@@ -597,9 +719,128 @@ export default function SummaryScreen() {
                   </Text>
                 </View>
               </View>
-            </>
-          ) : null}
-        </View>
+            ) : null}
+          </View>
+        </Animated.View>
+
+        {/* 2-UP QUICK HIGHLIGHT STRIP */}
+        {summary.transactionCount > 0 ? (
+          <View style={styles.highlightStrip}>
+            {topCategoryRow ? (
+              (() => {
+                const topVis = getCategoryVisual(topCategoryRow.category);
+                return (
+                  <SpringPressable
+                    onPress={() =>
+                      openCategoryBreakdown(topCategoryRow.category)
+                    }
+                    scaleTo={0.97}
+                    haptic="selection"
+                    style={styles.highlightSlot}
+                    contentStyle={styles.highlightTile}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Top category ${topVis.label}: ${formatCents(topCategoryRow.totalCents, household.currencyCode)}, ${topCategoryRow.percent}% of spend`}
+                  >
+                    <View style={styles.highlightTopRow}>
+                      <View
+                        style={[
+                          styles.highlightIcon,
+                          { backgroundColor: topVis.bg },
+                        ]}
+                      >
+                        <Ionicons
+                          name={topVis.icon}
+                          size={14}
+                          color={topVis.color}
+                        />
+                      </View>
+                      <Text style={styles.highlightLabel} numberOfLines={1}>
+                        Top category
+                      </Text>
+                      <Ionicons
+                        name="chevron-forward"
+                        size={13}
+                        color={COLORS.inkSubtle}
+                      />
+                    </View>
+                    <Text style={styles.highlightValue} numberOfLines={1}>
+                      {topVis.label}
+                    </Text>
+                    <Text style={styles.highlightSub} numberOfLines={1}>
+                      {formatCompactCents(topCategoryRow.totalCents)} ·{" "}
+                      {topCategoryRow.percent}% of spend
+                    </Text>
+                  </SpringPressable>
+                );
+              })()
+            ) : (
+              <View style={[styles.highlightSlot, styles.highlightTile]}>
+                <View style={styles.highlightTopRow}>
+                  <View
+                    style={[
+                      styles.highlightIcon,
+                      { backgroundColor: COLORS.successSoft },
+                    ]}
+                  >
+                    <Ionicons
+                      name="arrow-down-outline"
+                      size={14}
+                      color={COLORS.success}
+                    />
+                  </View>
+                  <Text style={styles.highlightLabel} numberOfLines={1}>
+                    Top category
+                  </Text>
+                </View>
+                <Text style={styles.highlightValue} numberOfLines={1}>
+                  Net credit
+                </Text>
+                <Text style={styles.highlightSub} numberOfLines={1}>
+                  Refunds exceeded spend
+                </Text>
+              </View>
+            )}
+
+            <View style={[styles.highlightSlot, styles.highlightTile]}>
+              <View style={styles.highlightTopRow}>
+                <View
+                  style={[
+                    styles.highlightIcon,
+                    { backgroundColor: COLORS.primarySoft },
+                  ]}
+                >
+                  <Ionicons
+                    name="receipt-outline"
+                    size={14}
+                    color={COLORS.primaryText}
+                  />
+                </View>
+                <Text style={styles.highlightLabel} numberOfLines={1}>
+                  Avg purchase
+                </Text>
+              </View>
+              <Text style={styles.highlightValue} numberOfLines={1}>
+                {purchaseStats.expenseCount > 0
+                  ? formatCents(
+                      purchaseStats.avgExpenseCents,
+                      household.currencyCode,
+                    )
+                  : "—"}
+              </Text>
+              <Text
+                style={[
+                  styles.highlightSub,
+                  summary.refundTotalCents < 0 && styles.highlightSubCredit,
+                ]}
+                numberOfLines={1}
+              >
+                {summary.refundTotalCents < 0
+                  ? `+${formatCompactCents(Math.abs(summary.refundTotalCents))} refunded`
+                  : `${purchaseStats.expenseCount} purchase${purchaseStats.expenseCount === 1 ? "" : "s"}`}
+              </Text>
+            </View>
+          </View>
+        ) : null}
 
         {trendPoints.length > 1 ? (
           <MonthlyTrendChart
@@ -664,21 +905,30 @@ export default function SummaryScreen() {
           </View>
 
           {positiveSpendSum > 0 ? (
-            <View style={styles.mixBar}>
-              {positiveSpendCategories.map((row) => {
-                const vis = getCategoryVisual(row.category);
-                const share = (row.totalCents / positiveSpendSum) * 100;
-                return (
-                  <View
-                    key={row.category}
-                    style={[
-                      styles.mixSeg,
-                      { flexGrow: Math.max(share, 1), backgroundColor: vis.color },
-                    ]}
-                  />
-                );
-              })}
-            </View>
+            <AnimatedBar
+              progress={1}
+              height={11}
+              borderRadius={5.5}
+              trackColor={COLORS.surfaceSubtle}
+            >
+              <View style={styles.mixSegRow}>
+                {positiveSpendCategories.map((row) => {
+                  const vis = getCategoryVisual(row.category);
+                  return (
+                    <View
+                      key={row.category}
+                      style={[
+                        styles.mixSeg,
+                        {
+                          flexGrow: Math.max(row.totalCents, 1),
+                          backgroundColor: vis.color,
+                        },
+                      ]}
+                    />
+                  );
+                })}
+              </View>
+            </AnimatedBar>
           ) : null}
 
           <View style={styles.catList}>
@@ -733,19 +983,13 @@ export default function SummaryScreen() {
                         ) : null}
                       </Text>
                     </View>
-                    <View style={styles.track}>
-                      {showBar ? (
-                        <View
-                          style={[
-                            styles.fill,
-                            {
-                              width: `${Math.max(barWidth, 2)}%`,
-                              backgroundColor: barColor,
-                            },
-                          ]}
-                        />
-                      ) : null}
-                    </View>
+                    <AnimatedBar
+                      progress={showBar ? Math.max(barWidth, 2) / 100 : 0}
+                      height={7}
+                      borderRadius={3.5}
+                      trackColor={COLORS.surfaceSubtle}
+                      fillColor={barColor}
+                    />
                     <View style={styles.catFoot}>
                       <Text style={styles.catFootMuted}>
                         {row.budgetCents > 0
@@ -804,7 +1048,10 @@ export default function SummaryScreen() {
                 return (
                   <Pressable
                     key={row.memberId}
-                    onPress={() => setMemberScope(row.memberId)}
+                    onPress={() => {
+                      void Haptics.selectionAsync().catch(() => undefined);
+                      setMemberScope(row.memberId);
+                    }}
                     style={({ pressed }) => [
                       styles.memberRow,
                       pressed && styles.catRowPressed,
@@ -850,22 +1097,18 @@ export default function SummaryScreen() {
                           )}
                         </Text>
                       </View>
-                      <View style={styles.track}>
-                        <View
-                          style={[
-                            styles.fill,
-                            {
-                              width: `${Math.min(
-                                Math.max(fillPct, row.totalCents > 0 ? 2 : 0),
-                                100,
-                              )}%`,
-                              backgroundColor: over
-                                ? COLORS.danger
-                                : row.avatarColor,
-                            },
-                          ]}
-                        />
-                      </View>
+                      <AnimatedBar
+                        progress={
+                          Math.min(
+                            Math.max(fillPct, row.totalCents > 0 ? 2 : 0),
+                            100,
+                          ) / 100
+                        }
+                        height={7}
+                        borderRadius={3.5}
+                        trackColor={COLORS.surfaceSubtle}
+                        fillColor={over ? COLORS.danger : row.avatarColor}
+                      />
                     </View>
                     <Ionicons
                       name="chevron-forward"
@@ -878,7 +1121,7 @@ export default function SummaryScreen() {
             )}
           </View>
         ) : null}
-      </ScrollView>
+      </Animated.ScrollView>
 
       {/* Category Breakdown Drill-Down Sheet */}
       <Modal
@@ -1045,23 +1288,22 @@ export default function SummaryScreen() {
 
                     {hasCap ? (
                       <>
-                        <View style={styles.heroTrack}>
-                          <View
-                            style={[
-                              styles.heroFill,
-                              {
-                                width: `${Math.min(
-                                  Math.max(
-                                    pct,
-                                    categoryDetail.totalCents > 0 ? 2 : 0,
-                                  ),
-                                  100,
-                                )}%`,
-                                backgroundColor: fillColor,
-                              },
-                            ]}
-                          />
-                        </View>
+                        <AnimatedBar
+                          progress={
+                            Math.min(
+                              Math.max(
+                                pct,
+                                categoryDetail.totalCents > 0 ? 2 : 0,
+                              ),
+                              100,
+                            ) / 100
+                          }
+                          height={9}
+                          borderRadius={4.5}
+                          trackColor={COLORS.surfaceSubtle}
+                          fillColor={fillColor}
+                          style={styles.detailHeroBarWrap}
+                        />
 
                         <View style={styles.heroStatsRow}>
                           <View style={styles.heroStat}>
@@ -1201,21 +1443,19 @@ export default function SummaryScreen() {
                               ) : null}
                             </Text>
                           </View>
-                          <View style={styles.track}>
-                            {fillPct > 0 ? (
-                              <View
-                                style={[
-                                  styles.fill,
-                                  {
-                                    width: `${Math.max(fillPct, 2)}%`,
-                                    backgroundColor: mRow.isOverBudget
-                                      ? COLORS.danger
-                                      : mRow.avatarColor,
-                                  },
-                                ]}
-                              />
-                            ) : null}
-                          </View>
+                          <AnimatedBar
+                            progress={
+                              fillPct > 0 ? Math.max(fillPct, 2) / 100 : 0
+                            }
+                            height={7}
+                            borderRadius={3.5}
+                            trackColor={COLORS.surfaceSubtle}
+                            fillColor={
+                              mRow.isOverBudget
+                                ? COLORS.danger
+                                : mRow.avatarColor
+                            }
+                          />
                           <View style={styles.catFoot}>
                             <Text style={styles.catFootMuted}>
                               {mRow.sharePercent > 0
@@ -1275,8 +1515,11 @@ export default function SummaryScreen() {
                       Showing your own entries ({activeMember?.displayName}).{" "}
                       {categoryDetail.otherMembersTxCount} item
                       {categoryDetail.otherMembersTxCount === 1 ? "" : "s"} from{" "}
-                      {categoryDetail.otherMemberNames.join(", ")} stay private
-                      and are reflected in the totals above.
+                      {categoryDetail.otherMemberNames.join(", ")}{" "}
+                      {categoryDetail.otherMembersTxCount === 1
+                        ? "stays private and is"
+                        : "stay private and are"}{" "}
+                      reflected in the totals above.
                     </Text>
                   ) : null}
 
@@ -1407,7 +1650,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: SPACING.lg,
     paddingTop: SPACING.xs + 2,
     paddingBottom: SPACING.xs,
-    gap: SPACING.md,
+    gap: SPACING.sm,
     maxWidth: 680,
     width: "100%",
     alignSelf: "center",
@@ -1417,24 +1660,63 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
-    flexShrink: 1,
+    flex: 1,
+    minWidth: 0,
   },
   title: {
     fontSize: 30,
     fontWeight: "700",
     color: COLORS.ink,
     letterSpacing: -0.7,
+    flexShrink: 1,
+  },
+  headerBadgeSlot: {
+    position: "relative",
+    justifyContent: "center",
+    minHeight: 26,
+    flexShrink: 0,
   },
   demoTag: {
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: RADIUS.pill,
     backgroundColor: COLORS.border,
+    alignSelf: "flex-start",
   },
   demoTagText: {
     fontSize: 11,
     fontWeight: "600",
     color: COLORS.inkSecondary,
+  },
+  headerRight: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    flexShrink: 0,
+  },
+  headerChip: {
+    backgroundColor: COLORS.obsidian,
+    paddingHorizontal: 10,
+    minHeight: 26,
+    borderRadius: RADIUS.pill,
+    justifyContent: "center",
+    alignItems: "center",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: COLORS.obsidianRimTop,
+  },
+  headerChipOverlay: {
+    position: "absolute",
+    left: 0,
+  },
+  headerChipOver: {
+    backgroundColor: COLORS.danger,
+  },
+  headerChipText: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: COLORS.obsidianInk,
+    fontVariant: ["tabular-nums"],
+    letterSpacing: -0.2,
   },
   syncPill: {
     flexDirection: "row",
@@ -1446,7 +1728,6 @@ const styles = StyleSheet.create({
     borderRadius: RADIUS.pill,
     ...SHADOWS.pill,
   },
-  syncPillPressed: { backgroundColor: COLORS.surfaceSubtle },
   syncPillText: {
     fontSize: 13,
     fontWeight: "600",
@@ -1469,36 +1750,6 @@ const styles = StyleSheet.create({
   toastText: { flex: 1, fontSize: 12, fontWeight: "700" },
   toastTextOk: { color: COLORS.primaryText },
   toastTextErr: { color: COLORS.danger },
-  segmented: {
-    flexDirection: "row",
-    backgroundColor: COLORS.surfaceSubtle,
-    borderRadius: RADIUS.md,
-    padding: 3,
-  },
-  segBtn: {
-    flex: 1,
-    minHeight: 38,
-    paddingVertical: 8,
-    alignItems: "center",
-    justifyContent: "center",
-    borderRadius: RADIUS.sm,
-  },
-  segBtnActive: {
-    backgroundColor: COLORS.surface,
-    ...SHADOWS.pill,
-  },
-  segInner: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-  },
-  segDot: {
-    width: 7,
-    height: 7,
-    borderRadius: 3.5,
-  },
-  segText: { fontSize: 13, fontWeight: "600", color: COLORS.inkMuted },
-  segTextActive: { color: COLORS.ink, fontWeight: "700" },
   pendingBanner: {
     flexDirection: "row",
     alignItems: "center",
@@ -1514,20 +1765,166 @@ const styles = StyleSheet.create({
   pendingLeft: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 9,
+    gap: 10,
     flex: 1,
-  },
-  pendingDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: COLORS.tint,
   },
   pendingText: {
     fontSize: 14,
     fontWeight: "500",
     color: COLORS.inkPrimary,
     flex: 1,
+  },
+  // Obsidian Flagship Spend Card (matte anodized surface)
+  obsidianShadowWrap: {
+    borderRadius: RADIUS.hero,
+    ...SHADOWS.obsidian,
+  },
+  obsidianHeroCard: {
+    backgroundColor: COLORS.obsidian,
+    borderRadius: RADIUS.hero,
+    borderWidth: 1,
+    borderColor: COLORS.obsidianRim,
+    borderTopColor: COLORS.obsidianRimTop,
+    overflow: "hidden",
+  },
+  obsidianHeroBody: {
+    paddingHorizontal: 20,
+    paddingTop: 18,
+    paddingBottom: 15,
+    gap: 6,
+  },
+  obsidianHeroLabel: {
+    fontSize: 14,
+    fontWeight: "500",
+    color: COLORS.obsidianInkMuted,
+  },
+  obsidianDeltaDown: { backgroundColor: COLORS.obsidianSuccessSoft },
+  obsidianDeltaUp: { backgroundColor: COLORS.obsidianDangerSoft },
+  obsidianDeltaFlat: { backgroundColor: COLORS.obsidianPillTrack },
+  obsidianUnder: { color: COLORS.obsidianSuccess },
+  obsidianOver: { color: COLORS.obsidianDanger },
+  obsidianFlatText: { color: COLORS.obsidianInkSecondary },
+  obsidianHeroValue: {
+    fontSize: 50,
+    lineHeight: 56,
+    fontWeight: "700",
+    color: COLORS.obsidianInk,
+    letterSpacing: -1.9,
+    fontVariant: ["tabular-nums"],
+    marginTop: 4,
+  },
+  obsidianHeroCents: {
+    fontSize: 27,
+    fontWeight: "500",
+    color: COLORS.obsidianInkMuted,
+    letterSpacing: -0.45,
+  },
+  obsidianHeroSub: {
+    fontSize: 13,
+    color: COLORS.obsidianInkMuted,
+    fontVariant: ["tabular-nums"],
+  },
+  obsidianBarWrap: {
+    marginTop: SPACING.md,
+  },
+  obsidianSegRow: {
+    flex: 1,
+    flexDirection: "row",
+    height: 10,
+    gap: 2,
+  },
+  obsidianSeg: {
+    height: 10,
+  },
+  obsidianStatsRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: COLORS.obsidianRaised,
+    paddingHorizontal: 20,
+    paddingVertical: 12,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: COLORS.obsidianDivider,
+  },
+  obsidianStatDivider: {
+    width: StyleSheet.hairlineWidth,
+    height: 28,
+    backgroundColor: COLORS.obsidianDivider,
+    marginHorizontal: SPACING.sm,
+  },
+  obsidianStatLabel: {
+    fontSize: 11.5,
+    fontWeight: "500",
+    color: COLORS.obsidianInkMuted,
+  },
+  obsidianStatValue: {
+    fontSize: 15,
+    fontWeight: "600",
+    color: COLORS.obsidianInk,
+    fontVariant: ["tabular-nums"],
+  },
+  heroStatCenter: {
+    flex: 1,
+    alignItems: "center",
+    gap: 2,
+  },
+  heroStatRight: {
+    flex: 1,
+    alignItems: "flex-end",
+    gap: 2,
+  },
+  // 2-up Quick Highlight Strip
+  highlightStrip: {
+    flexDirection: "row",
+    gap: 10,
+  },
+  highlightSlot: {
+    flex: 1,
+    minWidth: 0,
+  },
+  highlightTile: {
+    backgroundColor: COLORS.surface,
+    borderRadius: RADIUS.lg,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    gap: 5,
+    ...SHADOWS.card,
+  },
+  highlightTopRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+  },
+  highlightIcon: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    alignItems: "center",
+    justifyContent: "center",
+    flexShrink: 0,
+  },
+  highlightLabel: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: "500",
+    color: COLORS.inkMuted,
+  },
+  highlightValue: {
+    fontSize: 16.5,
+    fontWeight: "700",
+    color: COLORS.ink,
+    letterSpacing: -0.3,
+    fontVariant: ["tabular-nums"],
+    marginTop: 1,
+  },
+  highlightSub: {
+    fontSize: 12,
+    fontWeight: "500",
+    color: COLORS.inkMuted,
+    fontVariant: ["tabular-nums"],
+  },
+  highlightSubCredit: {
+    color: COLORS.success,
+    fontWeight: "600",
   },
   heroCard: {
     backgroundColor: COLORS.surface,
@@ -1580,16 +1977,8 @@ const styles = StyleSheet.create({
     letterSpacing: -0.4,
   },
   heroSub: { fontSize: 13, color: COLORS.inkMuted },
-  heroTrack: {
-    height: 7,
-    borderRadius: 3.5,
-    backgroundColor: COLORS.surfaceSubtle,
-    overflow: "hidden",
+  detailHeroBarWrap: {
     marginTop: SPACING.md,
-  },
-  heroFill: {
-    height: 7,
-    borderRadius: 3.5,
   },
   heroStatsRow: {
     flexDirection: "row",
@@ -1683,17 +2072,14 @@ const styles = StyleSheet.create({
     fontWeight: "600",
     color: COLORS.primaryText,
   },
-  mixBar: {
+  mixSegRow: {
+    flex: 1,
     flexDirection: "row",
-    height: 9,
-    borderRadius: 4.5,
-    overflow: "hidden",
+    height: 11,
     gap: 2,
-    backgroundColor: COLORS.surfaceSubtle,
   },
   mixSeg: {
-    height: 9,
-    borderRadius: 2,
+    height: 11,
   },
   catList: {
     marginTop: 2,
@@ -1741,16 +2127,6 @@ const styles = StyleSheet.create({
   barBudgetCap: {
     fontWeight: "500",
     color: COLORS.inkMuted,
-  },
-  track: {
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: COLORS.surfaceSubtle,
-    overflow: "hidden",
-  },
-  fill: {
-    height: 6,
-    borderRadius: 3,
   },
   catFoot: {
     flexDirection: "row",

@@ -41,6 +41,21 @@ colors:
   category-personal-care: "#066788"
   category-personal-care-soft: "#E8F6FC"
   category-uncategorised: "#545458"
+  obsidian: "#111214"
+  obsidian-raised: "#18191D"
+  obsidian-rim: "rgba(255, 255, 255, 0.09)"
+  obsidian-rim-top: "rgba(255, 255, 255, 0.19)"
+  obsidian-divider: "rgba(255, 255, 255, 0.11)"
+  obsidian-track: "rgba(255, 255, 255, 0.14)"
+  obsidian-pill-track: "rgba(255, 255, 255, 0.11)"
+  obsidian-ink: "#FFFFFF"
+  obsidian-ink-secondary: "#D1D1D8"
+  obsidian-ink-muted: "#A8A8B2"
+  obsidian-success: "#7AE596"
+  obsidian-success-soft: "rgba(48, 209, 88, 0.19)"
+  obsidian-danger: "#FF8A82"
+  obsidian-danger-soft: "rgba(255, 69, 58, 0.22)"
+  obsidian-tint: "#0A84FF"
   modal-scrim: "rgba(0, 0, 0, 0.36)"
   tab-bar-ios: "rgba(255, 255, 255, 0.94)"
 typography:
@@ -52,15 +67,17 @@ typography:
     fontFeature: "\"tnum\" 1"
   display-summary:
     fontFamily: "-apple-system, BlinkMacSystemFont, \"SF Pro Display\", \"SF Pro Text\", system-ui, sans-serif"
-    fontSize: "40px"
+    fontSize: "50px"
     fontWeight: 700
-    letterSpacing: "-1.4px"
+    lineHeight: "56px"
+    letterSpacing: "-1.9px"
     fontFeature: "\"tnum\" 1"
   display-balance:
     fontFamily: "-apple-system, BlinkMacSystemFont, \"SF Pro Display\", \"SF Pro Text\", system-ui, sans-serif"
-    fontSize: "36px"
+    fontSize: "48px"
     fontWeight: 700
-    letterSpacing: "-1.3px"
+    lineHeight: "54px"
+    letterSpacing: "-1.8px"
     fontFeature: "\"tnum\" 1"
   headline:
     fontFamily: "-apple-system, BlinkMacSystemFont, \"SF Pro Display\", \"SF Pro Text\", system-ui, sans-serif"
@@ -117,6 +134,7 @@ rounded:
   lg: "16px"
   xl: "20px"
   card: "22px"
+  hero: "26px"
   pill: "999px"
 spacing:
   xxs: "2px"
@@ -191,10 +209,10 @@ components:
     padding: "10px 13px"
     height: "44px"
   card-hero:
-    backgroundColor: "{colors.elevated-surface}"
-    textColor: "{colors.ink-black}"
-    rounded: "{rounded.card}"
-    padding: "14px 18px"
+    backgroundColor: "{colors.obsidian}"
+    textColor: "{colors.obsidian-ink}"
+    rounded: "{rounded.hero}"
+    padding: "16px 20px"
   card-grouped:
     backgroundColor: "{colors.elevated-surface}"
     textColor: "{colors.ink-primary}"
@@ -281,6 +299,15 @@ An achromatic iOS neutral shell paired with one calibrated system-blue interacti
 - **Modal Backdrop Scrim** (`modal-scrim`, `rgba(0, 0, 0, 0.36)` — `COLORS.scrim`): Full-screen overlay behind centered fade dialogs (`MonthStrip` calendar picker, Savings Goal modal, Category Budget Cap modal).
 - **iOS Translucent Tab Bar** (`tab-bar-ios`, `rgba(255, 255, 255, 0.94)`): Native iOS bottom tab bar background surface (falls back to solid `#FFFFFF` on non-iOS platforms).
 
+### Inverted Obsidian Hero Surfaces (Apple Card Flagship Slabs)
+Used **exclusively** for the single primary hero slab at the top of `Home` (`Available Balance`) and `Summary` (`Household Spend`), compact scroll-in header chips, and the active value pill above `MonthlyTrendChart`. Lower inset cards, Triage Deck, `RecentTransactionsCard`, and `Settings` remain crisp `#FFFFFF` on `#F2F2F7`.
+
+- **Matte Obsidian Body** (`obsidian`, `#111214`): Flagship card surface paired with `obsidian-rim` (`rgba(255, 255, 255, 0.09)`), subtle overhead bevel `obsidian-rim-top` (`rgba(255, 255, 255, 0.19)`), and `SHADOWS.obsidian`.
+- **Stepped Telemetry Deck** (`obsidian-raised`, `#18191D`): Edge-to-edge lower 3-column readout band (`Budget | Spent | Sheet` on `Home`; `Budget | Used | Left/Over` on `Summary`) separated by `obsidian-divider` (`rgba(255, 255, 255, 0.11)`).
+- **Obsidian Tracks & Pill Wells:** `obsidian-track` (`rgba(255, 255, 255, 0.14)`) for `10pt` multi-segment capacity bars; `obsidian-pill-track` (`rgba(255, 255, 255, 0.11)`) for the frosted compact `You | All` segmented control.
+- **Obsidian Inks (WCAG AA/AAA verified on `#111214`):** `obsidian-ink` (`#FFFFFF`, `18.7:1`), `obsidian-ink-secondary` (`#D1D1D8`, `12.4:1`), `obsidian-ink-muted` (`#A8A8B2`, `8.0:1`).
+- **Obsidian Statuses:** `obsidian-success` (`#7AE596`) on `obsidian-success-soft` (`rgba(48, 209, 88, 0.19)`, `9.8:1`); `obsidian-danger` (`#FF8A82`) on `obsidian-danger-soft` (`rgba(255, 69, 58, 0.22)`, `6.8:1`); `obsidian-tint` (`#0A84FF`) for non-text dark graphic fallback fills.
+
 ### Semantic Status
 - **Accessible Crimson** (`danger`, `#C41E24`): Over-budget numerals, upward month-over-month delta text, error alerts, failed sync text, ignore swipe stamp, destructive Sign Out / Delete labels, and the `Home` tab bar unread badge (`5.90:1` on `#FFFFFF`; `5.18:1` on `#FEECEE`).
 - **iOS Signal Red** (`danger-mark`, `#FF3B30`): Non-text graphical warning indicators — over-budget capacity/hero/category bar fills, selected over-budget trend bar, and the `6pt` failed-sync dot in `RecentTransactionsCard` (`3.55:1` on `#FFFFFF`).
@@ -293,16 +320,18 @@ An achromatic iOS neutral shell paired with one calibrated system-blue interacti
 ### Semantic Categories
 Mapped 1:1 to the eight canonical uppercase Google Sheets `SUMIF` keys in `apps/mobile/src/lib/categories.ts` (rendered in friendly Title Case in UI copy; fallback unknown category uses `pricetag-outline`, `#0066D6` on `#EBF3FF`).
 
-| Sheet Key | UI Label (`shortLabel`) | Ionicons Glyph | Foreground Token | Soft Background | Paired Contrast |
-|---|---|---|---|---|---|
-| `GROCERIES` | Groceries (`Groceries`) | `basket-outline` | `category-groceries` (`#1B6E30`) | `success-soft` (`#EAF7ED`) | `5.73:1` |
-| `DINING OUT` | Dining Out (`Dining`) | `restaurant-outline` | `category-dining` (`#9E4F00`) | `warning-soft` (`#FFF4E5`) | `5.41:1` |
-| `SHOPPING` | Shopping (`Shopping`) | `bag-handle-outline` | `category-shopping` (`#B81845`) | `category-shopping-soft` (`#FFEBF0`) | `5.65:1` |
-| `TRAVEL` | Travel (`Travel`) | `airplane-outline` | `category-travel` (`#005EC4`) | `primary-soft` (`#EBF3FF`) | `5.53:1` |
-| `AUTO` | Auto (`Auto`) | `car-outline` | `category-auto` (`#423EB5`) | `category-auto-soft` (`#EFEFFD`) | `7.12:1` |
-| `ENTERTAINMENT` | Entertainment (`Fun`) | `film-outline` | `category-entertainment` (`#7C369E`) | `category-entertainment-soft` (`#F5ECFC`) | `6.35:1` |
-| `PERSONAL CARE` | Personal Care (`Care`) | `sparkles-outline` | `category-personal-care` (`#066788`) | `category-personal-care-soft` (`#E8F6FC`) | `5.76:1` |
-| `UNCATEGORISED` | Uncategorised (`Other`) | `ellipsis-horizontal-circle-outline` | `category-uncategorised` (`#545458`) | `surface-subtle` (`#EEEEF0`) | `6.51:1` |
+| Sheet Key | UI Label (`shortLabel`) | Ionicons Glyph | Foreground Token | Soft Background | Obsidian Bar (`darkColor`) | Paired Contrast |
+|---|---|---|---|---|---|---|
+| `GROCERIES` | Groceries (`Groceries`) | `basket-outline` | `category-groceries` (`#1B6E30`) | `success-soft` (`#EAF7ED`) | `#30D158` | `5.73:1` |
+| `DINING OUT` | Dining Out (`Dining`) | `restaurant-outline` | `category-dining` (`#9E4F00`) | `warning-soft` (`#FFF4E5`) | `#FF9F0A` | `5.41:1` |
+| `SHOPPING` | Shopping (`Shopping`) | `bag-handle-outline` | `category-shopping` (`#B81845`) | `category-shopping-soft` (`#FFEBF0`) | `#FF375F` | `5.65:1` |
+| `TRAVEL` | Travel (`Travel`) | `airplane-outline` | `category-travel` (`#005EC4`) | `primary-soft` (`#EBF3FF`) | `#0A84FF` | `5.53:1` |
+| `AUTO` | Auto (`Auto`) | `car-outline` | `category-auto` (`#423EB5`) | `category-auto-soft` (`#EFEFFD`) | `#5E5CE6` | `7.12:1` |
+| `ENTERTAINMENT` | Entertainment (`Fun`) | `film-outline` | `category-entertainment` (`#7C369E`) | `category-entertainment-soft` (`#F5ECFC`) | `#BF5AF2` | `6.35:1` |
+| `PERSONAL CARE` | Personal Care (`Care`) | `sparkles-outline` | `category-personal-care` (`#066788`) | `category-personal-care-soft` (`#E8F6FC`) | `#64D2FF` | `5.76:1` |
+| `UNCATEGORISED` | Uncategorised (`Other`) | `ellipsis-horizontal-circle-outline` | `category-uncategorised` (`#545458`) | `surface-subtle` (`#EEEEF0`) | `#98989D` | `6.51:1` |
+
+*Note on `darkColor`:* Vivid Apple HIG dark-mode hues are restricted strictly to non-text multi-segment bar blocks inside `#111214` obsidian hero cards (fallback `#0A84FF`); light white cards always use AA-verified `color`/`bg`.
 
 *Note on member avatars:* In Demo Mode (`repository.ts`), the two synthetic member avatars reuse `#1B6E30` (`category-groceries`) and `#0066D6` (`primary`) with white initials.
 
@@ -323,8 +352,8 @@ Mapped 1:1 to the eight canonical uppercase Google Sheets `SUMIF` keys in `apps/
 
 ### Hierarchy
 - **Display — Triage Hero** (`display`, weight `700`, `46pt`, tracking `-1.5pt`, `tabular-nums`): Primary transaction amount on the front triage card (`adjustsFontSizeToFit`, steps down to `38pt` / `-1.1pt` when formatted string exceeds 8 characters).
-- **Display — Summary Hero** (`display-summary`, weight `700`, `40pt`, tracking `-1.4pt`, `tabular-nums`): Household or member total spend on the `Summary` tab; fractional `.00` cents render at `24pt`, weight `500`, tracking `-0.4pt`, in `#636366`.
-- **Display — Balance Hero** (`display-balance`, weight `700`, `36pt`, tracking `-1.3pt`, `tabular-nums`): `Available Balance` / `Over Monthly Budget` / `Monthly Spend` on `Home`; fractional `.00` cents render at `22pt`, weight `500`, tracking `-0.35pt`, in `#636366`.
+- **Display — Summary Hero** (`display-summary`, weight `700`, `50pt`, line-height `56pt`, tracking `-1.9pt` / `-0.038em`, `tabular-nums`): Household or member total spend on the `Summary` obsidian hero slab (`#FFFFFF`); fractional `.00` cents render at `27pt`, weight `500`, tracking `-0.45pt`, in `#A8A8B2` (or `#7AE596` on net credit). White detail hero inside the Category Breakdown modal keeps `40pt` / `24pt` in `#000000` / `#636366`.
+- **Display — Balance Hero** (`display-balance`, weight `700`, `48pt`, line-height `54pt`, tracking `-1.8pt` / `-0.0375em`, `tabular-nums`): `Available Balance` / `Over Monthly Budget` / `Monthly Spend` on the `Home` obsidian hero slab (`#FFFFFF`, or `#FF8A82` when over budget); fractional `.00` cents render at `26pt`, weight `500`, tracking `-0.4pt`, in `#A8A8B2`.
 - **Headline — Large Title** (`headline`, weight `700`, `30pt`, tracking `-0.7pt`): Top-level navigation title on `Home` (member display name), `Summary`, and `Settings`.
 - **Title — Triage Merchant** (`title-merchant`, weight `600`, `21pt`, line-height `26pt`, tracking `-0.35pt`): Centered merchant name inside the launch triage card (max 2 lines); completion state title uses `22pt`, weight `700`, tracking `-0.4pt`.
 - **Title — Section** (`title-section`, weight `700`, `20pt`, tracking `-0.4pt`): Triage top bar `Sort (1 of N)` (`tabular-nums`) and Home `Categories` heading. `Recent Transactions` uses `19pt`, weight `700`, tracking `-0.35pt`.
@@ -338,7 +367,7 @@ Mapped 1:1 to the eight canonical uppercase Google Sheets `SUMIF` keys in `apps/
 ### Named Rules
 **The Tabular Currency Rule.** Every numeric display — currency amounts, timestamps, percentages, progress fractions, transaction counts, and chart axis ticks — must enable `fontVariant: ["tabular-nums"]` so columns align vertically and triage counters never jitter during rapid sorting.
 
-**The Split-Cents Hierarchy Rule.** Hero monthly totals on `Home` (`36pt` / `22pt`) and `Summary` (`40pt` / `24pt`) split whole dollars from `.xx` cents via `splitFormattedCurrency`, softening cents to weight `500` in `#636366` (or `#C41E24` when over budget) so the eye reads magnitude first. Triage single-purchase amounts stay uniform (`46pt` bold) for instant exact-receipt verification.
+**The Split-Cents Hierarchy Rule.** Hero monthly totals on `Home` (`48pt` / `26pt`) and `Summary` (`50pt` / `27pt`) split whole dollars from `.xx` cents via `splitFormattedCurrency`, softening cents to weight `500` in `#A8A8B2` on `#111214` (or `#636366` on white modal cards) so the eye reads magnitude first. Tracking never tightens beyond `-0.04em`. Triage single-purchase amounts stay uniform (`46pt` bold) for instant exact-receipt verification.
 
 ## Layout
 
@@ -371,14 +400,15 @@ A **hybrid tonal-layering and whisper-shadow system** modeled on iOS inset-group
 Defined in `apps/mobile/src/theme.ts` (`SHADOWS`, black `#000000` shadow color across all tiers):
 
 - **Card (`SHADOWS.card`)** — CSS equivalent `0 2px 12px rgba(0, 0, 0, 0.05)` (iOS: `offset (0, 2)`, `radius 12`, `opacity 0.05`; Android: `elevation 2`; default/web: `offset (0, 3)`, `radius 14`, `opacity 0.05`). Used on all primary cards (`balanceCard`, `overviewModule`, `RecentTransactionsCard`, `catGroupCard`, `heroCard`, `MonthlyTrendChart`, `Settings` cards, pending banners, triage `frontCard`, completion `doneCard`). `frontCard` adds a `hairlineWidth` stroke of `rgba(0, 0, 0, 0.06)` to keep its edge crisp over peeking back cards.
-- **Elevated (`SHADOWS.elevated`)** — CSS equivalent `0 6px 20px rgba(0, 0, 0, 0.08)` (iOS & web: `offset (0, 6)`, `radius 20`, `opacity 0.08`; Android: `elevation 4`). Used strictly on centered modal dialogs floating above `modal-scrim` (`MonthStrip` picker, Savings Goal editor, Category Budget Cap dialog).
+- **Elevated (`SHADOWS.elevated`)** — CSS equivalent `0 6px 20px rgba(0, 0, 0, 0.08)` (iOS & web: `offset (0, 6)`, `radius 20`, `opacity 0.08`; Android: `elevation 4`). Used strictly on centered modal dialogs floating above `modal-scrim` (`MonthStrip` picker).
+- **Obsidian (`SHADOWS.obsidian`)** — CSS equivalent `0 12px 28px rgba(0, 0, 0, 0.18)` (iOS: `offset (0, 10)`, `radius 24`, `opacity 0.20`; Android: `elevation 8`; default/web: `offset (0, 12)`, `radius 28`, `opacity 0.18`). Applied exclusively to an outer non-clipping wrapper around the `Home` and `Summary` matte `#111214` flagship hero slabs so soft elevation never clips on iOS.
 - **Dock (`SHADOWS.dock`)** — CSS equivalent `0 2px 10px rgba(0, 0, 0, 0.07)` (iOS: `offset (0, 2)`, `radius 10`, `opacity 0.07`; Android: `elevation 2`; web: `opacity 0.065`). Used on the `56pt` circular triage action dock buttons.
 - **Pill (`SHADOWS.pill`)** — CSS equivalent `0 1px 3px rgba(0, 0, 0, 0.06)` (iOS: `offset (0, 1)`, `radius 3`, `opacity 0.06`; Android: `elevation 1`; web: `radius 4`). Used on compact floating controls: active segmented thumbs, triage 4×2 category chips, header action circles, `MonthStrip` stepper buttons and selector pill, `Pull sheets` header pill, and active calendar month tiles.
 
 **Deck Stacking Depth (`TriageDeckScreen`):** Up to three pending cards compose the launch stack inside `cardStage` (`356pt` tall; front card insets `bottom: 28pt` to reveal peeking layers). The second card scales horizontally only (`scaleX: 0.935 -> 1`) so its `translateY` (`14pt -> 0`) produces a crisp `14pt` bottom peek, interpolating smoothly with `opacity` (`0.82 -> 1`) as the front card drags across `±0.65 × screenW`. A third card peeks below (`left/right: 22pt`, `top: 26pt`, `bottom: 2pt`) when `pendingItems.length >= 3`.
 
 ### Named Rules
-**The Whisper Elevation Rule.** Shadow opacity never exceeds `0.08`. Rest state relies on luminance contrast (`#FFFFFF` over `#F2F2F7`) paired with diffuse ambient blur; hard offset shadows are forbidden.
+**The Whisper Elevation Rule.** Light white cards keep shadow opacity `<= 0.08`. Only the single flagship `#111214` obsidian hero slab per tab uses `SHADOWS.obsidian` (`opacity: 0.18–0.20`, wide diffuse offset blur); hard offset shadows and zero-offset neon halos are forbidden.
 
 **The Tonal Separation Rule.** Inside an elevated card, differentiate secondary docked zones (like the Savings Goal footer in `#FAFAFC` or segmented tracks in `#EEEEF0`) with a subtle tonal step and a hairline `#E5E5EA` divider instead of nesting shadowed cards inside cards.
 
@@ -419,11 +449,21 @@ Tactile, crisp, and restrained — every control exposes clear pressed feedback 
 - **MoM Delta & Mode Pills:** Month-over-month trend pills (`padding: 4pt 9pt`, `999pt` radius, `12pt` trend icon + `11.5pt` `tabular-nums` label) map down → green wash, up → red wash, flat → `#EEEEF0`. `Demo`/`Live` pills use `#E5E5EA` with `#48484A` text (`11–11.5pt`, `600`).
 
 ### Cards / Containers
-- **Compact Balance Card (`Home`, `card-hero`):** `#FFFFFF`, `22pt` radius, `padding: 14pt 18pt`, `SHADOWS.card`, `gap: 6pt`. Top row pairs `Available Balance` (or `Over Monthly Budget` / `Monthly Spend`) left with the compact `You` / `All` segmented toggle right (`#EEEEF0` track, `9pt` radius, `2pt` pad, `7pt` white active thumb). Middle row displays split-cents `36pt`/`22pt` balance (`#C41E24` when over) alongside optional MoM delta pill. Below sits the `7pt` multi-segment spending capacity bar (`#EEEEF0` track, proportional `flexGrow` category-colored segments separated by `1.5pt` gaps, turning `#FF3B30` when over budget). Bottom 3-column metrics strip separated by a hairline `#E5E5EA` top border shows `Budget`, `Spent`, and right-aligned `Sheet` tab label (`{Mmm}{YY} {code}`).
-- **Summary Hero Card (`Summary`, `card-hero`):** `#FFFFFF`, `22pt` radius, `padding: 20pt`, `SHADOWS.card`. Displays `Household Spend` (or `{Name}'s Spend`) + MoM pill, `40pt`/`24pt` split-cents total, subtitle with count/refunds/pending summary, `7pt` single-color progress fill (`#007AFF`, or `#FF3B30` over cap), and a 3-column stat bar (`Budget` | `Used` | `Left`/`Over`) divided by `28pt`-tall hairline vertical rules.
-- **Unified Monthly Spending Donut + Docked Savings Goal (`Home`):** Single `20pt`-radius white `overviewModule` (`overflow: "hidden"`, `SHADOWS.card`). Upper section (`padding: 13pt 18pt 11pt`) pairs `Monthly Spending` + transaction count and a `Trends >` link above a horizontal row: `104pt` `DonutChart` (`14pt` stroke) left + up to 3 tap-to-inspect top category legend rows right (`minHeight: 44pt`, `8pt` dot, label, `%`, compact amount) plus `+{n} more categories` note. Lower docked `Pressable` footer (`card-goal-dock`, `#FAFAFC`, hairline `#E5E5EA` top border, `padding: 10pt 18pt`) holds goal name, percentage (`#0066D6`, or `#1B7A34` at 100%) + chevron, `6pt` capsule bar (`#E5E5EA` track, `#007AFF` or `#30B050` fill), and `saved` vs `left of target` footer row.
-- **Inset-Grouped `Categories` List (`Home`):** External section header (`20pt` bold `Categories` left, `All (N)` link right) above a `20pt`-radius white container (`SHADOWS.card`). Rows (`minHeight: 56pt`, `padding: 11pt 15pt`, `gap: 12pt`) hold a `36pt` soft-tinted circular icon, category name + count pill over a `4pt` bar (turns `#FF3B30` at `>= 85%` or over budget), right-aligned exact amount + `of $cap` or `%`, and `#8E8E93` disclosure chevron. Separated by `63pt` inset hairline dividers.
-- **Summary `Category Breakdown` & `Household Split`:** `20pt`-radius white sections (`padding: 16pt`). `Category Breakdown` opens with a `9pt` full-width multi-segment mix bar (`gap: 2pt`) followed by tap-to-edit rows (`36pt` icon, `6pt` budget progress bar turning `#9A5100` at `>= 85%` and `#C41E24` over budget, `% of cap` & `left`/`Over` footer). `Household Split` shows `34pt` member initial avatars with member-colored progress tracks.
+- **Obsidian Balance Slab (`Home`, `card-hero`):** Matte anodized `#111214`, `26pt` (`RADIUS.hero`) radius, `1pt` `obsidian-rim` border with `obsidian-rim-top` overhead highlight, outer `SHADOWS.obsidian`. Upper body (`padding: 15pt 20pt 14pt`) holds `Available Balance` (or `Over Monthly Budget` / `Monthly Spend`) left, equal-width `SlidingSegmentedControl` (`You | All`, `variant="obsidian"`, `compact`, spring thumb `translateX`) right, `48pt`/`26pt` `AnimatedCurrencyText` rolling integer-cent figure, MoM delta pill + `% used` meta row, and `10pt` `AnimatedBar` with vivid `darkColor` multi-segment category blocks. Stepped `#18191D` bottom deck (`padding: 11pt 20pt`, top hairline) displays `Budget` (left) | `Spent` (centered) | `Sheet` tab label (right). On scroll (`80–140pt`), hero gently recedes (`scale 1→0.975`, `translateY 0→-6`, `opacity 1→0.94`) while a compact obsidian balance chip cross-fades into the shared header badge slot.
+- **Obsidian Spend Slab & 2-Up Highlights (`Summary`, `card-hero`):** Same matte anodized `#111214` / `#18191D` architecture at `26pt` radius with `50pt`/`27pt` `AnimatedCurrencyText`, MoM pill, subtitle count/refund/pending summary, `10pt` multi-segment `darkColor` `AnimatedBar`, and `Budget` | `Used` (centered) | `Left`/`Over` deck. Immediately followed (when `transactionCount > 0`) by a crisp white 2-up highlight strip (`RADIUS.lg`, `gap: 10pt`): tappable `Top category` tile (opens its Category Breakdown `pageSheet`) paired with `Avg purchase` tile (exact integer-cent gross average + refunded callout).
+- **Unified Monthly Spending Donut + Docked Savings Goal (`Home`):** Single `20pt`-radius white `overviewModule` (`overflow: "hidden"`, `SHADOWS.card`). Upper section (`padding: 12pt 18pt 9pt`) pairs `Monthly Spending` + count and `Trends >` link (swaps to `View >` pill when a slice is focused) above a `124pt` `DonutChart` (`16pt` stroke) left + up to 4 interactive category legend rows right (`minHeight: 33pt` + `hitSlop={top: 5, bottom: 5}` = `43–44pt` target; first tap focuses slice & dims siblings, center tap resets, second tap opens drawer). Lower docked footer (`#FAFAFC`, `padding: 10pt 18pt`) links to `Settings` with an `8pt` `AnimatedBar`.
+- **Inset-Grouped `Categories` List (`Home`):** External section header (`20pt` bold `Categories` left, `All (N)` link right) above a `20pt`-radius white container (`SHADOWS.card`). Rows (`minHeight: 56pt`) hold a `36pt` soft-tinted circular icon, category name + count pill over a `7pt` `AnimatedBar`, right-aligned exact amount + `of $cap` or `%`, and disclosure chevron separated by `63pt` inset hairlines.
+- **Summary `Category Breakdown` & `Household Split`:** `20pt`-radius white sections (`padding: 16pt`). `Category Breakdown` opens with an `11pt` full-width multi-segment `AnimatedBar` (`gap: 2pt`) followed by tap-to-inspect rows (`7pt` `AnimatedBar`, opens `pageSheet` detail modal with white hero card, `9pt` `AnimatedBar`, `Member Split` `7pt` bars, and strictly private own transactions). `Household Split` uses `7pt` `AnimatedBar` tracks.
+
+### Shared Motion Primitives (`src/components/Motion.tsx`)
+Pure React Native `Animated` (zero extra CocoaPods dependencies, `useNativeDriver: true` everywhere, calibrated via `MOTION` in `src/theme.ts`):
+- `useReducedMotion()`: tracks both `AccessibilityInfo.isReduceMotionEnabled()` and Web `prefers-reduced-motion: reduce`; snaps counters, bars, springs, and disables scroll parallax, pulsing halos, and tab-icon bounce.
+- `SpringPressable`: damped press scale (`tension: 320, friction: 22`) + optional `expo-haptics` (`selection` / `light`).
+- `AnimatedCurrencyText`: `320ms` quartic ease-out rolling integer-cent display (always settles to exact integer `cents`).
+- `AnimatedBar`: left-anchored GPU `translateX` + `scaleX` (`340ms`, `Easing.out(Easing.cubic)`), initialized visible at mounted value.
+- `SlidingSegmentedControl`: spring-gliding thumb (`tension: 260, friction: 26`) in `"light"` (`Everyone | members`) and `"obsidian"` (`compact` equal-width `You | All`) variants.
+- `PulsingDot`: subtle expanding blue status halo on pending triage strips (static dot under Reduce Motion).
+- `AnimatedTabIcon` (`(tabs)/_layout.tsx`): brief `0.86 → 1.0` spring pop (`tension: 320, friction: 15`) when a tab becomes focused.
 
 ### Inputs / Fields
 - **Standard Modal Field (`input-field`):** `12pt` radius, `1pt` `#E5E5EA` border, `#FFFFFF` (`TransactionEditorModal`, `minHeight: 48pt`, `padding: 12pt 14pt`) or `#F6F6F9` (centered modals, `minHeight: 44pt`, `padding: 11pt 12pt`), `16pt` `#000000` text, `#636366` placeholder.
@@ -463,10 +503,10 @@ Matches the binding layout reference: external header (`19pt` bold `Recent Trans
 Compact single-line stepper spanning every month continuously from earliest available transaction data through the current month: `32pt` circular prev/next chevron buttons (`hitSlop={7}`, disabled `opacity: 0.38`), `36pt` white pill trigger (`calendar-outline` in `#007AFF`, `13.5pt` semibold tabular month label, `chevron-down`), and trailing `This month` soft-blue pill (`34pt`, shown off current month) or `{N} mo` muted caption. Tapping the pill opens a centered `360pt`-max fade modal with horizontal year pill tabs (`minHeight: 36pt`, active `#0066D6`), an explicit 3×4 grid of `48pt` month tiles (`5pt` `#007AFF` / white data indicator dot), range caption, legend, and `This Month` / `Done` (`minHeight: 44pt`) footer actions.
 
 ### Monthly Trend Chart (`MonthlyTrendChart`)
-Pure React Native vertical bar chart rendered inside a `20pt`-radius white card (`padding: 16pt`, `SHADOWS.card`) comparing up to 12 historical months with data. Bar plotting area is `128pt` tall (plus `20pt` compact value label stack). A horizontal dashed `#8E8E93` cap line (`opacity: 0.7`) appears whenever `budgetCents > 0 && maxActual >= 0.45 * budgetCents`. Non-contiguous empty gaps insert a `24pt` dashed vertical separator labeled `{n}m`. Automatically enables horizontal scrolling with `52pt` fixed columns when `points.length > 6` (otherwise flex-fits). Bar widths expand from `68%` (`18–34pt`) resting to `76%` (`max 38pt`) when selected; active fill uses `#007AFF` (or `#FF3B30` over cap), resting under-budget bars use `#D1D1D6`. Tapping any column selects that month across `Summary`.
+Pure React Native vertical bar chart rendered inside a `20pt`-radius white card (`padding: 16pt`, `SHADOWS.card`) comparing up to 12 historical months with data. Bar plotting area is `148pt` tall (plus `28pt` floating value pill headroom). Columns animate via baseline-anchored GPU `scaleY` springs when heights change across scope toggles, with a crisp `#111214` obsidian floating value pill (`#C41E24` when over cap) above the selected pillar (`#007AFF` active fill, `#D8D8DF` resting fill, `10pt` top radius / `4pt` bottom radius) and `Haptics.selectionAsync()` on tap. Non-contiguous empty gaps insert a `24pt` dashed vertical separator labeled `{n}m`. Automatically enables horizontal scrolling with `56pt` fixed columns when `points.length > 6`.
 
 ### Pure RN Donut Chart (`DonutChart`)
-Zero-dependency multi-segment ring built from antialiased half-plane clipped circular border layers (`gapDeg: 2.2`, empty track `#EEEEF0`, center cutout `#FFFFFF`). Instantiated at `104pt` diameter / `14pt` stroke on `Home` (component defaults: `118pt` / `17pt`). Displays centered compact tabular spend (`16pt` bold, steps down to `13pt` when `> 6` chars) stacked over a `11pt` `#636366` `spent` label.
+Zero-dependency multi-segment ring built from antialiased half-plane clipped circular border layers (`gapDeg: 2.2`, empty track `#EEEEF0`, center cutout `#FFFFFF`). Instantiated at `124pt` diameter / `16pt` stroke on `Home`. Animates data updates with a subtle radial GPU bloom (`scale 0.93→1`, `rotate -10deg→0deg`, `360ms`) and supports interactive slice focus (`activeKey` dims siblings to `opacity: 0.24`, pulses the ring, updates center readout with optional `accentColor` dot, and exposes a tappable center reset button).
 
 ## Do's and Don'ts
 
@@ -487,5 +527,5 @@ Zero-dependency multi-segment ring built from antialiased half-plane clipped cir
 - **Don't** bleed semantic category hues onto navigation bars, primary action buttons, or screen backgrounds outside badges, donut arcs, and spending progress bars.
 - **Don't** invent uppercase kicker/eyebrow labels above section titles, hard offset shadows, or raw emoji icons in place of `Ionicons`.
 - **Don't** hardcode raw hex literals inside component stylesheets when an equivalent token exists in `apps/mobile/src/theme.ts` or `apps/mobile/src/lib/categories.ts`.
-- **Don't** fabricate midnight timestamps (`00:00`) on date-only Google Sheets imported rows (`sheet_import`), and never unlock read-only imported rows for editing.
+- **Don't** fabricate midnight timestamps (`00:00`) on date-only Google Sheets imported rows (`sheet_import`), and never bypass safe `sheet_import_origin` / `"t"` Developer Metadata tracking when editing imported rows.
 - **Don't** allow nested interactive `<Pressable>`/`<button>` controls (keep action siblings like failed-sync `SyncBadge` retries beside the row button).

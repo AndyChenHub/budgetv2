@@ -1,11 +1,20 @@
-import { Fragment } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import * as Haptics from "expo-haptics";
+import { Fragment, useEffect, useRef } from "react";
+import {
+  Animated,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
 import {
   formatCompactCents,
   formatMonthLabel,
   type MonthlyTrendPoint,
 } from "../lib/summary";
-import { COLORS, RADIUS, SHADOWS, SPACING } from "../theme";
+import { COLORS, MOTION, RADIUS, SHADOWS, SPACING } from "../theme";
+import { useReducedMotion } from "./Motion";
 
 interface MonthlyTrendChartProps {
   points: ReadonlyArray<MonthlyTrendPoint>;
@@ -13,7 +22,7 @@ interface MonthlyTrendChartProps {
   onSelectMonth: (monthKey: string) => void;
 }
 
-const CHART_HEIGHT = 128;
+const CHART_HEIGHT = 148;
 
 function getSkippedMonthCount(prevKey: string, currKey: string): number {
   const [py, pm] = prevKey.split("-").map(Number);
@@ -22,15 +31,157 @@ function getSkippedMonthCount(prevKey: string, currKey: string): number {
   return Math.max(0, (cy - py) * 12 + (cm - pm) - 1);
 }
 
+interface AnimatedTrendColumnProps {
+  point: MonthlyTrendPoint;
+  barH: number;
+  fillColor: string;
+  selected: boolean;
+  scrollable: boolean;
+  reducedMotion: boolean;
+  onSelect: (monthKey: string) => void;
+}
+
+function AnimatedTrendColumn({
+  point,
+  barH,
+  fillColor,
+  selected,
+  scrollable,
+  reducedMotion,
+  onSelect,
+}: AnimatedTrendColumnProps) {
+  const growAnim = useRef(new Animated.Value(1)).current;
+  const pressScale = useRef(new Animated.Value(1)).current;
+  const pillScale = useRef(new Animated.Value(1)).current;
+  const prevBarHRef = useRef(barH);
+  const prevSelectedRef = useRef(selected);
+
+  useEffect(() => {
+    const prev = prevBarHRef.current;
+    prevBarHRef.current = barH;
+    if (reducedMotion || prev === barH || barH <= 4) {
+      growAnim.setValue(1);
+      return;
+    }
+    const startRatio = Math.max(0.32, Math.min(1.45, prev / barH));
+    growAnim.setValue(startRatio);
+    Animated.spring(growAnim, {
+      toValue: 1,
+      tension: MOTION.pillTension,
+      friction: MOTION.pillFriction,
+      useNativeDriver: true,
+    }).start();
+  }, [barH, reducedMotion, growAnim]);
+
+  useEffect(() => {
+    const wasSelected = prevSelectedRef.current;
+    prevSelectedRef.current = selected;
+    if (!wasSelected && selected && !reducedMotion) {
+      pillScale.setValue(0.86);
+      Animated.spring(pillScale, {
+        toValue: 1,
+        tension: MOTION.pressTension,
+        friction: 19,
+        useNativeDriver: true,
+      }).start();
+    } else {
+      pillScale.setValue(1);
+    }
+  }, [selected, reducedMotion, pillScale]);
+
+  const translateY = growAnim.interpolate({
+    inputRange: [0, 1, 1.5],
+    outputRange: [barH / 2, 0, -barH / 4],
+  });
+
+  function setPressed(isDown: boolean) {
+    if (reducedMotion) {
+      pressScale.setValue(1);
+      return;
+    }
+    Animated.spring(pressScale, {
+      toValue: isDown ? 0.94 : 1,
+      tension: MOTION.pressTension,
+      friction: MOTION.pressFriction,
+      useNativeDriver: true,
+    }).start();
+  }
+
+  const labelText =
+    point.totalCents === 0 ? "—" : formatCompactCents(point.totalCents);
+
+  return (
+    <Pressable
+      onPress={() => {
+        if (!selected) {
+          void Haptics.selectionAsync().catch(() => undefined);
+        }
+        onSelect(point.monthKey);
+      }}
+      onPressIn={() => setPressed(true)}
+      onPressOut={() => setPressed(false)}
+      style={[styles.col, scrollable ? styles.colFixed : styles.colFlex]}
+      accessibilityRole="button"
+      aria-pressed={selected}
+      accessibilityState={{ selected }}
+      accessibilityLabel={`${formatMonthLabel(point.monthKey)}: ${formatCompactCents(point.totalCents)}`}
+    >
+      <Animated.View
+        style={[styles.colInner, { transform: [{ scale: pressScale }] }]}
+      >
+        <View style={styles.trackArea}>
+          {selected ? (
+            <Animated.View
+              style={[
+                styles.valPill,
+                point.isOverBudget && styles.valPillOver,
+                { transform: [{ scale: pillScale }] },
+              ]}
+            >
+              <Text style={styles.valPillText} numberOfLines={1}>
+                {labelText}
+              </Text>
+            </Animated.View>
+          ) : (
+            <Text style={styles.valLabel} numberOfLines={1}>
+              {labelText}
+            </Text>
+          )}
+          <Animated.View
+            style={[
+              styles.bar,
+              barH <= 4 && styles.barStub,
+              {
+                height: barH,
+                backgroundColor: fillColor,
+                transform: [{ translateY }, { scaleY: growAnim }],
+              },
+              selected && styles.barSelected,
+            ]}
+          />
+        </View>
+        <Text
+          style={[styles.monthLabel, selected && styles.monthLabelActive]}
+          numberOfLines={1}
+        >
+          {point.shortLabel}
+        </Text>
+      </Animated.View>
+    </Pressable>
+  );
+}
+
 /**
- * Pure React Native vertical bar chart comparing historical monthly spend.
- * Tapping any bar selects that month across the Summary screen.
+ * Pure React Native vertical bar chart comparing historical monthly spend with
+ * baseline-anchored GPU springs, haptic selection, and an obsidian floating
+ * pill readout on the active month.
  */
 export function MonthlyTrendChart({
   points,
   selectedMonth,
   onSelectMonth,
 }: MonthlyTrendChartProps) {
+  const reducedMotion = useReducedMotion();
   if (points.length === 0) return null;
 
   const budgetCents = points[0]?.budgetCents ?? 0;
@@ -42,10 +193,9 @@ export function MonthlyTrendChart({
     showBudgetLine ? budgetCents : 0,
     maxActual > 0 ? Math.round(maxActual * 1.1) : 100,
   );
-  const budgetLineBottom =
-    showBudgetLine
-      ? Math.round((budgetCents / maxSpend) * CHART_HEIGHT)
-      : null;
+  const budgetLineBottom = showBudgetLine
+    ? Math.round((budgetCents / maxSpend) * CHART_HEIGHT)
+    : null;
   const scrollable = points.length > 6;
 
   const bars = (
@@ -67,14 +217,14 @@ export function MonthlyTrendChart({
         const barH =
           posCents === 0
             ? 4
-            : Math.max(12, Math.round((posCents / maxSpend) * CHART_HEIGHT));
+            : Math.max(14, Math.round((posCents / maxSpend) * CHART_HEIGHT));
         const fillColor = selected
           ? pt.isOverBudget
             ? COLORS.dangerMark
             : COLORS.tint
           : pt.isOverBudget
             ? "#F5B8BC"
-            : COLORS.separator;
+            : "#D8D8DF";
 
         return (
           <Fragment key={pt.monthKey}>
@@ -90,36 +240,15 @@ export function MonthlyTrendChart({
                 </Text>
               </View>
             ) : null}
-            <Pressable
-              onPress={() => onSelectMonth(pt.monthKey)}
-              style={[styles.col, scrollable ? styles.colFixed : styles.colFlex]}
-              accessibilityRole="button"
-              aria-pressed={selected}
-              accessibilityState={{ selected }}
-              accessibilityLabel={`${formatMonthLabel(pt.monthKey)}: ${formatCompactCents(pt.totalCents)}`}
-            >
-              <View style={styles.trackArea}>
-                <Text
-                  style={[styles.valLabel, selected && styles.valLabelActive]}
-                  numberOfLines={1}
-                >
-                  {pt.totalCents === 0 ? "—" : formatCompactCents(pt.totalCents)}
-                </Text>
-                <View
-                  style={[
-                    styles.bar,
-                    { height: barH, backgroundColor: fillColor },
-                    selected && styles.barSelected,
-                  ]}
-                />
-              </View>
-              <Text
-                style={[styles.monthLabel, selected && styles.monthLabelActive]}
-                numberOfLines={1}
-              >
-                {pt.shortLabel}
-              </Text>
-            </Pressable>
+            <AnimatedTrendColumn
+              point={pt}
+              barH={barH}
+              fillColor={fillColor}
+              selected={selected}
+              scrollable={scrollable}
+              reducedMotion={reducedMotion}
+              onSelect={onSelectMonth}
+            />
           </Fragment>
         );
       })}
@@ -176,10 +305,10 @@ const styles = StyleSheet.create({
     gap: SPACING.sm,
   },
   title: {
-    fontSize: 16,
+    fontSize: 17,
     fontWeight: "700",
     color: COLORS.ink,
-    letterSpacing: -0.2,
+    letterSpacing: -0.25,
   },
   sub: {
     fontSize: 12,
@@ -191,7 +320,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 5,
     backgroundColor: COLORS.surfaceSubtle,
-    paddingHorizontal: 8,
+    paddingHorizontal: 9,
     paddingVertical: 4,
     borderRadius: RADIUS.pill,
   },
@@ -227,19 +356,22 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
     borderStyle: "dashed",
     borderColor: COLORS.inkSubtle,
-    opacity: 0.7,
+    opacity: 0.72,
     zIndex: 1,
   },
   col: {
+    zIndex: 2,
+  },
+  colInner: {
     alignItems: "center",
     gap: 6,
-    zIndex: 2,
+    width: "100%",
   },
   colFlex: {
     flex: 1,
   },
   colFixed: {
-    width: 52,
+    width: 56,
   },
   gapCol: {
     width: 24,
@@ -268,31 +400,50 @@ const styles = StyleSheet.create({
     fontWeight: "500",
     color: COLORS.inkMuted,
     fontVariant: ["tabular-nums"],
-    minHeight: 15,
+    minHeight: 20,
+    lineHeight: 20,
   },
-  valLabelActive: {
-    color: COLORS.ink,
+  valPill: {
+    backgroundColor: COLORS.obsidian,
+    paddingHorizontal: 7,
+    minHeight: 20,
+    borderRadius: RADIUS.pill,
+    alignItems: "center",
+    justifyContent: "center",
+    maxWidth: "100%",
+  },
+  valPillOver: {
+    backgroundColor: COLORS.danger,
+  },
+  valPillText: {
+    fontSize: 10.5,
     fontWeight: "700",
+    color: COLORS.obsidianInk,
+    fontVariant: ["tabular-nums"],
+    letterSpacing: -0.1,
   },
   trackArea: {
-    height: CHART_HEIGHT + 20,
+    height: CHART_HEIGHT + 28,
     justifyContent: "flex-end",
     alignItems: "center",
     width: "100%",
-    gap: 4,
+    gap: 6,
   },
   bar: {
-    width: "68%",
-    maxWidth: 34,
-    minWidth: 18,
-    borderTopLeftRadius: 7,
-    borderTopRightRadius: 7,
-    borderBottomLeftRadius: 3,
-    borderBottomRightRadius: 3,
+    width: "70%",
+    maxWidth: 38,
+    minWidth: 20,
+    borderTopLeftRadius: 10,
+    borderTopRightRadius: 10,
+    borderBottomLeftRadius: 4,
+    borderBottomRightRadius: 4,
+  },
+  barStub: {
+    borderRadius: 2,
   },
   barSelected: {
-    width: "76%",
-    maxWidth: 38,
+    width: "80%",
+    maxWidth: 42,
   },
   monthLabel: {
     fontSize: 11,
@@ -301,7 +452,7 @@ const styles = StyleSheet.create({
     minHeight: 18,
   },
   monthLabelActive: {
-    color: COLORS.primaryText,
+    color: COLORS.ink,
     fontWeight: "700",
   },
 });

@@ -1,4 +1,5 @@
 import { Ionicons } from "@expo/vector-icons";
+import * as Haptics from "expo-haptics";
 import { useMemo, useState } from "react";
 import {
   Modal,
@@ -14,6 +15,7 @@ import {
   formatMonthShortLabel,
 } from "../lib/summary";
 import { COLORS, RADIUS, SHADOWS, SPACING } from "../theme";
+import { SpringPressable } from "./Motion";
 
 const CALENDAR_MONTH_ROWS = [
   [
@@ -101,6 +103,7 @@ export function MonthStrip({
   }
 
   function chooseMonth(monthKey: string) {
+    void Haptics.selectionAsync().catch(() => undefined);
     onSelect(monthKey);
     setPickerOpen(false);
   }
@@ -114,17 +117,15 @@ export function MonthStrip({
         ]}
       >
         <View style={styles.stepperGroup}>
-          <Pressable
+          <SpringPressable
             onPress={() => {
               if (prevMonth) onSelect(prevMonth);
             }}
             disabled={!prevMonth}
             hitSlop={7}
-            style={({ pressed }) => [
-              styles.navBtn,
-              !prevMonth && styles.navBtnDisabled,
-              pressed && Boolean(prevMonth) && styles.navBtnPressed,
-            ]}
+            scaleTo={0.89}
+            haptic="selection"
+            contentStyle={[styles.navBtn, !prevMonth && styles.navBtnDisabled]}
             accessibilityRole="button"
             accessibilityLabel={
               prevMonth
@@ -138,15 +139,15 @@ export function MonthStrip({
               size={15}
               color={prevMonth ? COLORS.inkSecondary : COLORS.inkSubtle}
             />
-          </Pressable>
+          </SpringPressable>
 
-          <Pressable
+          <SpringPressable
             onPress={openPicker}
             hitSlop={{ top: 5, bottom: 5, left: 2, right: 2 }}
-            style={({ pressed }) => [
-              styles.selectorPill,
-              pressed && styles.selectorPillPressed,
-            ]}
+            scaleTo={0.96}
+            haptic="selection"
+            style={styles.selectorWrap}
+            contentStyle={styles.selectorPill}
             accessibilityRole="button"
             accessibilityLabel={`Select month and year, currently ${formatMonthLabel(selectedMonth)}`}
           >
@@ -163,19 +164,17 @@ export function MonthStrip({
               size={14}
               color={COLORS.inkSecondary}
             />
-          </Pressable>
+          </SpringPressable>
 
-          <Pressable
+          <SpringPressable
             onPress={() => {
               if (nextMonth) onSelect(nextMonth);
             }}
             disabled={!nextMonth}
             hitSlop={7}
-            style={({ pressed }) => [
-              styles.navBtn,
-              !nextMonth && styles.navBtnDisabled,
-              pressed && Boolean(nextMonth) && styles.navBtnPressed,
-            ]}
+            scaleTo={0.89}
+            haptic="selection"
+            contentStyle={[styles.navBtn, !nextMonth && styles.navBtnDisabled]}
             accessibilityRole="button"
             accessibilityLabel={
               nextMonth
@@ -189,22 +188,21 @@ export function MonthStrip({
               size={15}
               color={nextMonth ? COLORS.inkSecondary : COLORS.inkSubtle}
             />
-          </Pressable>
+          </SpringPressable>
         </View>
 
         {!isAtCurrentMonth ? (
-          <Pressable
+          <SpringPressable
             onPress={() => onSelect(range.maxMonth)}
             hitSlop={{ top: 5, bottom: 5, left: 4, right: 4 }}
-            style={({ pressed }) => [
-              styles.todayBtn,
-              pressed && styles.todayBtnPressed,
-            ]}
+            scaleTo={0.95}
+            haptic="selection"
+            contentStyle={styles.todayBtn}
             accessibilityRole="button"
             accessibilityLabel={`Jump to current month, ${formatMonthLabel(range.maxMonth)}`}
           >
             <Text style={styles.todayText}>This month</Text>
-          </Pressable>
+          </SpringPressable>
         ) : (
           <Text style={styles.rangeHint} numberOfLines={1}>
             {range.monthsDesc.length} mo
@@ -254,7 +252,10 @@ export function MonthStrip({
                 return (
                   <Pressable
                     key={yr}
-                    onPress={() => setViewingYear(yr)}
+                    onPress={() => {
+                      void Haptics.selectionAsync().catch(() => undefined);
+                      setViewingYear(yr);
+                    }}
                     hitSlop={{ top: 4, bottom: 4, left: 2, right: 2 }}
                     style={({ pressed }) => [
                       styles.yearPill,
@@ -395,11 +396,11 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     ...SHADOWS.pill,
   },
-  navBtnPressed: {
-    backgroundColor: COLORS.surfaceSubtle,
-  },
   navBtnDisabled: {
     opacity: 0.38,
+  },
+  selectorWrap: {
+    flexShrink: 1,
   },
   selectorPill: {
     flexDirection: "row",
@@ -409,11 +410,7 @@ const styles = StyleSheet.create({
     minHeight: 36,
     borderRadius: RADIUS.pill,
     backgroundColor: COLORS.surface,
-    flexShrink: 1,
     ...SHADOWS.pill,
-  },
-  selectorPillPressed: {
-    backgroundColor: COLORS.surfaceSubtle,
   },
   selectorText: {
     fontSize: 13.5,
@@ -430,9 +427,6 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.primarySoft,
     borderWidth: 1,
     borderColor: COLORS.primaryBorder,
-  },
-  todayBtnPressed: {
-    opacity: 0.78,
   },
   todayText: {
     fontSize: 11,
