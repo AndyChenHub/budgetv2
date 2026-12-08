@@ -465,15 +465,18 @@ jobs:
 
           {
             printf '%s\n\n' "$SHORT_NOTES"
-            printf '---\n\n'
-            printf '### iOS Sideloading & Auto-Updates\n'
+            printf '%s\n\n' '---'
+            printf '%s\n' '### iOS Sideloading & Auto-Updates'
             printf -- '- **Version:** `v%s` (iOS `CFBundleVersion`: `%s`)\n' "$APP_VER" "$BUILD_NUM"
             printf -- '- **Asset:** `%s` (verify checksum against `SHA256SUMS.txt`)\n' "$IPA_NAME"
             printf -- '- **FlareStore / AltStore Source URL:** `https://github.com/%s/releases/latest/download/source.json`\n' "$GH_REPO"
           } > "$NOTES_FILE"
 
           PREV_SOURCE="apps/mobile/ios/build/prev-source.json"
-          curl -fsSL "https://github.com/${GH_REPO}/releases/latest/download/source.json" -o "$PREV_SOURCE" || rm -f "$PREV_SOURCE"
+          if ! curl -fsSL "https://github.com/${GH_REPO}/releases/latest/download/source.json" -o "$PREV_SOURCE" 2>/dev/null; then
+            rm -f "$PREV_SOURCE"
+            echo "No previous source.json found; starting a new version history."
+          fi
 
           node scripts/generate-altstore-source.mjs \
             --repo "$GH_REPO" \
@@ -493,18 +496,30 @@ jobs:
           SUMS_FILE="apps/mobile/ios/build/SHA256SUMS.txt"
           TITLE="Budget App v${APP_VER} (build ${BUILD_NUM})"
 
+          run_gh() {
+            local err_file="apps/mobile/ios/build/gh-error.log"
+            rm -f "$err_file"
+            if ! gh "$@" 2>"$err_file"; then
+              cat "$err_file" >&2 || true
+              local summary
+              summary="$(tr '\n' ' ' < "$err_file" 2>/dev/null || true)"
+              printf '::error::gh %s failed: %s\n' "$1" "${summary:0:400}"
+              return 1
+            fi
+          }
+
           if gh release view "$REL_TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
-            gh release upload "$REL_TAG" "$IPA_FILE" "$SOURCE_FILE" "$SUMS_FILE" --clobber --repo "$GH_REPO"
-            gh release edit "$REL_TAG" --title "$TITLE" --notes-file "$NOTES_FILE" --latest --repo "$GH_REPO"
+            run_gh release upload "$REL_TAG" "$IPA_FILE" "$SOURCE_FILE" "$SUMS_FILE" --clobber --repo "$GH_REPO"
+            run_gh release edit "$REL_TAG" --title "$TITLE" --notes-file "$NOTES_FILE" --latest --repo "$GH_REPO"
           elif git rev-parse -q --verify "refs/tags/${REL_TAG}" >/dev/null; then
-            gh release create "$REL_TAG" "$IPA_FILE" "$SOURCE_FILE" "$SUMS_FILE" \
+            run_gh release create "$REL_TAG" "$IPA_FILE" "$SOURCE_FILE" "$SUMS_FILE" \
               --verify-tag \
               --title "$TITLE" \
               --notes-file "$NOTES_FILE" \
               --latest \
               --repo "$GH_REPO"
           else
-            gh release create "$REL_TAG" "$IPA_FILE" "$SOURCE_FILE" "$SUMS_FILE" \
+            run_gh release create "$REL_TAG" "$IPA_FILE" "$SOURCE_FILE" "$SUMS_FILE" \
               --target "$COMMIT_SHA" \
               --title "$TITLE" \
               --notes-file "$NOTES_FILE" \
