@@ -3,6 +3,13 @@
 All notable changes to **Budget App** are documented in this file.
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.1] - 2026-12-08
+
+Fix iOS Hermes 'Cryptographically secure random source unavailable' error when logging, sorting, editing, or deleting transactions.
+
+### Fixes
+- fix(mobile): wire expo-crypto CSPRNG for iOS Hermes UUID generation (137b52a)
+
 ## [1.0.0] - 2026-12-08
 
 First complete release of **Budget App** for private-by-default household budgeting on iOS with automated Apple Pay capture and one-way monthly Google Sheets sync.
