@@ -31,17 +31,17 @@
 
 begin;
 
--- Fail closed if any active member is missing an auth_user_id mapping.
+-- Fail closed if NO active member has an auth_user_id mapping (allows progressive onboarding).
 do $$
 declare
-  v_unlinked int;
+  v_linked int;
 begin
-  select count(*) into v_unlinked
+  select count(*) into v_linked
   from public.members
-  where is_active = true and auth_user_id is null;
+  where is_active = true and auth_user_id is not null;
 
-  if v_unlinked > 0 then
-    raise exception 'Aborting auth hardening: % active member(s) have NULL auth_user_id. Populate auth_user_id first.', v_unlinked;
+  if v_linked = 0 then
+    raise exception 'Aborting auth hardening: 0 active members have a linked auth_user_id. Populate auth_user_id first.';
   end if;
 end;
 $$;
@@ -70,7 +70,24 @@ drop policy if exists "mvp_v0_read_households" on public.households;
 drop policy if exists "mvp_v0_read_transactions" on public.transactions;
 drop policy if exists "mvp_v0_read_outbox_status" on public.sheet_sync_outbox;
 
-revoke select on public.transactions_with_sync from anon;
+revoke all on table
+  public.households,
+  public.members,
+  public.transactions,
+  public.sheet_sync_outbox,
+  public.mutation_idempotency_keys,
+  public.sheet_row_map,
+  public.sheet_sync_locks
+from public, anon, authenticated;
+
+revoke all on public.transactions_with_sync from public, anon, authenticated;
+
+grant select on table
+  public.households,
+  public.transactions,
+  public.sheet_sync_outbox
+to authenticated;
+
 grant select on public.transactions_with_sync to authenticated;
 
 -- 2. Strict authenticated household JWT RLS policies.
@@ -111,7 +128,7 @@ where exists (
     and me.is_active = true
 );
 
-revoke all on public.members_public from public, anon;
+revoke all on public.members_public from public, anon, authenticated;
 grant select on public.members_public to authenticated;
 
 -- 4. Replace all 7 client SECURITY DEFINER RPCs with strict `auth.uid()` ownership checks.
@@ -378,6 +395,10 @@ begin
     raise exception 'Forbidden: you can only edit your own transactions' using errcode = '42501';
   end if;
 
+  if v_row.source = 'sheet_import' then
+    raise exception 'Imported Google Sheets rows are read-only in the app. Edit in Google Sheets and pull again.' using errcode = '42501';
+  end if;
+
   select * into v_idem
   from public.mutation_idempotency_keys
   where idempotency_key = p_idempotency_key;
@@ -450,6 +471,10 @@ begin
 
   if public.caller_member_id(v_row.household_id) is distinct from v_row.member_id then
     raise exception 'Forbidden: you can only delete your own transactions' using errcode = '42501';
+  end if;
+
+  if v_row.source = 'sheet_import' then
+    raise exception 'Imported Google Sheets rows are read-only in the app. Delete in Google Sheets and pull again.' using errcode = '42501';
   end if;
 
   select * into v_idem
@@ -589,6 +614,7 @@ revoke execute on function public.edit_logged_tx(uuid, int, date, text, text, bi
 revoke execute on function public.delete_tx(uuid, int, uuid) from public, anon;
 revoke execute on function public.retry_failed_outbox_job(uuid) from public, anon;
 revoke execute on function public.set_member_category_budget(uuid, text, bigint) from public, anon;
+revoke execute on function public.tx_json_with_sync(uuid) from public, anon;
 
 grant execute on function public.create_manual_tx(uuid, uuid, text, date, text, text, bigint, text, uuid) to authenticated;
 grant execute on function public.approve_inbox_tx(uuid, int, date, text, text, bigint, uuid) to authenticated;
@@ -597,5 +623,6 @@ grant execute on function public.edit_logged_tx(uuid, int, date, text, text, big
 grant execute on function public.delete_tx(uuid, int, uuid) to authenticated;
 grant execute on function public.retry_failed_outbox_job(uuid) to authenticated;
 grant execute on function public.set_member_category_budget(uuid, text, bigint) to authenticated;
+grant execute on function public.tx_json_with_sync(uuid) to authenticated;
 
 commit;

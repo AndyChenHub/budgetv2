@@ -1,5 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
 import { Tabs } from "expo-router";
+import { Platform } from "react-native";
 import { useBudget } from "../../context/BudgetContext";
 import { COLORS } from "../../theme";
 
@@ -15,25 +16,43 @@ export default function TabsLayout() {
         tabBarStyle: {
           backgroundColor: COLORS.surface,
           borderTopColor: COLORS.border,
-          height: 84,
-          paddingTop: 8,
+          borderTopWidth: 1,
+          height: Platform.OS === "ios" ? 86 : 70,
+          paddingTop: 4,
+          paddingBottom: Platform.OS === "ios" ? 26 : 10,
+        },
+        tabBarItemStyle: {
+          justifyContent: "center",
+          alignItems: "center",
+        },
+        tabBarIconStyle: {
+          marginTop: 2,
+          marginBottom: 0,
         },
         tabBarLabelStyle: {
           fontSize: 11,
-          fontWeight: "600",
+          lineHeight: 13,
+          fontWeight: "700",
+          letterSpacing: 0.1,
+          marginBottom: 2,
         },
       }}
     >
       <Tabs.Screen
         name="index"
         options={{
-          title: "Transactions",
+          title: "Home",
           tabBarBadge: myUnsortedCount > 0 ? myUnsortedCount : undefined,
-          tabBarBadgeStyle: { backgroundColor: COLORS.primary, color: COLORS.white },
-          tabBarIcon: ({ color, size }) => (
+          tabBarBadgeStyle: {
+            backgroundColor: COLORS.primary,
+            color: COLORS.white,
+            fontSize: 11,
+            fontWeight: "700",
+          },
+          tabBarIcon: ({ color, size, focused }) => (
             <Ionicons
-              name="receipt-outline"
-              size={size}
+              name={focused ? "home" : "home-outline"}
+              size={size - 1}
               color={typeof color === "string" ? color : COLORS.inkMuted}
             />
           ),
@@ -43,10 +62,10 @@ export default function TabsLayout() {
         name="summary"
         options={{
           title: "Summary",
-          tabBarIcon: ({ color, size }) => (
+          tabBarIcon: ({ color, size, focused }) => (
             <Ionicons
-              name="pie-chart-outline"
-              size={size}
+              name={focused ? "bar-chart" : "bar-chart-outline"}
+              size={size - 1}
               color={typeof color === "string" ? color : COLORS.inkMuted}
             />
           ),
@@ -56,10 +75,10 @@ export default function TabsLayout() {
         name="settings"
         options={{
           title: "Settings",
-          tabBarIcon: ({ color, size }) => (
+          tabBarIcon: ({ color, size, focused }) => (
             <Ionicons
-              name="settings-outline"
-              size={size}
+              name={focused ? "settings" : "settings-outline"}
+              size={size - 1}
               color={typeof color === "string" ? color : COLORS.inkMuted}
             />
           ),

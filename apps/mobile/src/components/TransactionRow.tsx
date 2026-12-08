@@ -1,6 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import { formatCents, type BudgetTransaction } from "@budget-app/shared";
 import { Pressable, StyleSheet, Text, View } from "react-native";
+import { getCategoryVisual } from "../lib/categories";
 import { COLORS, RADIUS, SPACING } from "../theme";
 import { SyncBadge } from "./SyncBadge";
 
@@ -10,6 +11,10 @@ interface TransactionRowProps {
   onSort: (tx: BudgetTransaction) => void;
   onEdit: (tx: BudgetTransaction) => void;
   onRetrySync: (transactionId: string) => void;
+  /** Inset-grouped presentation inside a day card (draws subtle divider unless last). */
+  grouped?: boolean;
+  isFirst?: boolean;
+  isLast?: boolean;
 }
 
 export function TransactionRow({
@@ -18,38 +23,60 @@ export function TransactionRow({
   onSort,
   onEdit,
   onRetrySync,
+  grouped = false,
+  isFirst = false,
+  isLast = false,
 }: TransactionRowProps) {
   const isRefund = item.amountCents < 0;
-  const formattedAmount = formatCents(item.amountCents, currencyCode);
+  const isFromSheet = item.source === "sheet_import";
+  const formattedAmount = isRefund
+    ? `+${formatCents(Math.abs(item.amountCents), currencyCode)}`
+    : formatCents(item.amountCents, currencyCode);
+  const vis = getCategoryVisual(item.categoryType);
+
+  const groupedShape = grouped
+    ? [
+        styles.groupedRow,
+        isFirst && styles.groupedFirst,
+        isLast && styles.groupedLast,
+        !isLast && styles.groupedDivider,
+      ]
+    : [styles.standaloneRow];
 
   if (item.status === "inbox") {
     return (
       <Pressable
         onPress={() => onSort(item)}
-        style={[styles.row, styles.unsortedRow]}
+        style={({ pressed }) => [
+          styles.standaloneRow,
+          styles.unsortedRow,
+          pressed && styles.pressed,
+        ]}
         accessibilityRole="button"
         accessibilityLabel={`Sort ${item.description} ${formattedAmount}`}
       >
-        <View style={styles.rowTop}>
+        <View style={[styles.iconCircle, styles.inboxIcon]}>
+          <Ionicons name="wallet-outline" size={18} color={COLORS.primary} />
+        </View>
+        <View style={styles.mid}>
           <Text style={styles.desc} numberOfLines={1}>
             {item.description}
           </Text>
-          <Text style={[styles.amount, isRefund && styles.amountRefund]}>
-            {formattedAmount}
-          </Text>
-        </View>
-
-        <View style={styles.rowBottom}>
           <Text style={styles.meta} numberOfLines={1}>
             {item.txDate}
             {item.cardLabel ? ` · ${item.cardLabel}` : ""}
             {isRefund ? " · Refund" : ""}
           </Text>
+        </View>
+        <View style={styles.right}>
+          <Text style={[styles.amount, isRefund && styles.amountRefund]}>
+            {formattedAmount}
+          </Text>
           <View style={styles.sortPill}>
-            <Text style={styles.sortPillText}>Sort</Text>
+            <Text style={styles.sortPillText}>Classify</Text>
             <Ionicons
               name="arrow-forward"
-              size={12}
+              size={11}
               color={COLORS.primaryText}
             />
           </View>
@@ -58,148 +85,233 @@ export function TransactionRow({
     );
   }
 
-  const metaLine = `${item.txDate} · ${item.categoryType ?? "UNCATEGORISED"}${
-    isRefund ? " · Refund" : ""
-  }`;
+  const metaParts = [
+    vis.label,
+    isRefund ? "Refund" : null,
+    isFromSheet
+      ? item.cardLabel
+        ? `Sheet · ${item.cardLabel}`
+        : "From Sheet"
+      : item.syncStatus === "pending" || item.syncStatus === "processing"
+        ? null
+        : null,
+  ].filter(Boolean);
 
   // Keep the interactive retry SyncBadge as a sibling of the edit Pressable so
   // React Native Web never renders an invalid nested <button> inside <button>.
   if (item.syncStatus === "failed") {
     return (
-      <View style={[styles.row, styles.failedRow]}>
+      <View style={[...groupedShape, styles.failedWrap]}>
         <Pressable
           onPress={() => onEdit(item)}
-          style={styles.editArea}
+          style={({ pressed }) => [styles.rowInner, pressed && styles.pressed]}
           accessibilityRole="button"
           accessibilityLabel={`Edit ${item.description} ${formattedAmount}`}
         >
-          <View style={styles.rowTop}>
+          <View style={[styles.iconCircle, { backgroundColor: COLORS.dangerSoft }]}>
+            <Ionicons name={vis.icon} size={18} color={COLORS.danger} />
+          </View>
+          <View style={styles.mid}>
             <Text style={styles.desc} numberOfLines={1}>
               {item.description}
             </Text>
+            <Text style={styles.meta} numberOfLines={1}>
+              {metaParts.join(" · ")}
+            </Text>
+          </View>
+          <View style={styles.right}>
             <Text style={[styles.amount, isRefund && styles.amountRefund]}>
               {formattedAmount}
             </Text>
           </View>
-          <Text style={styles.meta} numberOfLines={1}>
-            {metaLine}
-          </Text>
         </Pressable>
 
-        <View style={styles.retryRow}>
+        <View style={styles.retryStrip}>
           <Text style={styles.retryErrorText} numberOfLines={1}>
             {item.syncError ?? "Google Sheets sync failed"}
           </Text>
-          <SyncBadge
-            status="failed"
-            onRetry={() => onRetrySync(item.id)}
-          />
+          <SyncBadge status="failed" onRetry={() => onRetrySync(item.id)} />
         </View>
       </View>
     );
   }
 
+  const showStatusBadge =
+    item.syncStatus === "pending" ||
+    item.syncStatus === "processing" ||
+    (!isFromSheet && item.syncStatus === "not_synced");
+
   return (
     <Pressable
       onPress={() => onEdit(item)}
-      style={styles.row}
+      style={({ pressed }) => [...groupedShape, pressed && styles.pressed]}
       accessibilityRole="button"
-      accessibilityLabel={`Edit ${item.description} ${formattedAmount}`}
+      accessibilityLabel={`${isFromSheet ? "View" : "Edit"} ${item.description} ${formattedAmount}`}
     >
-      <View style={styles.rowTop}>
-        <Text style={styles.desc} numberOfLines={1}>
-          {item.description}
-        </Text>
-        <Text style={[styles.amount, isRefund && styles.amountRefund]}>
-          {formattedAmount}
-        </Text>
-      </View>
-
-      <View style={styles.rowBottom}>
-        <Text style={styles.meta} numberOfLines={1}>
-          {metaLine}
-        </Text>
-        <SyncBadge status={item.syncStatus} />
+      <View style={styles.rowInner}>
+        <View style={[styles.iconCircle, { backgroundColor: vis.bg }]}>
+          <Ionicons name={vis.icon} size={18} color={vis.color} />
+        </View>
+        <View style={styles.mid}>
+          <Text style={styles.desc} numberOfLines={1}>
+            {item.description}
+          </Text>
+          <View style={styles.metaLine}>
+            <Text style={styles.meta} numberOfLines={1}>
+              {metaParts.join(" · ")}
+            </Text>
+            {isFromSheet ? (
+              <Ionicons
+                name="document-text-outline"
+                size={11}
+                color={COLORS.inkSubtle}
+              />
+            ) : item.syncStatus === "synced" ? (
+              <Ionicons
+                name="checkmark-circle"
+                size={12}
+                color={COLORS.primary}
+              />
+            ) : null}
+          </View>
+        </View>
+        <View style={styles.right}>
+          <Text style={[styles.amount, isRefund && styles.amountRefund]}>
+            {formattedAmount}
+          </Text>
+          {showStatusBadge ? <SyncBadge status={item.syncStatus} /> : null}
+        </View>
       </View>
     </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
-  row: {
+  standaloneRow: {
+    flexDirection: "row",
+    alignItems: "center",
     backgroundColor: COLORS.surface,
     borderRadius: RADIUS.md,
-    padding: SPACING.md,
+    paddingHorizontal: SPACING.md,
+    paddingVertical: 12,
     borderWidth: 1,
     borderColor: COLORS.border,
-    gap: SPACING.sm,
+    gap: SPACING.md,
     marginBottom: SPACING.sm,
+  },
+  groupedRow: {
+    backgroundColor: COLORS.surface,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderLeftWidth: 1,
+    borderRightWidth: 1,
+    borderColor: COLORS.border,
+  },
+  groupedFirst: {
+    borderTopWidth: 1,
+    borderTopLeftRadius: RADIUS.lg,
+    borderTopRightRadius: RADIUS.lg,
+  },
+  groupedLast: {
+    borderBottomWidth: 1,
+    borderBottomLeftRadius: RADIUS.lg,
+    borderBottomRightRadius: RADIUS.lg,
+    marginBottom: SPACING.xs,
+  },
+  groupedDivider: {
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: COLORS.divider,
+  },
+  pressed: {
+    backgroundColor: COLORS.surfaceMuted,
+  },
+  rowInner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: SPACING.md,
+    flex: 1,
   },
   unsortedRow: {
     borderLeftWidth: 3,
     borderLeftColor: COLORS.primary,
   },
-  failedRow: {
-    borderLeftWidth: 3,
-    borderLeftColor: COLORS.danger,
-  },
-  editArea: {
-    gap: 4,
-  },
-  rowTop: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: SPACING.md,
-  },
-  desc: { fontSize: 15, fontWeight: "700", color: COLORS.ink, flex: 1 },
-  amount: {
-    fontSize: 16,
-    fontWeight: "800",
-    color: COLORS.ink,
-    fontVariant: ["tabular-nums"],
-  },
-  amountRefund: {
-    color: COLORS.success,
-  },
-  rowBottom: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
+  failedWrap: {
     gap: SPACING.sm,
+  },
+  iconCircle: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    alignItems: "center",
+    justifyContent: "center",
+    flexShrink: 0,
+  },
+  inboxIcon: {
+    backgroundColor: COLORS.primarySoft,
+  },
+  mid: {
+    flex: 1,
+    gap: 2,
+  },
+  desc: {
+    fontSize: 15,
+    fontWeight: "600",
+    color: COLORS.ink,
+    letterSpacing: -0.1,
+  },
+  metaLine: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
   },
   meta: {
     fontSize: 12,
     color: COLORS.inkMuted,
-    flex: 1,
+    flexShrink: 1,
     fontVariant: ["tabular-nums"],
   },
-  retryRow: {
+  right: {
+    alignItems: "flex-end",
+    gap: 3,
+    flexShrink: 0,
+  },
+  amount: {
+    fontSize: 15,
+    fontWeight: "700",
+    color: COLORS.ink,
+    fontVariant: ["tabular-nums"],
+    letterSpacing: -0.2,
+  },
+  amountRefund: {
+    color: COLORS.success,
+  },
+  retryStrip: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
     gap: SPACING.sm,
-    paddingTop: SPACING.xs,
-    borderTopWidth: 1,
-    borderTopColor: COLORS.border,
+    backgroundColor: COLORS.dangerSoft,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: RADIUS.sm,
   },
   retryErrorText: {
     flex: 1,
     fontSize: 11,
     color: COLORS.danger,
-    fontWeight: "500",
+    fontWeight: "600",
   },
   sortPill: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 4,
+    gap: 3,
     backgroundColor: COLORS.primarySoft,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 3,
     borderRadius: RADIUS.pill,
   },
   sortPillText: {
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: "700",
     color: COLORS.primaryText,
   },

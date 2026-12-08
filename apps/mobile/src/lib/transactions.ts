@@ -185,6 +185,64 @@ export function buildTransactionSections(
   return sections;
 }
 
+export interface DateTransactionSection {
+  key: string; // YYYY-MM-DD
+  title: string;
+  count: number;
+  totalCents: number;
+  data: BudgetTransaction[];
+}
+
+function shiftIsoDay(isoDate: string, deltaDays: number): string {
+  if (!isValidIsoDate(isoDate)) return "";
+  const [y, m, d] = isoDate.split("-").map(Number);
+  const dt = new Date(Date.UTC(y!, m! - 1, d! + deltaDays));
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}-${String(dt.getUTCDate()).padStart(2, "0")}`;
+}
+
+/** Formats an ISO date into a crisp calendar group label (`Today`, `Yesterday`, `Fri, 4 Dec`). */
+export function formatFriendlyDateLabel(isoDate: string, todayIso: string): string {
+  if (isoDate === todayIso) return "Today";
+  if (isoDate === shiftIsoDay(todayIso, -1)) return "Yesterday";
+  if (!isValidIsoDate(isoDate)) return isoDate;
+  const [y, m, d] = isoDate.split("-").map(Number);
+  const dt = new Date(Date.UTC(y!, m! - 1, d!));
+  const sameYear = todayIso.slice(0, 4) === isoDate.slice(0, 4);
+  return new Intl.DateTimeFormat("en-AU", {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+    ...(sameYear ? {} : { year: "2-digit" }),
+    timeZone: "UTC",
+  }).format(dt);
+}
+
+/** Groups logged transactions descending by calendar date with exact integer-cent day totals. */
+export function groupTransactionsByDate(
+  items: ReadonlyArray<BudgetTransaction>,
+  todayIso: string,
+): DateTransactionSection[] {
+  const byDay = new Map<string, BudgetTransaction[]>();
+  for (const tx of items) {
+    const bucket = byDay.get(tx.txDate);
+    if (bucket) {
+      bucket.push(tx);
+    } else {
+      byDay.set(tx.txDate, [tx]);
+    }
+  }
+
+  return Array.from(byDay.entries())
+    .sort((a, b) => b[0].localeCompare(a[0]))
+    .map(([isoDate, dayItems]) => ({
+      key: isoDate,
+      title: formatFriendlyDateLabel(isoDate, todayIso),
+      count: dayItems.length,
+      totalCents: dayItems.reduce((sum, tx) => sum + tx.amountCents, 0),
+      data: dayItems,
+    }));
+}
+
 /** Formats the target Google Sheet tab label for a member and `YYYY-MM` month key. */
 export function getMemberMonthTabLabel(
   sheetConfig: SheetConfig,

@@ -17,7 +17,9 @@ import {
   type Household,
   type Member,
   type SetCategoryBudgetInput,
+  type SheetPullSummary,
   type SyncStatus,
+  type TransactionSource,
 } from "@budget-app/shared";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { generateUuid, getLocalTodayIso } from "./id";
@@ -34,6 +36,7 @@ export interface BudgetRepository {
   deleteTx(input: DeleteTxInput): Promise<BudgetTransaction>;
   setCategoryBudget(input: SetCategoryBudgetInput): Promise<Member>;
   retrySync(transactionId: string): Promise<boolean>;
+  pullFromSheets(months?: string[]): Promise<SheetPullSummary>;
   subscribe(onChange: () => void): () => void;
   simulateApplePayTap?(memberId: string): Promise<BudgetTransaction>;
 }
@@ -43,7 +46,7 @@ interface RpcRow {
   sheet_seq: number | string;
   household_id: string;
   member_id: string;
-  source: "apple_pay_shortcut" | "manual";
+  source: TransactionSource;
   status: "inbox" | "logged" | "dismissed" | "deleted";
   tx_date: string;
   occurred_at: string;
@@ -309,6 +312,35 @@ export class SupabaseBudgetRepository implements BudgetRepository {
     return Boolean(data);
   }
 
+  async pullFromSheets(months?: string[]): Promise<SheetPullSummary> {
+    const body = months && months.length > 0 ? { months } : {};
+    const { data, error } = await this.client.functions.invoke("pull-sheets", {
+      body,
+    });
+    if (error) {
+      throw new Error(
+        error.message || "Could not pull historical rows from Google Sheets.",
+      );
+    }
+    const raw = (data ?? {}) as Record<string, unknown>;
+    if (typeof raw.tabsScanned !== "number" || !Number.isFinite(raw.tabsScanned)) {
+      throw new Error("Unexpected response from Google Sheets sync function.");
+    }
+    return {
+      tabsScanned: Number(raw.tabsScanned ?? 0),
+      tabsSkipped: Number(raw.tabsSkipped ?? 0),
+      months: Array.isArray(raw.months) ? raw.months.map((m) => String(m)) : [],
+      inserted: Number(raw.inserted ?? 0),
+      restored: Number(raw.restored ?? 0),
+      removed: Number(raw.removed ?? 0),
+      activeImported: Number(raw.activeImported ?? 0),
+      skippedAppTagged: Number(raw.skippedAppTagged ?? 0),
+      warnings: Array.isArray(raw.warnings)
+        ? raw.warnings.map((w) => String(w))
+        : [],
+    };
+  }
+
   subscribe(onChange: () => void): () => void {
     const channel = this.client
       .channel(`household:${this.householdId}`)
@@ -347,6 +379,23 @@ const DEMO_SAMPLE_MERCHANTS = [
   { merchant: "Fuel Station", cents: 5400, card: "Visa" },
   { merchant: "City Bakery", cents: 1450, card: "Everyday" },
 ];
+
+function shiftMonthPrefix(baseMonthPrefix: string, deltaMonths: number): string {
+  const [yStr, mStr] = baseMonthPrefix.split("-");
+  const dt = new Date(Date.UTC(Number(yStr), Number(mStr) - 1 + deltaMonths, 1));
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}`;
+}
+
+function buildDemoTabLabel(monthPrefix: string, code: string): string {
+  const short = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+    "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+  ];
+  const [yStr, mStr] = monthPrefix.split("-");
+  const yy = (yStr ?? "2026").slice(-2);
+  const mon = short[Math.max(0, Math.min(11, Number(mStr) - 1))] ?? "Jan";
+  return `${mon}${yy} ${code}`;
+}
 
 /**
  * In-memory repository mirroring the exact idempotency + optimistic-concurrency
@@ -413,18 +462,55 @@ export class DemoBudgetRepository implements BudgetRepository {
     string,
     { txId: string; action: "approve" | "dismiss" | "edit" | "delete" }
   >();
-  private seq = 10;
+  private seq = 30;
   private sampleCursor = 0;
+  private demoPulledOnce = false;
 
   constructor() {
     const today = getLocalTodayIso();
     const monthPrefix = today.slice(0, 7);
+    const m1 = shiftMonthPrefix(monthPrefix, -1);
+    const m2 = shiftMonthPrefix(monthPrefix, -2);
+    const m3 = shiftMonthPrefix(monthPrefix, -3);
+    const m4 = shiftMonthPrefix(monthPrefix, -4);
+    const annieId = this.members[0]!.id;
+    const andrewId = this.members[1]!.id;
+    const makeSheetRow = (
+      idx: number,
+      memberId: string,
+      code: string,
+      mp: string,
+      day: string,
+      description: string,
+      categoryType: string,
+      amountCents: number,
+    ): BudgetTransaction => ({
+      id: `00000000-0000-4000-8000-0000000020${String(idx).padStart(2, "0")}`,
+      sheetSeq: 100 + idx,
+      householdId: this.household.id,
+      memberId,
+      source: "sheet_import",
+      status: "logged",
+      txDate: `${mp}-${day}`,
+      occurredAt: `${mp}-${day}T00:00:00Z`,
+      merchantRaw: null,
+      description,
+      categoryType,
+      amountCents,
+      cardLabel: buildDemoTabLabel(mp, code),
+      version: 1,
+      syncStatus: "synced",
+      syncError: null,
+      createdAt: `${mp}-${day}T00:00:00Z`,
+      updatedAt: `${mp}-${day}T00:00:00Z`,
+    });
+
     const seed: BudgetTransaction[] = [
       {
         id: "00000000-0000-4000-8000-000000001001",
         sheetSeq: 1,
         householdId: this.household.id,
-        memberId: this.members[0]!.id,
+        memberId: annieId,
         source: "apple_pay_shortcut",
         status: "inbox",
         txDate: today,
@@ -441,10 +527,30 @@ export class DemoBudgetRepository implements BudgetRepository {
         updatedAt: new Date().toISOString(),
       },
       {
+        id: "00000000-0000-4000-8000-000000001006",
+        sheetSeq: 6,
+        householdId: this.household.id,
+        memberId: annieId,
+        source: "apple_pay_shortcut",
+        status: "inbox",
+        txDate: today,
+        occurredAt: new Date(Date.now() - 600_000).toISOString(),
+        merchantRaw: "NEIGHBOURHOOD BAKERY",
+        description: "NEIGHBOURHOOD BAKERY",
+        categoryType: null,
+        amountCents: 1280,
+        cardLabel: "Everyday Card",
+        version: 1,
+        syncStatus: "not_synced",
+        syncError: null,
+        createdAt: new Date(Date.now() - 600_000).toISOString(),
+        updatedAt: new Date(Date.now() - 600_000).toISOString(),
+      },
+      {
         id: "00000000-0000-4000-8000-000000001002",
         sheetSeq: 2,
         householdId: this.household.id,
-        memberId: this.members[1]!.id,
+        memberId: andrewId,
         source: "apple_pay_shortcut",
         status: "inbox",
         txDate: today,
@@ -461,10 +567,30 @@ export class DemoBudgetRepository implements BudgetRepository {
         updatedAt: new Date().toISOString(),
       },
       {
+        id: "00000000-0000-4000-8000-000000001007",
+        sheetSeq: 7,
+        householdId: this.household.id,
+        memberId: andrewId,
+        source: "apple_pay_shortcut",
+        status: "inbox",
+        txDate: today,
+        occurredAt: new Date(Date.now() - 900_000).toISOString(),
+        merchantRaw: "METRO PETROL STATION",
+        description: "METRO PETROL STATION",
+        categoryType: null,
+        amountCents: 6450,
+        cardLabel: "Visa Debit",
+        version: 1,
+        syncStatus: "not_synced",
+        syncError: null,
+        createdAt: new Date(Date.now() - 900_000).toISOString(),
+        updatedAt: new Date(Date.now() - 900_000).toISOString(),
+      },
+      {
         id: "00000000-0000-4000-8000-000000001003",
         sheetSeq: 3,
         householdId: this.household.id,
-        memberId: this.members[0]!.id,
+        memberId: annieId,
         source: "apple_pay_shortcut",
         status: "logged",
         txDate: `${monthPrefix}-04`,
@@ -484,7 +610,7 @@ export class DemoBudgetRepository implements BudgetRepository {
         id: "00000000-0000-4000-8000-000000001004",
         sheetSeq: 4,
         householdId: this.household.id,
-        memberId: this.members[0]!.id,
+        memberId: annieId,
         source: "manual",
         status: "logged",
         txDate: `${monthPrefix}-03`,
@@ -504,7 +630,7 @@ export class DemoBudgetRepository implements BudgetRepository {
         id: "00000000-0000-4000-8000-000000001005",
         sheetSeq: 5,
         householdId: this.household.id,
-        memberId: this.members[1]!.id,
+        memberId: andrewId,
         source: "apple_pay_shortcut",
         status: "logged",
         txDate: `${monthPrefix}-05`,
@@ -520,6 +646,21 @@ export class DemoBudgetRepository implements BudgetRepository {
         createdAt: `${monthPrefix}-05T09:10:00Z`,
         updatedAt: `${monthPrefix}-05T09:12:00Z`,
       },
+      // Neutral placeholder historical months imported from Google Sheets (Demo Mode only)
+      makeSheetRow(1, annieId, "AQ", m1, "18", "Fresh Market", "GROCERIES", 18600),
+      makeSheetRow(2, annieId, "AQ", m1, "12", "Corner Ramen", "DINING OUT", 4800),
+      makeSheetRow(3, annieId, "AQ", m1, "07", "Pharmacy Essentials", "PERSONAL CARE", 3450),
+      makeSheetRow(4, andrewId, "AC", m1, "21", "Supermarket Run", "GROCERIES", 14200),
+      makeSheetRow(5, andrewId, "AC", m1, "15", "Cinema Tickets", "ENTERTAINMENT", 4400),
+      makeSheetRow(6, andrewId, "AC", m1, "04", "Highway Fuel", "AUTO", 7800),
+      makeSheetRow(7, annieId, "AQ", m2, "19", "Groceries Haul", "GROCERIES", 21400),
+      makeSheetRow(8, annieId, "AQ", m2, "10", "Homewares Store", "SHOPPING", 9500),
+      makeSheetRow(9, andrewId, "AC", m2, "22", "Weekend Brunch", "DINING OUT", 6200),
+      makeSheetRow(10, andrewId, "AC", m2, "11", "Train Pass", "TRAVEL", 5600),
+      makeSheetRow(11, annieId, "AQ", m3, "16", "Neighborhood Grocer", "GROCERIES", 16800),
+      makeSheetRow(12, andrewId, "AC", m3, "14", "Car Wash & Fuel", "AUTO", 9100),
+      makeSheetRow(13, annieId, "AQ", m4, "20", "Sample Grocery", "GROCERIES", 15500),
+      makeSheetRow(14, andrewId, "AC", m4, "09", "Sample Dinner", "DINING OUT", 7900),
     ];
     this.txs = new Map(seed.map((t) => [t.id, t]));
   }
@@ -658,6 +799,11 @@ export class DemoBudgetRepository implements BudgetRepository {
     }
     const current = this.txs.get(parsed.transactionId);
     if (!current) throw new Error("Transaction not found");
+    if (current.source === "sheet_import") {
+      throw new Error(
+        "Imported Google Sheets rows are read-only in the app. Edit in Google Sheets and pull again.",
+      );
+    }
     if (current.status !== "logged" || current.version !== parsed.expectedVersion) {
       throw new OptimisticConcurrencyError(
         "Another member updated this expense. Latest changes have been loaded.",
@@ -694,6 +840,11 @@ export class DemoBudgetRepository implements BudgetRepository {
     }
     const current = this.txs.get(parsed.transactionId);
     if (!current) throw new Error("Transaction not found");
+    if (current.source === "sheet_import") {
+      throw new Error(
+        "Imported Google Sheets rows are read-only in the app. Delete in Google Sheets and pull again.",
+      );
+    }
     if (current.status === "deleted" || current.version !== parsed.expectedVersion) {
       throw new OptimisticConcurrencyError(
         "Transaction changed before deletion.",
@@ -740,6 +891,55 @@ export class DemoBudgetRepository implements BudgetRepository {
       updatedAt: new Date().toISOString(),
     });
     return true;
+  }
+
+  async pullFromSheets(): Promise<SheetPullSummary> {
+    let inserted = 0;
+    if (!this.demoPulledOnce) {
+      this.demoPulledOnce = true;
+      const m5 = shiftMonthPrefix(getLocalTodayIso().slice(0, 7), -5);
+      const id = "00000000-0000-4000-8000-000000002099";
+      if (!this.txs.has(id)) {
+        this.txs.set(id, {
+          id,
+          sheetSeq: 199,
+          householdId: this.household.id,
+          memberId: this.members[0]!.id,
+          source: "sheet_import",
+          status: "logged",
+          txDate: `${m5}-14`,
+          occurredAt: `${m5}-14T00:00:00Z`,
+          merchantRaw: null,
+          description: "Historical Sheet Sample",
+          categoryType: "TRAVEL",
+          amountCents: 11200,
+          cardLabel: buildDemoTabLabel(m5, "AQ"),
+          version: 1,
+          syncStatus: "synced",
+          syncError: null,
+          createdAt: `${m5}-14T00:00:00Z`,
+          updatedAt: `${m5}-14T00:00:00Z`,
+        });
+        inserted = 1;
+      }
+    }
+    const importedRows = Array.from(this.txs.values()).filter(
+      (t) => t.source === "sheet_import" && t.status === "logged",
+    );
+    const months = Array.from(
+      new Set(importedRows.map((t) => t.txDate.slice(0, 7))),
+    ).sort((a, b) => b.localeCompare(a));
+    return {
+      tabsScanned: months.length * 2,
+      tabsSkipped: 0,
+      months,
+      inserted,
+      restored: 0,
+      removed: 0,
+      activeImported: importedRows.length,
+      skippedAppTagged: 3,
+      warnings: [],
+    };
   }
 
   subscribe(): () => void {

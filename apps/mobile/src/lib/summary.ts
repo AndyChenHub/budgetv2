@@ -69,6 +69,139 @@ export function formatMonthLabel(monthKey: string): string {
   }).format(dt);
 }
 
+const SHORT_MONTH_LABELS = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+] as const;
+
+/** Compact 3-letter pill label, e.g. `"Dec '26"` or `"Dec"` when matching `referenceYear`. */
+export function formatMonthShortLabel(
+  monthKey: string,
+  options: { referenceYear?: number; includeYear?: boolean } = {},
+): string {
+  const [yearStr, monthStr] = monthKey.split("-");
+  const year = Number(yearStr);
+  const month = Number(monthStr);
+  if (!year || !month || month < 1 || month > 12) return monthKey;
+  const mon = SHORT_MONTH_LABELS[month - 1]!;
+  const showYear =
+    options.includeYear === true ||
+    (options.referenceYear !== undefined && options.referenceYear !== year);
+  return showYear ? `${mon} '${String(year).slice(-2)}` : mon;
+}
+
+/** Compact currency text for chart bar labels (integer cents, zero float storage). */
+export function formatCompactCents(amountCents: number): string {
+  const sign = amountCents < 0 ? "−" : "";
+  const absDollars = Math.round(Math.abs(amountCents) / 100);
+  if (absDollars >= 10_000) {
+    return `${sign}$${Math.round(absDollars / 1000)}k`;
+  }
+  if (absDollars >= 1_000) {
+    const tenths = Math.round(absDollars / 100);
+    const whole = Math.floor(tenths / 10);
+    const rem = tenths % 10;
+    return rem === 0 ? `${sign}$${whole}k` : `${sign}$${whole}.${rem}k`;
+  }
+  return `${sign}$${absDollars}`;
+}
+
+export interface MonthlyTrendPoint {
+  monthKey: string;
+  shortLabel: string;
+  totalCents: number;
+  budgetCents: number;
+  count: number;
+  isOverBudget: boolean;
+}
+
+/** Computes chronological (oldest -> newest) monthly spend totals for historical trend bars. */
+export function computeMonthlyTrend(
+  transactions: ReadonlyArray<BudgetTransaction>,
+  members: ReadonlyArray<Member>,
+  monthKeysDesc: ReadonlyArray<string>,
+  options: { memberId?: string | null; maxMonths?: number } = {},
+): MonthlyTrendPoint[] {
+  const scopedMemberId = options.memberId ?? null;
+  const maxMonths = options.maxMonths ?? 12;
+  const scopedMembers = scopedMemberId
+    ? members.filter((m) => m.id === scopedMemberId)
+    : members;
+
+  let monthlyBudgetCents = 0;
+  for (const m of scopedMembers) {
+    for (const rawCap of Object.values(m.categoryBudgets ?? {})) {
+      if (Number.isSafeInteger(rawCap) && rawCap > 0) {
+        monthlyBudgetCents += rawCap;
+      }
+    }
+  }
+
+  const orderedAsc = [...monthKeysDesc]
+    .slice(0, Math.max(1, maxMonths))
+    .sort((a, b) => a.localeCompare(b));
+  const years = new Set(orderedAsc.map((k) => k.slice(0, 4)));
+  const multiYear = years.size > 1;
+
+  const totals = new Map<string, { totalCents: number; count: number }>();
+  for (const tx of transactions) {
+    if (tx.status !== "logged" || tx.txDate.length < 7) continue;
+    if (scopedMemberId !== null && tx.memberId !== scopedMemberId) continue;
+    const mk = tx.txDate.slice(0, 7);
+    const prev = totals.get(mk) ?? { totalCents: 0, count: 0 };
+    totals.set(mk, {
+      totalCents: prev.totalCents + tx.amountCents,
+      count: prev.count + 1,
+    });
+  }
+
+  return orderedAsc.map((monthKey) => {
+    const agg = totals.get(monthKey) ?? { totalCents: 0, count: 0 };
+    return {
+      monthKey,
+      shortLabel: formatMonthShortLabel(monthKey, { includeYear: multiYear }),
+      totalCents: agg.totalCents,
+      budgetCents: monthlyBudgetCents,
+      count: agg.count,
+      isOverBudget: monthlyBudgetCents > 0 && agg.totalCents > monthlyBudgetCents,
+    };
+  });
+}
+
+export interface MonthDelta {
+  diffCents: number;
+  percentChange: number;
+  direction: "up" | "down" | "flat";
+}
+
+/** Compares two months' net spend when the baseline month has positive spend. */
+export function computeMonthOverMonthDelta(
+  currentCents: number,
+  previousCents: number,
+): MonthDelta | null {
+  if (previousCents <= 0) return null;
+  const diffCents = currentCents - previousCents;
+  if (diffCents === 0) {
+    return { diffCents: 0, percentChange: 0, direction: "flat" };
+  }
+  const percentChange = Math.round((Math.abs(diffCents) / previousCents) * 100);
+  return {
+    diffCents,
+    percentChange,
+    direction: diffCents > 0 ? "up" : "down",
+  };
+}
+
 export function computeMonthlySummary(
   transactions: ReadonlyArray<BudgetTransaction>,
   members: ReadonlyArray<Member>,

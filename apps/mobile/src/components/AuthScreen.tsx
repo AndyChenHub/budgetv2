@@ -15,7 +15,7 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useBudget } from "../context/BudgetContext";
 import { formatHouseholdLoadError } from "../lib/auth";
-import { COLORS, RADIUS, SPACING } from "../theme";
+import { COLORS, RADIUS, SHADOWS, SPACING } from "../theme";
 
 interface AuthScreenProps {
   variant: "loading" | "sign_in" | "unlinked" | "load_error";
@@ -326,13 +326,14 @@ const styles = StyleSheet.create({
     gap: SPACING.sm,
   },
   logoMark: {
-    width: 64,
-    height: 64,
-    borderRadius: 18,
-    backgroundColor: COLORS.primary,
+    width: 66,
+    height: 66,
+    borderRadius: 20,
+    backgroundColor: COLORS.heroBg,
     alignItems: "center",
     justifyContent: "center",
     marginBottom: SPACING.xs,
+    ...SHADOWS.elevated,
   },
   brandTitle: {
     fontSize: 28,
@@ -349,11 +350,12 @@ const styles = StyleSheet.create({
   },
   card: {
     backgroundColor: COLORS.surface,
-    borderRadius: RADIUS.lg,
+    borderRadius: RADIUS.xl,
     padding: SPACING.xl,
     borderWidth: 1,
     borderColor: COLORS.border,
     gap: SPACING.md,
+    ...SHADOWS.elevated,
   },
   badgeIcon: {
     width: 52,

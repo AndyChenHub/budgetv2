@@ -343,6 +343,320 @@ export function dateToSheetsSerial(dateStr: string): number {
   return Math.round((utcMs - SHEETS_EPOCH_UTC_MS) / MS_PER_DAY);
 }
 
+export function sheetsSerialToDate(serial: number): string {
+  if (!Number.isFinite(serial) || serial < 1 || serial > 2958465) {
+    throw new Error(`Invalid Google Sheets date serial: ${serial}`);
+  }
+  const days = Math.floor(serial);
+  const dt = new Date(SHEETS_EPOCH_UTC_MS + days * MS_PER_DAY);
+  const yyyy = String(dt.getUTCFullYear()).padStart(4, "0");
+  const mm = String(dt.getUTCMonth() + 1).padStart(2, "0");
+  const dd = String(dt.getUTCDate()).padStart(2, "0");
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+export interface ParsedMonthlyTab {
+  monthKey: string;
+  year: number;
+  month: number;
+  sheetCodeNorm: string;
+}
+
+const MONTH_NAME_MAP: Record<string, number> = {
+  jan: 1,
+  feb: 2,
+  mar: 3,
+  apr: 4,
+  may: 5,
+  jun: 6,
+  jul: 7,
+  aug: 8,
+  sep: 9,
+  sept: 9,
+  oct: 10,
+  nov: 11,
+  dec: 12,
+};
+
+const MONTHLY_TAB_PATTERN =
+  /^(jan|feb|mar|apr|may|jun|jul|aug|sept|sep|oct|nov|dec)(\d{4}|\d{2})([a-z0-9]+)$/;
+
+export function parseMonthlyTabTitle(title: string): ParsedMonthlyTab | null {
+  const norm = normalizeTabTitle(title);
+  const match = MONTHLY_TAB_PATTERN.exec(norm);
+  if (!match) return null;
+  const month = MONTH_NAME_MAP[match[1]!];
+  if (!month) return null;
+  const rawYear = match[2]!;
+  const year = rawYear.length === 2 ? 2000 + Number(rawYear) : Number(rawYear);
+  if (year < 2000 || year > 2099) return null;
+  return {
+    monthKey: `${year}-${String(month).padStart(2, "0")}`,
+    year,
+    month,
+    sheetCodeNorm: match[3]!,
+  };
+}
+
+function buildValidIso(year: number, month: number, day: number): string | null {
+  if (year < 2000 || year > 2099 || month < 1 || month > 12 || day < 1 || day > 31) {
+    return null;
+  }
+  const candidate = `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+  return isValidIsoDate(candidate) ? candidate : null;
+}
+
+/**
+ * Parses a Google Sheets date cell (`SERIAL_NUMBER`, ISO `YYYY-MM-DD`, AU
+ * `D/M/YYYY` or `D/M`, or `D Mmm [YY]`). Falls back to the 1st of the tab's month.
+ */
+export function parseSheetDateCell(
+  raw: unknown,
+  fallbackYear: number,
+  fallbackMonth: number,
+): string {
+  const fallback = `${fallbackYear}-${String(fallbackMonth).padStart(2, "0")}-01`;
+  if (typeof raw === "number" && Number.isFinite(raw)) {
+    if (raw >= 36526 && raw <= 73050) {
+      return sheetsSerialToDate(raw);
+    }
+    return fallback;
+  }
+  if (typeof raw !== "string") return fallback;
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) return fallback;
+
+  if (/^\d{5}(?:\.\d+)?$/.test(trimmed)) {
+    const num = Number(trimmed);
+    if (num >= 36526 && num <= 73050) {
+      return sheetsSerialToDate(num);
+    }
+  }
+
+  const isoLead = /^(\d{4})-(\d{2})-(\d{2})/.exec(trimmed);
+  if (isoLead) {
+    const valid = buildValidIso(Number(isoLead[1]), Number(isoLead[2]), Number(isoLead[3]));
+    if (valid) return valid;
+  }
+
+  const slashFull = /^(\d{1,2})[/-](\d{1,2})[/-](\d{2}|\d{4})$/.exec(trimmed);
+  if (slashFull) {
+    const a = Number(slashFull[1]);
+    const b = Number(slashFull[2]);
+    const yrRaw = slashFull[3]!;
+    const yr = yrRaw.length === 2 ? 2000 + Number(yrRaw) : Number(yrRaw);
+    // Prefer AU D/M/YYYY; swap if user typed US M/D/YYYY (b > 12).
+    const iso = b > 12 && a <= 12 ? buildValidIso(yr, a, b) : buildValidIso(yr, b, a);
+    if (iso) return iso;
+  }
+
+  const slashShort = /^(\d{1,2})[/-](\d{1,2})$/.exec(trimmed);
+  if (slashShort) {
+    const a = Number(slashShort[1]);
+    const b = Number(slashShort[2]);
+    const iso =
+      b > 12 && a <= 12
+        ? buildValidIso(fallbackYear, a, b)
+        : buildValidIso(fallbackYear, b, a);
+    if (iso) return iso;
+  }
+
+  const dayMon =
+    /^(\d{1,2})[\s-]+(jan|feb|mar|apr|may|jun|jul|aug|sept|sep|oct|nov|dec)[a-z]*(?:[\s,-]+(\d{2}|\d{4}))?$/i.exec(
+      trimmed,
+    );
+  if (dayMon) {
+    const day = Number(dayMon[1]);
+    const mon = MONTH_NAME_MAP[dayMon[2]!.toLowerCase()] ?? 0;
+    const yrRaw = dayMon[3];
+    const yr = yrRaw
+      ? yrRaw.length === 2
+        ? 2000 + Number(yrRaw)
+        : Number(yrRaw)
+      : fallbackYear;
+    const iso = buildValidIso(yr, mon, day);
+    if (iso) return iso;
+  }
+
+  return fallback;
+}
+
+/** Parses an unformatted or formatted Google Sheets currency cell into signed integer cents (or null if empty/zero/invalid). */
+export function parseSheetAmountToCents(
+  raw: unknown,
+  amountSign: "positive" | "negative" = "positive",
+): number | null {
+  let cents: number | null = null;
+  if (typeof raw === "number") {
+    if (!Number.isFinite(raw)) return null;
+    const rounded = Math.round(raw * 100);
+    if (!Number.isSafeInteger(rounded) || rounded === 0 || Math.abs(rounded) > MAX_AMOUNT_CENTS) {
+      return null;
+    }
+    cents = rounded;
+  } else if (typeof raw === "string") {
+    let working = raw.trim();
+    if (working.length === 0 || working === "-" || working === "$-" || working === "$0" || working === "$0.00") {
+      return null;
+    }
+    // Support accounting negatives like "($15.00)" or "(15.00)".
+    const acctMatch = /^\((.+)\)$/.exec(working);
+    let acctNeg = false;
+    if (acctMatch) {
+      acctNeg = true;
+      working = acctMatch[1]!.trim();
+    }
+    try {
+      const parsed = parseCurrencyToCents(working, { allowNegative: true });
+      cents = acctNeg ? -Math.abs(parsed) : parsed;
+    } catch {
+      return null;
+    }
+  } else {
+    return null;
+  }
+
+  return amountSign === "negative" ? -cents : cents;
+}
+
+export interface ExtractedSheetRow {
+  rowIndex: number; // 0-based
+  txDate: string; // YYYY-MM-DD
+  description: string;
+  categoryType: string;
+  amountCents: number;
+}
+
+export interface ExtractBoundedRowsOptions {
+  headerMarker?: string;
+  footerMarker?: string;
+  dateOffset: number;
+  txOffset: number;
+  typeOffset: number;
+  amountOffset: number;
+  fallbackHeaderRowCount?: number;
+  fallbackYear: number;
+  fallbackMonth: number;
+  amountSign?: "positive" | "negative";
+  categories?: ReadonlyArray<string>;
+  skipRowIndices?: ReadonlySet<number>;
+}
+
+export interface ExtractBoundedRowsResult {
+  foundHeader: boolean;
+  headerRowIndex: number;
+  totalRowIndex: number | null;
+  rows: ExtractedSheetRow[];
+  skippedAppTagged: number;
+}
+
+/**
+ * Extracts non-empty, non-zero transaction rows strictly between `headerMarker`
+ * (`DATE`) and `footerMarker` (`Total`), skipping app-tagged rows owned by Postgres.
+ */
+export function extractBoundedTableRows(
+  rawRows: ReadonlyArray<ReadonlyArray<unknown>>,
+  options: ExtractBoundedRowsOptions,
+): ExtractBoundedRowsResult {
+  const headerMarker = options.headerMarker?.trim().toLowerCase() ?? "";
+  const footerMarker = options.footerMarker?.trim().toLowerCase() ?? "";
+
+  let headerRowIndex = (options.fallbackHeaderRowCount ?? 1) - 1;
+  if (headerMarker.length > 0) {
+    let found = -1;
+    for (let i = 0; i < rawRows.length; i += 1) {
+      const cell = String(rawRows[i]?.[options.dateOffset] ?? "").trim().toLowerCase();
+      if (cell === headerMarker) {
+        found = i;
+        break;
+      }
+    }
+    if (found === -1) {
+      return {
+        foundHeader: false,
+        headerRowIndex: -1,
+        totalRowIndex: null,
+        rows: [],
+        skippedAppTagged: 0,
+      };
+    }
+    headerRowIndex = found;
+  }
+
+  let totalRowIndex: number | null = null;
+  if (footerMarker.length > 0) {
+    for (let i = headerRowIndex + 1; i < rawRows.length; i += 1) {
+      const cell = String(rawRows[i]?.[options.dateOffset] ?? "").trim().toLowerCase();
+      if (cell === footerMarker) {
+        totalRowIndex = i;
+        break;
+      }
+    }
+  }
+
+  const catLookup = new Map<string, string>();
+  for (const cat of options.categories ?? []) {
+    const clean = cat.trim();
+    if (clean.length > 0) {
+      catLookup.set(clean.toLowerCase(), clean);
+    }
+  }
+
+  const scanEnd = totalRowIndex !== null ? totalRowIndex : rawRows.length;
+  const extracted: ExtractedSheetRow[] = [];
+  let skippedAppTagged = 0;
+
+  for (let i = headerRowIndex + 1; i < scanEnd; i += 1) {
+    if (options.skipRowIndices?.has(i)) {
+      skippedAppTagged += 1;
+      continue;
+    }
+    const row = rawRows[i];
+    if (!row || row.length === 0) continue;
+
+    const amountCents = parseSheetAmountToCents(
+      row[options.amountOffset],
+      options.amountSign ?? "positive",
+    );
+    if (amountCents === null) continue;
+
+    const rawCat = String(row[options.typeOffset] ?? "")
+      .replace(/[\r\n]+/g, " ")
+      .trim();
+    const categoryType =
+      rawCat.length === 0
+        ? "UNCATEGORISED"
+        : (catLookup.get(rawCat.toLowerCase()) ?? rawCat.toUpperCase()).slice(0, 80);
+
+    const rawDesc = String(row[options.txOffset] ?? "")
+      .replace(/[\r\n]+/g, " ")
+      .trim();
+    const description = (rawDesc.length > 0 ? rawDesc : categoryType).slice(0, 200);
+
+    const txDate = parseSheetDateCell(
+      row[options.dateOffset],
+      options.fallbackYear,
+      options.fallbackMonth,
+    );
+
+    extracted.push({
+      rowIndex: i,
+      txDate,
+      description,
+      categoryType,
+      amountCents,
+    });
+  }
+
+  return {
+    foundHeader: true,
+    headerRowIndex,
+    totalRowIndex,
+    rows: extracted,
+    skippedAppTagged,
+  };
+}
+
 export function encodeSyncTag(seq: number): string {
   if (!Number.isSafeInteger(seq) || seq <= 0) {
     throw new Error(`sheet_seq must be a positive safe integer, got ${seq}`);

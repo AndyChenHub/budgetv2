@@ -4,10 +4,14 @@ import {
   formatCents,
   parseCurrencyToCents,
 } from "@budget-app/shared";
-import { useEffect, useMemo, useState } from "react";
+import * as Haptics from "expo-haptics";
+import { useLocalSearchParams, useRouter } from "expo-router";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  ActivityIndicator,
   Modal,
   Pressable,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
@@ -15,25 +19,38 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { MonthStrip } from "../../components/MonthStrip";
+import { MonthlyTrendChart } from "../../components/MonthlyTrendChart";
 import { useBudget } from "../../context/BudgetContext";
+import { formatCategoryLabel, getCategoryVisual } from "../../lib/categories";
 import { getCurrentMonthKey } from "../../lib/id";
 import {
+  computeMonthOverMonthDelta,
   computeMonthlySummary,
+  computeMonthlyTrend,
   formatMonthLabel,
+  formatMonthShortLabel,
   getAvailableMonths,
 } from "../../lib/summary";
 import {
   countAllUnsorted,
   countUnsortedForMember,
 } from "../../lib/transactions";
-import { COLORS, RADIUS, SPACING } from "../../theme";
+import { COLORS, RADIUS, SHADOWS, SPACING } from "../../theme";
 
 export default function SummaryScreen() {
+  const router = useRouter();
+  const params = useLocalSearchParams<{ month?: string }>();
   const {
     household,
     members,
     activeMember,
     transactions,
+    myUnsortedCount,
+    refreshing,
+    refresh,
+    pullingSheets,
+    pullFromSheets,
     setCategoryBudget,
   } = useBudget();
 
@@ -48,15 +65,40 @@ export default function SummaryScreen() {
   const [budgetInput, setBudgetInput] = useState("");
   const [budgetError, setBudgetError] = useState<string | null>(null);
   const [savingBudget, setSavingBudget] = useState(false);
+  const [toast, setToast] = useState<{ text: string; tone: "ok" | "err" } | null>(
+    null,
+  );
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    const requested = typeof params.month === "string" ? params.month : "";
+    if (requested && months.includes(requested)) {
+      setSelectedMonth(requested);
+    }
+  }, [params.month, months]);
 
   useEffect(() => {
     setEditingCategory(null);
   }, [activeMember?.id, memberScope]);
 
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
+
+  function showToast(text: string, tone: "ok" | "err" = "ok") {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    setToast({ text, tone });
+    toastTimerRef.current = setTimeout(() => setToast(null), 3200);
+  }
+
   const effectiveMonth = months.includes(selectedMonth)
     ? selectedMonth
     : currentMonth;
   const monthIdx = Math.max(0, months.indexOf(effectiveMonth));
+  const prevMonthKey = months[monthIdx + 1] ?? null;
+
   const scopedMember =
     memberScope === "all"
       ? null
@@ -71,12 +113,49 @@ export default function SummaryScreen() {
     [transactions, members, effectiveMonth, household.categories, scopedMember],
   );
 
+  const prevSummary = useMemo(
+    () =>
+      prevMonthKey
+        ? computeMonthlySummary(transactions, members, prevMonthKey, {
+            categories: household.categories,
+            memberId: scopedMember?.id ?? null,
+          })
+        : null,
+    [transactions, members, prevMonthKey, household.categories, scopedMember],
+  );
+
+  const momDelta = useMemo(
+    () =>
+      prevSummary
+        ? computeMonthOverMonthDelta(summary.totalCents, prevSummary.totalCents)
+        : null,
+    [summary.totalCents, prevSummary],
+  );
+
+  const trendPoints = useMemo(
+    () =>
+      computeMonthlyTrend(transactions, members, months, {
+        memberId: scopedMember?.id ?? null,
+        maxMonths: 12,
+      }),
+    [transactions, members, months, scopedMember],
+  );
+
   const scopedUnsortedCount = useMemo(
     () =>
       scopedMember
         ? countUnsortedForMember(transactions, scopedMember.id)
         : countAllUnsorted(transactions),
     [transactions, scopedMember],
+  );
+
+  const positiveSpendCategories = useMemo(
+    () => summary.byCategory.filter((r) => r.totalCents > 0),
+    [summary.byCategory],
+  );
+  const positiveSpendSum = useMemo(
+    () => positiveSpendCategories.reduce((s, r) => s + r.totalCents, 0),
+    [positiveSpendCategories],
   );
 
   const canEditBudget =
@@ -99,12 +178,19 @@ export default function SummaryScreen() {
     setBudgetError(null);
     const trimmed = budgetInput.trim();
     let cents = 0;
-    if (trimmed !== "" && trimmed !== "0" && trimmed !== "0.00" && trimmed !== "$0") {
+    if (
+      trimmed !== "" &&
+      trimmed !== "0" &&
+      trimmed !== "0.00" &&
+      trimmed !== "$0"
+    ) {
       try {
         cents = parseCurrencyToCents(trimmed);
       } catch (err) {
         setBudgetError(
-          err instanceof Error ? err.message : "Enter 0 or a valid positive amount.",
+          err instanceof Error
+            ? err.message
+            : "Enter 0 or a valid positive amount.",
         );
         return;
       }
@@ -113,6 +199,9 @@ export default function SummaryScreen() {
     try {
       await setCategoryBudget(budgetEditTarget.id, editingCategory, cents);
       setEditingCategory(null);
+      showToast(
+        `Saved ${formatCategoryLabel(editingCategory)} cap`,
+      );
     } catch (err) {
       setBudgetError(
         err instanceof Error ? err.message : "Failed to save budget cap.",
@@ -122,59 +211,121 @@ export default function SummaryScreen() {
     }
   }
 
+  async function handlePullSheets() {
+    if (pullingSheets) return;
+    try {
+      const res = await pullFromSheets();
+      await Haptics.notificationAsync(
+        Haptics.NotificationFeedbackType.Success,
+      ).catch(() => undefined);
+      const changed = res.inserted + res.restored + res.removed;
+      showToast(
+        changed > 0
+          ? `Synced ${res.months.length} month(s) · ${res.inserted + res.restored} imported`
+          : `All ${res.tabsScanned} Sheet tab(s) already up to date`,
+      );
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : "Could not pull from Google Sheets.",
+        "err",
+      );
+    }
+  }
+
   const hasAnyBudget = summary.totalBudgetCents > 0;
   const overallOver = hasAnyBudget && summary.leftToSpendCents < 0;
+  const overallPct = hasAnyBudget
+    ? Math.max(
+        0,
+        Math.round((summary.totalCents / summary.totalBudgetCents) * 100),
+      )
+    : 0;
+  const overallFillColor = overallOver
+    ? COLORS.heroNegative
+    : overallPct >= 85
+      ? "#FBBF24"
+      : COLORS.primaryBright;
 
   return (
     <SafeAreaView style={styles.safe} edges={["top"]}>
-      <ScrollView contentContainerStyle={styles.content}>
-        <View>
-          <Text style={styles.eyebrow}>{household.name}</Text>
-          <Text style={styles.title}>Summary</Text>
+      <ScrollView
+        contentContainerStyle={styles.content}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => void refresh()}
+            tintColor={COLORS.primary}
+          />
+        }
+      >
+        <View style={styles.topHeader}>
+          <View>
+            <Text style={styles.eyebrow}>{household.name}</Text>
+            <Text style={styles.title}>Summary</Text>
+          </View>
+          <Pressable
+            onPress={() => void handlePullSheets()}
+            disabled={pullingSheets}
+            style={({ pressed }) => [
+              styles.syncPill,
+              pressed && styles.syncPillPressed,
+            ]}
+            accessibilityRole="button"
+            accessibilityLabel="Pull historical data from Google Sheets"
+          >
+            {pullingSheets ? (
+              <ActivityIndicator size="small" color={COLORS.primary} />
+            ) : (
+              <Ionicons
+                name="cloud-download-outline"
+                size={15}
+                color={COLORS.primaryText}
+              />
+            )}
+            <Text style={styles.syncPillText}>
+              {pullingSheets ? "Syncing…" : "Pull Sheets"}
+            </Text>
+          </Pressable>
         </View>
 
-        <View style={styles.monthBar}>
-          <Pressable
-            onPress={() => {
-              const older = months[monthIdx + 1];
-              if (older) setSelectedMonth(older);
-            }}
-            disabled={monthIdx >= months.length - 1}
-            style={styles.monthArrow}
-            accessibilityRole="button"
-            accessibilityLabel="Previous month"
+        {toast ? (
+          <View
+            style={[
+              styles.toast,
+              toast.tone === "err" ? styles.toastErr : styles.toastOk,
+            ]}
+            accessibilityRole="alert"
           >
             <Ionicons
-              name="chevron-back"
-              size={20}
-              color={
-                monthIdx >= months.length - 1 ? COLORS.border : COLORS.inkSecondary
-              }
+              name={toast.tone === "err" ? "alert-circle" : "checkmark-circle"}
+              size={15}
+              color={toast.tone === "err" ? COLORS.danger : COLORS.primary}
             />
-          </Pressable>
-          <Text style={styles.monthLabel}>{formatMonthLabel(effectiveMonth)}</Text>
-          <Pressable
-            onPress={() => {
-              const newer = months[monthIdx - 1];
-              if (newer) setSelectedMonth(newer);
-            }}
-            disabled={monthIdx <= 0}
-            style={styles.monthArrow}
-            accessibilityRole="button"
-            accessibilityLabel="Next month"
-          >
-            <Ionicons
-              name="chevron-forward"
-              size={20}
-              color={monthIdx <= 0 ? COLORS.border : COLORS.inkSecondary}
-            />
-          </Pressable>
-        </View>
+            <Text
+              style={[
+                styles.toastText,
+                toast.tone === "err" ? styles.toastTextErr : styles.toastTextOk,
+              ]}
+            >
+              {toast.text}
+            </Text>
+          </View>
+        ) : null}
+
+        <MonthStrip
+          months={months}
+          selectedMonth={effectiveMonth}
+          onSelect={setSelectedMonth}
+          horizontalPadding={0}
+        />
 
         <View style={styles.segmented} accessibilityRole="tablist">
           <Pressable
             onPress={() => setMemberScope("all")}
-            style={[styles.segBtn, memberScope === "all" && styles.segBtnActive]}
+            style={[
+              styles.segBtn,
+              memberScope === "all" && styles.segBtnActive,
+            ]}
             accessibilityRole="tab"
             aria-selected={memberScope === "all"}
             accessibilityState={{ selected: memberScope === "all" }}
@@ -199,18 +350,94 @@ export default function SummaryScreen() {
                 aria-selected={active}
                 accessibilityState={{ selected: active }}
               >
-                <Text style={[styles.segText, active && styles.segTextActive]}>
-                  {m.displayName}
-                </Text>
+                <View style={styles.segInner}>
+                  <View
+                    style={[styles.segDot, { backgroundColor: m.avatarColor }]}
+                  />
+                  <Text
+                    style={[styles.segText, active && styles.segTextActive]}
+                  >
+                    {m.displayName}
+                  </Text>
+                </View>
               </Pressable>
             );
           })}
         </View>
 
+        {myUnsortedCount > 0 ? (
+          <Pressable
+            onPress={() => router.push("/(tabs)")}
+            style={styles.pendingBanner}
+            accessibilityRole="button"
+          >
+            <View style={styles.pendingLeft}>
+              <View style={styles.pendingDot} />
+              <Text style={styles.pendingText}>
+                {myUnsortedCount} pending tap
+                {myUnsortedCount === 1 ? "" : "s"} waiting to classify on Home
+              </Text>
+            </View>
+            <Ionicons
+              name="arrow-forward"
+              size={15}
+              color={COLORS.primaryText}
+            />
+          </Pressable>
+        ) : null}
+
         <View style={styles.heroCard}>
-          <Text style={styles.heroLabel}>
-            {scopedMember ? `${scopedMember.displayName} · Actual spend` : "Household · Actual spend"}
-          </Text>
+          <View style={styles.heroTopRow}>
+            <Text style={styles.heroLabel}>
+              {formatMonthLabel(effectiveMonth)} ·{" "}
+              {scopedMember ? scopedMember.displayName : "Household"}
+            </Text>
+            {momDelta && prevMonthKey ? (
+              <View
+                style={[
+                  styles.deltaPill,
+                  momDelta.direction === "down"
+                    ? styles.deltaDown
+                    : momDelta.direction === "up"
+                      ? styles.deltaUp
+                      : styles.deltaFlat,
+                ]}
+              >
+                <Ionicons
+                  name={
+                    momDelta.direction === "down"
+                      ? "trending-down"
+                      : momDelta.direction === "up"
+                        ? "trending-up"
+                        : "remove"
+                  }
+                  size={12}
+                  color={
+                    momDelta.direction === "down"
+                      ? COLORS.heroPositive
+                      : momDelta.direction === "up"
+                        ? COLORS.heroNegative
+                        : COLORS.heroSub
+                  }
+                />
+                <Text
+                  style={[
+                    styles.deltaText,
+                    momDelta.direction === "down"
+                      ? styles.heroUnder
+                      : momDelta.direction === "up"
+                        ? styles.heroOver
+                        : styles.deltaFlatText,
+                  ]}
+                >
+                  {momDelta.direction === "flat"
+                    ? `Same vs ${formatMonthShortLabel(prevMonthKey)}`
+                    : `${momDelta.percentChange}% vs ${formatMonthShortLabel(prevMonthKey)}`}
+                </Text>
+              </View>
+            ) : null}
+          </View>
+
           <Text style={styles.heroValue}>
             {formatCents(summary.totalCents, household.currencyCode)}
           </Text>
@@ -218,185 +445,332 @@ export default function SummaryScreen() {
             {summary.transactionCount} transaction
             {summary.transactionCount === 1 ? "" : "s"}
             {summary.refundTotalCents < 0
-              ? ` · incl. ${formatCents(summary.refundTotalCents, household.currencyCode)} refunds`
+              ? ` · incl. ${formatCents(Math.abs(summary.refundTotalCents), household.currencyCode)} refunds`
               : ""}
-            {scopedUnsortedCount > 0 ? ` · ${scopedUnsortedCount} unsorted` : ""}
+            {scopedUnsortedCount > 0 ? ` · ${scopedUnsortedCount} pending` : ""}
           </Text>
 
           {hasAnyBudget ? (
-            <View style={styles.heroStatsRow}>
-              <View style={styles.heroStat}>
-                <Text style={styles.heroStatLabel}>Budget</Text>
-                <Text style={styles.heroStatValue}>
-                  {formatCents(summary.totalBudgetCents, household.currencyCode)}
-                </Text>
-              </View>
-              <View style={styles.heroStatDivider} />
-              <View style={styles.heroStat}>
-                <Text style={styles.heroStatLabel}>
-                  {overallOver ? "Over budget" : "Left to spend"}
-                </Text>
-                <Text
+            <>
+              <View style={styles.heroTrack}>
+                <View
                   style={[
-                    styles.heroStatValue,
-                    overallOver ? styles.heroOver : styles.heroUnder,
+                    styles.heroFill,
+                    {
+                      width: `${Math.min(
+                        Math.max(overallPct, summary.totalCents > 0 ? 2 : 0),
+                        100,
+                      )}%`,
+                      backgroundColor: overallFillColor,
+                    },
                   ]}
-                >
-                  {formatCents(
-                    overallOver
-                      ? Math.abs(summary.leftToSpendCents)
-                      : summary.leftToSpendCents,
-                    household.currencyCode,
-                  )}
-                </Text>
+                />
               </View>
-            </View>
+
+              <View style={styles.heroStatsRow}>
+                <View style={styles.heroStat}>
+                  <Text style={styles.heroStatLabel}>Budget</Text>
+                  <Text style={styles.heroStatValue}>
+                    {formatCents(
+                      summary.totalBudgetCents,
+                      household.currencyCode,
+                    )}
+                  </Text>
+                </View>
+                <View style={styles.heroStatDivider} />
+                <View style={styles.heroStat}>
+                  <Text style={styles.heroStatLabel}>Used</Text>
+                  <Text style={styles.heroStatValue}>{overallPct}%</Text>
+                </View>
+                <View style={styles.heroStatDivider} />
+                <View style={styles.heroStat}>
+                  <Text style={styles.heroStatLabel}>
+                    {overallOver ? "Over" : "Left"}
+                  </Text>
+                  <Text
+                    style={[
+                      styles.heroStatValue,
+                      overallOver ? styles.heroOver : styles.heroUnder,
+                    ]}
+                  >
+                    {formatCents(
+                      Math.abs(summary.leftToSpendCents),
+                      household.currencyCode,
+                    )}
+                  </Text>
+                </View>
+              </View>
+            </>
           ) : null}
         </View>
 
+        {trendPoints.length > 1 ? (
+          <MonthlyTrendChart
+            points={trendPoints}
+            selectedMonth={effectiveMonth}
+            onSelectMonth={setSelectedMonth}
+          />
+        ) : (
+          <Pressable
+            onPress={() => void handlePullSheets()}
+            disabled={pullingSheets}
+            style={styles.historyPrompt}
+            accessibilityRole="button"
+          >
+            <View style={styles.historyPromptIcon}>
+              <Ionicons
+                name="bar-chart-outline"
+                size={20}
+                color={COLORS.primary}
+              />
+            </View>
+            <View style={styles.historyPromptBody}>
+              <Text style={styles.historyPromptTitle}>
+                Unlock historical month trends
+              </Text>
+              <Text style={styles.historyPromptSub}>
+                Pull past tabs from Google Sheets to compare spending across all
+                months.
+              </Text>
+            </View>
+            <Ionicons
+              name="chevron-forward"
+              size={18}
+              color={COLORS.inkMuted}
+            />
+          </Pressable>
+        )}
+
         <View style={styles.section}>
           <View style={styles.sectionHeader}>
-            <Text style={styles.sectionTitle}>Category Budgets</Text>
+            <Text style={styles.sectionTitle}>Category Breakdown</Text>
             <Text style={styles.sectionHint}>
               {canEditBudget
                 ? scopedMember
-                  ? "Tap row to edit cap"
-                  : `Tap to edit ${activeMember.displayName}'s cap`
+                  ? "Tap to edit cap"
+                  : `Tap for ${activeMember.displayName}'s cap`
                 : scopedMember
-                  ? `${scopedMember.displayName}'s caps · view only`
+                  ? "View only"
                   : ""}
             </Text>
           </View>
 
-          {summary.byCategory.map((row) => {
-            const barWidth =
-              row.budgetPercent !== null
-                ? Math.min(row.budgetPercent, 100)
-                : row.percent;
-            const showBar = barWidth > 0;
+          {positiveSpendSum > 0 ? (
+            <View style={styles.mixBar}>
+              {positiveSpendCategories.map((row) => {
+                const vis = getCategoryVisual(row.category);
+                const share = (row.totalCents / positiveSpendSum) * 100;
+                return (
+                  <View
+                    key={row.category}
+                    style={[
+                      styles.mixSeg,
+                      { flexGrow: Math.max(share, 1), backgroundColor: vis.color },
+                    ]}
+                  />
+                );
+              })}
+            </View>
+          ) : null}
 
-            return (
-              <Pressable
-                key={row.category}
-                onPress={
-                  canEditBudget ? () => openBudgetEditor(row.category) : undefined
-                }
-                disabled={!canEditBudget}
-                style={styles.catRow}
-                accessibilityRole={canEditBudget ? "button" : undefined}
-                accessibilityLabel={
-                  canEditBudget
-                    ? `Edit ${row.category} monthly budget`
-                    : `${row.category} monthly budget`
-                }
-              >
-                <View style={styles.barTop}>
-                  <Text style={styles.barName}>
-                    {row.category}{" "}
-                    {row.count > 0 ? (
-                      <Text style={styles.barCount}>({row.count})</Text>
-                    ) : null}
-                  </Text>
-                  <Text style={styles.barAmount}>
-                    {formatCents(row.totalCents, household.currencyCode)}
-                    {row.budgetCents > 0
-                      ? ` / ${formatCents(row.budgetCents, household.currencyCode)}`
-                      : ""}
-                  </Text>
-                </View>
-                <View style={styles.track}>
-                  {showBar ? (
-                    <View
-                      style={[
-                        styles.fill,
-                        row.isOverBudget && styles.fillOver,
-                        { width: `${Math.max(barWidth, 2)}%` },
-                      ]}
-                    />
-                  ) : null}
-                </View>
-                <View style={styles.catFoot}>
-                  <Text style={styles.catFootMuted}>
-                    {row.budgetCents > 0
-                      ? `${row.budgetPercent ?? 0}% of budget`
-                      : "No budget cap set"}
-                  </Text>
-                  {row.budgetCents > 0 || row.totalCents !== 0 ? (
-                    <Text
-                      style={[
-                        styles.catLeft,
-                        row.isOverBudget
-                          ? styles.catLeftOver
-                          : row.leftToSpendCents >= 0 && row.budgetCents > 0
-                            ? styles.catLeftOk
-                            : styles.catFootMuted,
-                      ]}
-                    >
-                      {row.budgetCents > 0
-                        ? row.leftToSpendCents >= 0
-                          ? `Left ${formatCents(row.leftToSpendCents, household.currencyCode)}`
-                          : `Over ${formatCents(Math.abs(row.leftToSpendCents), household.currencyCode)}`
-                        : row.totalCents < 0
-                          ? "Net credit"
-                          : `${row.percent}% of spend`}
-                    </Text>
-                  ) : null}
-                </View>
-              </Pressable>
-            );
-          })}
+          <View style={styles.catList}>
+            {summary.byCategory.map((row, idx) => {
+              const vis = getCategoryVisual(row.category);
+              const barWidth =
+                row.budgetPercent !== null
+                  ? Math.min(row.budgetPercent, 100)
+                  : row.percent;
+              const showBar = barWidth > 0;
+              const barColor = row.isOverBudget
+                ? COLORS.danger
+                : row.budgetPercent !== null && row.budgetPercent >= 85
+                  ? COLORS.warning
+                  : vis.color;
+              const isLast = idx === summary.byCategory.length - 1;
+
+              return (
+                <Pressable
+                  key={row.category}
+                  onPress={
+                    canEditBudget
+                      ? () => openBudgetEditor(row.category)
+                      : undefined
+                  }
+                  disabled={!canEditBudget}
+                  style={({ pressed }) => [
+                    styles.catRow,
+                    !isLast && styles.catRowBorder,
+                    pressed && canEditBudget && styles.catRowPressed,
+                  ]}
+                  accessibilityRole={canEditBudget ? "button" : undefined}
+                  accessibilityLabel={
+                    canEditBudget
+                      ? `Edit ${vis.label} monthly budget`
+                      : `${vis.label} monthly budget`
+                  }
+                >
+                  <View style={[styles.catIcon, { backgroundColor: vis.bg }]}>
+                    <Ionicons name={vis.icon} size={17} color={vis.color} />
+                  </View>
+                  <View style={styles.catMain}>
+                    <View style={styles.barTop}>
+                      <Text style={styles.barName} numberOfLines={1}>
+                        {vis.label}{" "}
+                        {row.count > 0 ? (
+                          <Text style={styles.barCount}>· {row.count}</Text>
+                        ) : null}
+                      </Text>
+                      <Text style={styles.barAmount}>
+                        {formatCents(row.totalCents, household.currencyCode)}
+                        {row.budgetCents > 0 ? (
+                          <Text style={styles.barBudgetCap}>
+                            {" "}
+                            /{" "}
+                            {formatCents(
+                              row.budgetCents,
+                              household.currencyCode,
+                            )}
+                          </Text>
+                        ) : null}
+                      </Text>
+                    </View>
+                    <View style={styles.track}>
+                      {showBar ? (
+                        <View
+                          style={[
+                            styles.fill,
+                            {
+                              width: `${Math.max(barWidth, 2)}%`,
+                              backgroundColor: barColor,
+                            },
+                          ]}
+                        />
+                      ) : null}
+                    </View>
+                    <View style={styles.catFoot}>
+                      <Text style={styles.catFootMuted}>
+                        {row.budgetCents > 0
+                          ? `${row.budgetPercent ?? 0}% of cap`
+                          : row.totalCents > 0
+                            ? `${row.percent}% of spend`
+                            : "No cap set"}
+                      </Text>
+                      {row.budgetCents > 0 || row.totalCents < 0 ? (
+                        <Text
+                          style={[
+                            styles.catLeft,
+                            row.isOverBudget
+                              ? styles.catLeftOver
+                              : row.budgetCents > 0 && row.leftToSpendCents >= 0
+                                ? styles.catLeftOk
+                                : styles.catFootMuted,
+                          ]}
+                        >
+                          {row.budgetCents > 0
+                            ? row.leftToSpendCents >= 0
+                              ? `${formatCents(row.leftToSpendCents, household.currencyCode)} left`
+                              : `Over ${formatCents(Math.abs(row.leftToSpendCents), household.currencyCode)}`
+                            : "Net credit"}
+                        </Text>
+                      ) : null}
+                    </View>
+                  </View>
+                </Pressable>
+              );
+            })}
+          </View>
         </View>
 
         {memberScope === "all" ? (
           <View style={styles.section}>
-            <Text style={styles.sectionTitle}>By Member</Text>
+            <View style={styles.sectionHeader}>
+              <Text style={styles.sectionTitle}>Household Split</Text>
+              <Text style={styles.sectionHint}>Tap member to focus</Text>
+            </View>
             {summary.byMember.length === 0 ? (
               <Text style={styles.emptyText}>No member activity yet.</Text>
             ) : (
-              summary.byMember.map((row) => (
-                <View key={row.memberId} style={styles.barRow}>
-                  <View style={styles.barTop}>
-                    <View style={styles.memberNameRow}>
-                      <View
-                        style={[styles.dot, { backgroundColor: row.avatarColor }]}
-                      />
-                      <Text style={styles.barName}>
-                        {row.displayName}
-                        {row.sheetCode ? ` (${row.sheetCode})` : ""}{" "}
-                        <Text style={styles.barCount}>({row.count})</Text>
-                      </Text>
-                    </View>
-                    <Text style={styles.barAmount}>
-                      {formatCents(row.totalCents, household.currencyCode)}
-                      {row.budgetCents > 0
-                        ? ` / ${formatCents(row.budgetCents, household.currencyCode)}`
-                        : ` · ${row.percent}%`}
-                    </Text>
-                  </View>
-                  <View style={styles.track}>
+              summary.byMember.map((row) => {
+                const over =
+                  row.budgetCents > 0 && row.totalCents > row.budgetCents;
+                const fillPct =
+                  row.budgetCents > 0
+                    ? Math.round((row.totalCents / row.budgetCents) * 100)
+                    : row.percent;
+                return (
+                  <Pressable
+                    key={row.memberId}
+                    onPress={() => setMemberScope(row.memberId)}
+                    style={({ pressed }) => [
+                      styles.memberRow,
+                      pressed && styles.catRowPressed,
+                    ]}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Filter summary to ${row.displayName}`}
+                  >
                     <View
                       style={[
-                        styles.fill,
-                        {
-                          width: `${Math.min(
-                            Math.max(
-                              row.budgetCents > 0
-                                ? Math.round((row.totalCents / row.budgetCents) * 100)
-                                : row.percent,
-                              row.totalCents > 0 ? 2 : 0,
-                            ),
-                            100,
-                          )}%`,
-                          backgroundColor:
-                            row.budgetCents > 0 && row.totalCents > row.budgetCents
-                              ? COLORS.danger
-                              : row.avatarColor,
-                        },
+                        styles.memberAvatar,
+                        { backgroundColor: row.avatarColor },
                       ]}
+                    >
+                      <Text style={styles.memberAvatarText}>
+                        {row.displayName.slice(0, 1).toUpperCase()}
+                      </Text>
+                    </View>
+                    <View style={styles.catMain}>
+                      <View style={styles.barTop}>
+                        <Text style={styles.barName}>
+                          {row.displayName}{" "}
+                          <Text style={styles.barCount}>
+                            {row.sheetCode ? `${row.sheetCode} · ` : ""}
+                            {row.count}
+                          </Text>
+                        </Text>
+                        <Text style={styles.barAmount}>
+                          {formatCents(row.totalCents, household.currencyCode)}
+                          {row.budgetCents > 0 ? (
+                            <Text style={styles.barBudgetCap}>
+                              {" "}
+                              /{" "}
+                              {formatCents(
+                                row.budgetCents,
+                                household.currencyCode,
+                              )}
+                            </Text>
+                          ) : (
+                            <Text style={styles.barBudgetCap}>
+                              {" "}
+                              · {row.percent}%
+                            </Text>
+                          )}
+                        </Text>
+                      </View>
+                      <View style={styles.track}>
+                        <View
+                          style={[
+                            styles.fill,
+                            {
+                              width: `${Math.min(
+                                Math.max(fillPct, row.totalCents > 0 ? 2 : 0),
+                                100,
+                              )}%`,
+                              backgroundColor: over
+                                ? COLORS.danger
+                                : row.avatarColor,
+                            },
+                          ]}
+                        />
+                      </View>
+                    </View>
+                    <Ionicons
+                      name="chevron-forward"
+                      size={16}
+                      color={COLORS.inkSubtle}
                     />
-                  </View>
-                </View>
-              ))
+                  </Pressable>
+                );
+              })
             )}
           </View>
         ) : null}
@@ -411,7 +785,8 @@ export default function SummaryScreen() {
         <View style={styles.modalBackdrop}>
           <View style={styles.modalCard}>
             <Text style={styles.modalTitle}>
-              {budgetEditTarget?.displayName} · {editingCategory}
+              {budgetEditTarget?.displayName} ·{" "}
+              {formatCategoryLabel(editingCategory)}
             </Text>
             <Text style={styles.modalSub}>
               Monthly budget cap ({household.currencyCode}). Enter 0 for no cap.
@@ -424,7 +799,7 @@ export default function SummaryScreen() {
               onChangeText={setBudgetInput}
               keyboardType="decimal-pad"
               placeholder="0.00"
-              placeholderTextColor={COLORS.inkMuted}
+              placeholderTextColor={COLORS.inkSubtle}
               style={styles.modalInput}
               autoFocus
             />
@@ -443,7 +818,7 @@ export default function SummaryScreen() {
                 accessibilityRole="button"
               >
                 <Text style={styles.modalSaveText}>
-                  {savingBudget ? "Saving..." : "Save"}
+                  {savingBudget ? "Saving…" : "Save"}
                 </Text>
               </Pressable>
             </View>
@@ -456,27 +831,67 @@ export default function SummaryScreen() {
 
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: COLORS.bg },
-  content: { padding: SPACING.lg, gap: SPACING.lg, paddingBottom: 40 },
+  content: {
+    padding: SPACING.lg,
+    gap: SPACING.md + 2,
+    paddingBottom: 44,
+    maxWidth: 680,
+    width: "100%",
+    alignSelf: "center",
+  },
+  topHeader: {
+    flexDirection: "row",
+    alignItems: "flex-end",
+    justifyContent: "space-between",
+    gap: SPACING.md,
+  },
   eyebrow: {
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: "600",
     color: COLORS.inkMuted,
     textTransform: "uppercase",
     letterSpacing: 0.5,
   },
   title: {
-    fontSize: 30,
+    fontSize: 28,
     fontWeight: "800",
     color: COLORS.ink,
     letterSpacing: -0.5,
   },
-  monthBar: {
+  syncPill: {
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "space-between",
+    gap: 6,
+    backgroundColor: COLORS.primarySoft,
+    borderWidth: 1,
+    borderColor: COLORS.primaryBorder,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: RADIUS.pill,
   },
-  monthArrow: { padding: SPACING.sm },
-  monthLabel: { fontSize: 16, fontWeight: "700", color: COLORS.ink },
+  syncPillPressed: { opacity: 0.8 },
+  syncPillText: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: COLORS.primaryText,
+  },
+  toast: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderRadius: RADIUS.md,
+  },
+  toastOk: {
+    backgroundColor: COLORS.primarySoft,
+    borderWidth: 1,
+    borderColor: COLORS.primaryBorder,
+  },
+  toastErr: { backgroundColor: COLORS.dangerSoft },
+  toastText: { flex: 1, fontSize: 12, fontWeight: "700" },
+  toastTextOk: { color: COLORS.primaryText },
+  toastTextErr: { color: COLORS.danger },
   segmented: {
     flexDirection: "row",
     backgroundColor: COLORS.surfaceSubtle,
@@ -487,57 +902,163 @@ const styles = StyleSheet.create({
     flex: 1,
     paddingVertical: 8,
     alignItems: "center",
-    borderRadius: RADIUS.sm + 2,
+    justifyContent: "center",
+    borderRadius: RADIUS.sm,
   },
   segBtnActive: {
     backgroundColor: COLORS.surface,
+    ...SHADOWS.pill,
+  },
+  segInner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  segDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
   },
   segText: { fontSize: 13, fontWeight: "600", color: COLORS.inkMuted },
   segTextActive: { color: COLORS.ink, fontWeight: "700" },
+  pendingBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    backgroundColor: COLORS.primarySoft,
+    borderWidth: 1,
+    borderColor: COLORS.primaryBorder,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    borderRadius: RADIUS.md,
+    gap: SPACING.sm,
+  },
+  pendingLeft: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    flex: 1,
+  },
+  pendingDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
+    backgroundColor: COLORS.primary,
+  },
+  pendingText: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: COLORS.primaryText,
+    flex: 1,
+  },
   heroCard: {
-    backgroundColor: COLORS.ink,
-    borderRadius: RADIUS.lg,
+    backgroundColor: COLORS.heroBg,
+    borderRadius: RADIUS.xl,
     padding: SPACING.xl,
-    gap: SPACING.xs,
+    gap: 6,
+    ...SHADOWS.elevated,
+  },
+  heroTopRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: SPACING.sm,
+    flexWrap: "wrap",
   },
   heroLabel: {
     fontSize: 12,
     fontWeight: "600",
-    color: "#94A3B8",
-    textTransform: "uppercase",
-    letterSpacing: 0.4,
+    color: COLORS.heroMuted,
   },
-  heroValue: {
-    fontSize: 34,
-    fontWeight: "800",
-    color: COLORS.white,
+  deltaPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: RADIUS.pill,
+  },
+  deltaDown: { backgroundColor: "rgba(74, 222, 128, 0.14)" },
+  deltaUp: { backgroundColor: "rgba(251, 113, 133, 0.16)" },
+  deltaFlat: { backgroundColor: COLORS.heroSurface },
+  deltaText: {
+    fontSize: 11,
+    fontWeight: "700",
     fontVariant: ["tabular-nums"],
   },
-  heroSub: { fontSize: 13, color: "#CBD5E1" },
+  deltaFlatText: { color: COLORS.heroSub },
+  heroValue: {
+    fontSize: 38,
+    fontWeight: "800",
+    color: COLORS.white,
+    letterSpacing: -0.9,
+    fontVariant: ["tabular-nums"],
+    marginTop: 2,
+  },
+  heroSub: { fontSize: 13, color: COLORS.heroSub },
+  heroTrack: {
+    height: 7,
+    borderRadius: 3.5,
+    backgroundColor: COLORS.heroSurface,
+    overflow: "hidden",
+    marginTop: SPACING.md,
+  },
+  heroFill: {
+    height: 7,
+    borderRadius: 3.5,
+  },
   heroStatsRow: {
     flexDirection: "row",
     alignItems: "center",
     marginTop: SPACING.md,
     paddingTop: SPACING.md,
     borderTopWidth: 1,
-    borderTopColor: "#1E293B",
+    borderTopColor: COLORS.heroBorder,
   },
   heroStat: { flex: 1, gap: 2 },
   heroStatDivider: {
     width: 1,
-    height: 30,
-    backgroundColor: "#1E293B",
-    marginHorizontal: SPACING.md,
+    height: 28,
+    backgroundColor: COLORS.heroBorder,
+    marginHorizontal: SPACING.sm,
   },
-  heroStatLabel: { fontSize: 11, color: "#94A3B8", textTransform: "uppercase" },
+  heroStatLabel: {
+    fontSize: 10,
+    fontWeight: "700",
+    color: COLORS.heroMuted,
+    textTransform: "uppercase",
+    letterSpacing: 0.4,
+  },
   heroStatValue: {
-    fontSize: 16,
+    fontSize: 15,
     fontWeight: "700",
     color: COLORS.white,
     fontVariant: ["tabular-nums"],
   },
-  heroUnder: { color: "#4ADE80" },
-  heroOver: { color: "#FB7185" },
+  heroUnder: { color: COLORS.heroPositive },
+  heroOver: { color: COLORS.heroNegative },
+  historyPrompt: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: SPACING.md,
+    backgroundColor: COLORS.surface,
+    borderRadius: RADIUS.lg,
+    padding: SPACING.lg,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    ...SHADOWS.card,
+  },
+  historyPromptIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: COLORS.primarySoft,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  historyPromptBody: { flex: 1, gap: 2 },
+  historyPromptTitle: { fontSize: 14, fontWeight: "700", color: COLORS.ink },
+  historyPromptSub: { fontSize: 12, color: COLORS.inkMuted, lineHeight: 17 },
   section: {
     backgroundColor: COLORS.surface,
     borderRadius: RADIUS.lg,
@@ -545,6 +1066,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: COLORS.border,
     gap: SPACING.md,
+    ...SHADOWS.card,
   },
   sectionHeader: {
     flexDirection: "row",
@@ -552,45 +1074,87 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     gap: SPACING.sm,
   },
-  sectionTitle: { fontSize: 16, fontWeight: "700", color: COLORS.ink },
+  sectionTitle: {
+    fontSize: 16,
+    fontWeight: "700",
+    color: COLORS.ink,
+    letterSpacing: -0.2,
+  },
   sectionHint: {
     fontSize: 11,
     color: COLORS.inkMuted,
-    fontWeight: "500",
-    flexShrink: 1,
+    fontWeight: "600",
     textAlign: "right",
   },
+  mixBar: {
+    flexDirection: "row",
+    height: 9,
+    borderRadius: 4.5,
+    overflow: "hidden",
+    gap: 2,
+    backgroundColor: COLORS.surfaceSubtle,
+  },
+  mixSeg: {
+    height: 9,
+    borderRadius: 2,
+  },
+  catList: {
+    marginTop: 2,
+  },
   emptyText: { fontSize: 14, color: COLORS.inkMuted },
-  catRow: { gap: 5, paddingVertical: 2 },
-  barRow: { gap: 6 },
+  catRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: SPACING.md,
+    paddingVertical: 11,
+  },
+  catRowBorder: {
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: COLORS.divider,
+  },
+  catRowPressed: {
+    opacity: 0.7,
+  },
+  catIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: "center",
+    justifyContent: "center",
+    flexShrink: 0,
+  },
+  catMain: {
+    flex: 1,
+    gap: 5,
+  },
   barTop: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
     gap: SPACING.sm,
   },
-  memberNameRow: { flexDirection: "row", alignItems: "center", gap: SPACING.sm },
-  dot: { width: 9, height: 9, borderRadius: 4.5 },
-  barName: { fontSize: 13, fontWeight: "700", color: COLORS.ink },
-  barCount: { color: COLORS.inkMuted, fontWeight: "400" },
+  barName: { fontSize: 14, fontWeight: "700", color: COLORS.ink, flex: 1 },
+  barCount: { color: COLORS.inkMuted, fontWeight: "500", fontSize: 12 },
   barAmount: {
     fontSize: 13,
     fontWeight: "700",
-    color: COLORS.inkSecondary,
+    color: COLORS.ink,
     fontVariant: ["tabular-nums"],
   },
+  barBudgetCap: {
+    fontWeight: "500",
+    color: COLORS.inkMuted,
+  },
   track: {
-    height: 8,
-    borderRadius: 4,
+    height: 6,
+    borderRadius: 3,
     backgroundColor: COLORS.surfaceSubtle,
     overflow: "hidden",
   },
   fill: {
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: COLORS.primary,
+    height: 6,
+    borderRadius: 3,
   },
-  fillOver: { backgroundColor: COLORS.danger },
   catFoot: {
     flexDirection: "row",
     justifyContent: "space-between",
@@ -600,9 +1164,27 @@ const styles = StyleSheet.create({
   catLeft: { fontSize: 11, fontWeight: "700", fontVariant: ["tabular-nums"] },
   catLeftOk: { color: COLORS.success },
   catLeftOver: { color: COLORS.danger },
+  memberRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: SPACING.md,
+    paddingVertical: 6,
+  },
+  memberAvatar: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  memberAvatarText: {
+    color: COLORS.white,
+    fontSize: 14,
+    fontWeight: "800",
+  },
   modalBackdrop: {
     flex: 1,
-    backgroundColor: "rgba(15, 23, 42, 0.45)",
+    backgroundColor: "rgba(13, 27, 42, 0.48)",
     alignItems: "center",
     justifyContent: "center",
     padding: SPACING.xl,
@@ -611,9 +1193,10 @@ const styles = StyleSheet.create({
     width: "100%",
     maxWidth: 360,
     backgroundColor: COLORS.surface,
-    borderRadius: RADIUS.lg,
+    borderRadius: RADIUS.xl,
     padding: SPACING.xl,
     gap: SPACING.md,
+    ...SHADOWS.elevated,
   },
   modalTitle: { fontSize: 17, fontWeight: "800", color: COLORS.ink },
   modalSub: { fontSize: 13, color: COLORS.inkSecondary },
@@ -624,9 +1207,10 @@ const styles = StyleSheet.create({
     borderRadius: RADIUS.md,
     paddingHorizontal: 14,
     paddingVertical: 12,
-    fontSize: 22,
+    fontSize: 24,
     fontWeight: "700",
     color: COLORS.ink,
+    backgroundColor: COLORS.surfaceMuted,
     fontVariant: ["tabular-nums"],
   },
   modalActions: {
@@ -639,10 +1223,14 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     borderRadius: RADIUS.md,
   },
-  modalCancelText: { fontSize: 14, fontWeight: "600", color: COLORS.inkSecondary },
+  modalCancelText: {
+    fontSize: 14,
+    fontWeight: "600",
+    color: COLORS.inkSecondary,
+  },
   modalSaveBtn: {
     backgroundColor: COLORS.primary,
-    paddingHorizontal: 18,
+    paddingHorizontal: 20,
     paddingVertical: 10,
     borderRadius: RADIUS.md,
   },

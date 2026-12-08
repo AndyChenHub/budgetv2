@@ -1,4 +1,6 @@
+import { Ionicons } from "@expo/vector-icons";
 import { Pressable, StyleSheet, Text, View } from "react-native";
+import { getCategoryVisual } from "../lib/categories";
 import { COLORS, RADIUS, SPACING } from "../theme";
 
 interface CategoryPickerProps {
@@ -16,17 +18,35 @@ export function CategoryPicker({
     <View style={styles.wrap} accessibilityRole="radiogroup">
       {categories.map((cat) => {
         const active = selected === cat;
+        const vis = getCategoryVisual(cat);
         return (
           <Pressable
             key={cat}
             onPress={() => onSelect(cat)}
-            style={[styles.chip, active && styles.chipActive]}
+            style={[
+              styles.chip,
+              active && {
+                borderColor: vis.color,
+                backgroundColor: vis.bg,
+              },
+            ]}
             accessibilityRole="radio"
+            aria-checked={active}
             accessibilityState={{ selected: active }}
-            accessibilityLabel={cat}
+            accessibilityLabel={vis.label}
           >
-            <Text style={[styles.chipText, active && styles.chipTextActive]}>
-              {cat}
+            <Ionicons
+              name={vis.icon}
+              size={15}
+              color={active ? vis.color : COLORS.inkMuted}
+            />
+            <Text
+              style={[
+                styles.chipText,
+                active && { color: vis.color, fontWeight: "700" },
+              ]}
+            >
+              {vis.label}
             </Text>
           </Pressable>
         );
@@ -42,26 +62,20 @@ const styles = StyleSheet.create({
     gap: SPACING.sm,
   },
   chip: {
-    paddingHorizontal: 14,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: 13,
     paddingVertical: 10,
     borderRadius: RADIUS.pill,
     borderWidth: 1,
     borderColor: COLORS.border,
     backgroundColor: COLORS.surface,
-    minHeight: 40,
-    justifyContent: "center",
-  },
-  chipActive: {
-    borderColor: COLORS.primary,
-    backgroundColor: COLORS.primarySoft,
+    minHeight: 42,
   },
   chipText: {
-    fontSize: 14,
-    fontWeight: "500",
+    fontSize: 13,
+    fontWeight: "600",
     color: COLORS.inkSecondary,
-  },
-  chipTextActive: {
-    color: COLORS.primaryText,
-    fontWeight: "700",
   },
 });

@@ -193,6 +193,36 @@ describe("DemoBudgetRepository (AC-004, AC-005)", () => {
       clientMutationId: "00000000-0000-4000-8000-000000009099",
     });
     expect(refund.amountCents).toBe(-1599);
+
+    // Imported historical sheet rows are read-only; pullFromSheets is idempotent.
+    const pulledFirst = await repo.pullFromSheets();
+    expect(pulledFirst.inserted).toBe(1);
+    expect(pulledFirst.months.length).toBeGreaterThanOrEqual(5);
+    const pulledSecond = await repo.pullFromSheets();
+    expect(pulledSecond.inserted).toBe(0);
+
+    const sheetRow = (await repo.listTransactions()).find(
+      (t) => t.source === "sheet_import",
+    )!;
+    expect(sheetRow).toBeDefined();
+    await expect(
+      repo.editLoggedTx({
+        transactionId: sheetRow.id,
+        expectedVersion: sheetRow.version,
+        txDate: sheetRow.txDate,
+        description: "Attempt edit",
+        categoryType: "GROCERIES",
+        amountCents: 100,
+        idempotencyKey: "00000000-0000-4000-8000-000000009098",
+      }),
+    ).rejects.toThrow("read-only");
+    await expect(
+      repo.deleteTx({
+        transactionId: sheetRow.id,
+        expectedVersion: sheetRow.version,
+        idempotencyKey: "00000000-0000-4000-8000-000000009097",
+      }),
+    ).rejects.toThrow("read-only");
   });
 });
 
@@ -416,6 +446,45 @@ describe("SupabaseBudgetRepository contract & env detection", () => {
     const unsub = repo.subscribe(() => undefined);
     unsub();
     expect(removeChannel).toHaveBeenCalledOnce();
+  });
+
+  it("invokes pull-sheets edge function and validates summary shape", async () => {
+    const invoke = vi
+      .fn()
+      .mockResolvedValueOnce({
+        data: {
+          tabsScanned: 12,
+          tabsSkipped: 0,
+          months: ["2026-12", "2026-11"],
+          inserted: 15,
+          restored: 0,
+          removed: 1,
+          activeImported: 14,
+          skippedAppTagged: 2,
+          warnings: [],
+        },
+        error: null,
+      })
+      .mockResolvedValueOnce({
+        data: null,
+        error: { message: "Forbidden" },
+      });
+
+    const client = {
+      functions: { invoke },
+    } as unknown as SupabaseClient;
+
+    const repo = new SupabaseBudgetRepository(
+      client,
+      "00000000-0000-4000-8000-000000000001",
+    );
+    const res = await repo.pullFromSheets(["2026-12"]);
+    expect(res.tabsScanned).toBe(12);
+    expect(res.inserted).toBe(15);
+    expect(invoke).toHaveBeenCalledWith("pull-sheets", {
+      body: { months: ["2026-12"] },
+    });
+    await expect(repo.pullFromSheets()).rejects.toThrow("Forbidden");
   });
 
   it("returns null from getHousehold when RLS yields zero rows", async () => {

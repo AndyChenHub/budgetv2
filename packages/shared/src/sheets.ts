@@ -74,6 +74,67 @@ export function dateToSheetsSerial(dateStr: string): number {
   return Math.round((utcMs - SHEETS_EPOCH_UTC_MS) / MS_PER_DAY);
 }
 
+/** Converts a Google Sheets epoch serial day number to an ISO `YYYY-MM-DD` string. */
+export function sheetsSerialToDate(serial: number): string {
+  if (!Number.isFinite(serial) || serial < 1 || serial > 2958465) {
+    throw new Error(`Invalid Google Sheets date serial: ${serial}`);
+  }
+  const days = Math.floor(serial);
+  const dt = new Date(SHEETS_EPOCH_UTC_MS + days * MS_PER_DAY);
+  const yyyy = String(dt.getUTCFullYear()).padStart(4, "0");
+  const mm = String(dt.getUTCMonth() + 1).padStart(2, "0");
+  const dd = String(dt.getUTCDate()).padStart(2, "0");
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+export interface ParsedMonthlyTab {
+  monthKey: string; // YYYY-MM
+  year: number;
+  month: number; // 1..12
+  sheetCodeNorm: string;
+}
+
+const MONTH_NAME_MAP: Record<string, number> = {
+  jan: 1,
+  feb: 2,
+  mar: 3,
+  apr: 4,
+  may: 5,
+  jun: 6,
+  jul: 7,
+  aug: 8,
+  sep: 9,
+  sept: 9,
+  oct: 10,
+  nov: 11,
+  dec: 12,
+};
+
+const MONTHLY_TAB_PATTERN =
+  /^(jan|feb|mar|apr|may|jun|jul|aug|sept|sep|oct|nov|dec)(\d{4}|\d{2})([a-z0-9]+)$/;
+
+/**
+ * Parses a monthly per-member tab title like `"Jan26 AQ"`, `"Dec26AC"`, or
+ * `"Sep2026 AC"` into its canonical year/month and normalized member sheet code.
+ * Returns `null` for non-monthly tabs (`SUMMARY`, `template AQ`, dividers, etc.).
+ */
+export function parseMonthlyTabTitle(title: string): ParsedMonthlyTab | null {
+  const norm = normalizeTabTitle(title);
+  const match = MONTHLY_TAB_PATTERN.exec(norm);
+  if (!match) return null;
+  const month = MONTH_NAME_MAP[match[1]!];
+  if (!month) return null;
+  const rawYear = match[2]!;
+  const year = rawYear.length === 2 ? 2000 + Number(rawYear) : Number(rawYear);
+  if (year < 2000 || year > 2099) return null;
+  return {
+    monthKey: `${year}-${String(month).padStart(2, "0")}`,
+    year,
+    month,
+    sheetCodeNorm: match[3]!,
+  };
+}
+
 /** Encodes a positive monotonic sequence integer into a compact base36 metadata tag. */
 export function encodeSyncTag(seq: number): string {
   if (!Number.isSafeInteger(seq) || seq <= 0) {

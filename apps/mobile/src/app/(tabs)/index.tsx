@@ -1,7 +1,8 @@
 import { Ionicons } from "@expo/vector-icons";
 import { formatCents, type BudgetTransaction } from "@budget-app/shared";
 import * as Haptics from "expo-haptics";
-import { useEffect, useMemo, useState } from "react";
+import { useRouter } from "expo-router";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Pressable,
@@ -14,25 +15,28 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { MonthStrip } from "../../components/MonthStrip";
+import { QuickTriageCard } from "../../components/QuickTriageCard";
 import {
   TransactionEditorModal,
   type EditorMode,
 } from "../../components/TransactionEditorModal";
 import { TransactionRow } from "../../components/TransactionRow";
 import { useBudget } from "../../context/BudgetContext";
-import { getCurrentMonthKey } from "../../lib/id";
-import { formatMonthLabel } from "../../lib/summary";
+import { formatCategoryLabel, getCategoryVisual } from "../../lib/categories";
+import { getCurrentMonthKey, getLocalTodayIso } from "../../lib/id";
+import { computeMonthlySummary, formatMonthLabel } from "../../lib/summary";
 import {
-  buildTransactionSections,
   filterMemberTransactions,
   getMemberAvailableMonths,
   getMemberMonthTabLabel,
-  type TransactionFilter,
-  type TransactionSection,
+  groupTransactionsByDate,
+  type DateTransactionSection,
 } from "../../lib/transactions";
-import { COLORS, RADIUS, SPACING } from "../../theme";
+import { COLORS, RADIUS, SHADOWS, SPACING } from "../../theme";
 
-export default function TransactionsScreen() {
+export default function HomeScreen() {
+  const router = useRouter();
   const {
     mode,
     loading,
@@ -41,6 +45,7 @@ export default function TransactionsScreen() {
     conflictNotice,
     clearConflictNotice,
     household,
+    members,
     activeMember,
     myTransactions,
     queuedMutations,
@@ -51,9 +56,12 @@ export default function TransactionsScreen() {
     editLogged,
     deleteTransaction,
     retrySync,
+    pullingSheets,
+    pullFromSheets,
     simulateApplePayTap,
   } = useBudget();
 
+  const todayIso = getLocalTodayIso();
   const currentMonth = getCurrentMonthKey();
   const months = useMemo(
     () =>
@@ -66,22 +74,37 @@ export default function TransactionsScreen() {
   );
 
   const [selectedMonth, setSelectedMonth] = useState<string>(currentMonth);
-  const [statusFilter, setStatusFilter] = useState<TransactionFilter>("all");
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState<string>("All");
   const [query, setQuery] = useState("");
   const [editorVisible, setEditorVisible] = useState(false);
   const [editorMode, setEditorMode] = useState<EditorMode>("approve");
   const [selectedTx, setSelectedTx] = useState<BudgetTransaction | null>(null);
+  const [toast, setToast] = useState<{ text: string; tone: "ok" | "err" } | null>(
+    null,
+  );
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     setEditorVisible(false);
     setSelectedTx(null);
   }, [activeMember?.id]);
 
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
+
+  function showToast(text: string, tone: "ok" | "err" = "ok") {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    setToast({ text, tone });
+    toastTimerRef.current = setTimeout(() => setToast(null), 3200);
+  }
+
   const effectiveMonth = months.includes(selectedMonth)
     ? selectedMonth
     : currentMonth;
-  const monthIdx = Math.max(0, months.indexOf(effectiveMonth));
 
   const targetTabLabel = useMemo(
     () =>
@@ -93,30 +116,55 @@ export default function TransactionsScreen() {
     [household.sheetConfig, effectiveMonth, activeMember?.sheetCode],
   );
 
-  const view = useMemo(
+  // Pending unsorted items across ALL months (so month rollovers never hide taps).
+  const pendingItems = useMemo(
+    () => myTransactions.filter((t) => t.status === "inbox"),
+    [myTransactions],
+  );
+
+  const loggedView = useMemo(
     () =>
       filterMemberTransactions(myTransactions, {
         memberId: activeMember?.id ?? null,
         monthKey: effectiveMonth,
-        statusFilter,
+        statusFilter: "logged",
         category: selectedCategory,
         query,
       }),
-    [
-      myTransactions,
-      activeMember?.id,
-      effectiveMonth,
-      statusFilter,
-      selectedCategory,
-      query,
-    ],
+    [myTransactions, activeMember?.id, effectiveMonth, selectedCategory, query],
   );
 
-  const sections = useMemo(() => buildTransactionSections(view), [view]);
+  const daySections = useMemo(
+    () => groupTransactionsByDate(loggedView.logged, todayIso),
+    [loggedView.logged, todayIso],
+  );
+
+  const myMonthSummary = useMemo(
+    () =>
+      computeMonthlySummary(myTransactions, members, effectiveMonth, {
+        categories: household.categories,
+        memberId: activeMember?.id ?? null,
+      }),
+    [myTransactions, members, effectiveMonth, household.categories, activeMember?.id],
+  );
 
   const hasActiveFilters =
-    query.trim().length > 0 ||
-    (statusFilter !== "unsorted" && selectedCategory !== "All");
+    query.trim().length > 0 || selectedCategory !== "All";
+  const hasBudget = myMonthSummary.totalBudgetCents > 0;
+  const isOverBudget = hasBudget && myMonthSummary.leftToSpendCents < 0;
+  const budgetPct = hasBudget
+    ? Math.max(
+        0,
+        Math.round(
+          (myMonthSummary.totalCents / myMonthSummary.totalBudgetCents) * 100,
+        ),
+      )
+    : 0;
+  const budgetFillColor = isOverBudget
+    ? COLORS.heroNegative
+    : budgetPct >= 85
+      ? "#FBBF24"
+      : COLORS.primaryBright;
 
   function openSort(tx: BudgetTransaction) {
     setSelectedTx(tx);
@@ -141,6 +189,53 @@ export default function TransactionsScreen() {
     setSelectedCategory("All");
   }
 
+  async function handleQuickApprove(tx: BudgetTransaction, category: string) {
+    await approveInbox(tx, {
+      txDate: tx.txDate,
+      description: tx.description,
+      categoryType: category,
+      amountCents: tx.amountCents,
+    });
+    await Haptics.notificationAsync(
+      Haptics.NotificationFeedbackType.Success,
+    ).catch(() => undefined);
+    const tab = getMemberMonthTabLabel(
+      household.sheetConfig,
+      tx.txDate.slice(0, 7),
+      activeMember?.sheetCode,
+    );
+    showToast(`Logged to ${formatCategoryLabel(category)} · ${tab}`);
+  }
+
+  async function handleQuickDismiss(tx: BudgetTransaction) {
+    await dismissInbox(tx);
+    await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(
+      () => undefined,
+    );
+    showToast(`Ignored "${tx.description}"`);
+  }
+
+  async function handlePullSheets() {
+    if (pullingSheets) return;
+    try {
+      const res = await pullFromSheets();
+      await Haptics.notificationAsync(
+        Haptics.NotificationFeedbackType.Success,
+      ).catch(() => undefined);
+      const changed = res.inserted + res.restored + res.removed;
+      showToast(
+        changed > 0
+          ? `Sheets synced · ${res.inserted + res.restored} imported, ${res.months.length} month(s)`
+          : `Sheets up to date · ${res.tabsScanned} tab(s) checked`,
+      );
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : "Could not pull from Google Sheets.",
+        "err",
+      );
+    }
+  }
+
   async function handleSimulateTap() {
     if (!simulateApplePayTap) return;
     await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(
@@ -149,59 +244,19 @@ export default function TransactionsScreen() {
     await simulateApplePayTap();
   }
 
-  const eyebrowParts = [
-    activeMember?.displayName ?? household.name,
-    targetTabLabel,
-    mode === "demo" ? "Demo" : null,
-  ].filter(Boolean);
+  const avatarInitial = (activeMember?.displayName ?? "B")
+    .slice(0, 1)
+    .toUpperCase();
 
-  const emptyCopy = hasActiveFilters
-    ? {
-        icon: "search-outline" as const,
-        title: "No matching transactions",
-        body: "Clear your search or category filter to see more entries.",
-      }
-    : statusFilter === "unsorted"
-      ? {
-          icon: "checkmark-done-outline" as const,
-          title: "All caught up",
-          body: `New Apple Pay taps from iOS Shortcuts land here to sort before syncing to "${targetTabLabel}".`,
-        }
-      : statusFilter === "logged"
-        ? {
-            icon: "receipt-outline" as const,
-            title: "No logged transactions",
-            body: `Sort pending taps or tap Add to log an expense to "${targetTabLabel}".`,
-          }
-        : {
-            icon: "receipt-outline" as const,
-            title: "No transactions yet",
-            body: `Apple Pay taps appear here to sort, or tap Add to log an expense to "${targetTabLabel}".`,
-          };
-
-  return (
-    <SafeAreaView style={styles.safe} edges={["top"]}>
-      <View style={styles.header}>
-        <View style={styles.headerText}>
-          <Text style={styles.eyebrow} numberOfLines={1}>
-            {eyebrowParts.join(" · ")}
-          </Text>
-          <Text style={styles.title}>Transactions</Text>
-        </View>
-        <Pressable
-          onPress={openQuickAdd}
-          style={styles.addBtn}
-          accessibilityRole="button"
-          accessibilityLabel="Add transaction"
-        >
-          <Ionicons name="add" size={20} color={COLORS.white} />
-          <Text style={styles.addBtnText}>Add</Text>
-        </Pressable>
-      </View>
-
+  const headerContent = (
+    <View style={styles.feedHeader}>
       {conflictNotice ? (
-        <Pressable onPress={clearConflictNotice} style={styles.conflictBanner}>
-          <Ionicons name="alert-circle" size={18} color={COLORS.warning} />
+        <Pressable
+          onPress={clearConflictNotice}
+          style={styles.conflictBanner}
+          accessibilityRole="button"
+        >
+          <Ionicons name="alert-circle" size={17} color={COLORS.warning} />
           <Text style={styles.conflictText}>{conflictNotice}</Text>
           <Ionicons name="close" size={16} color={COLORS.warning} />
         </Pressable>
@@ -209,155 +264,370 @@ export default function TransactionsScreen() {
 
       {queuedMutations.length > 0 ? (
         <View style={styles.queueBanner}>
-          <Ionicons name="cloud-offline-outline" size={16} color={COLORS.info} />
+          <Ionicons name="cloud-offline-outline" size={15} color={COLORS.info} />
           <Text style={styles.queueText}>
-            {queuedMutations.length} offline change
+            {queuedMutations.length} offline edit
             {queuedMutations.length === 1 ? "" : "s"} queued — pull to sync
           </Text>
         </View>
       ) : null}
 
       {error ? (
-        <View style={styles.errorBanner}>
+        <View style={styles.errorBanner} accessibilityRole="alert">
           <Text style={styles.errorText}>{error}</Text>
         </View>
       ) : null}
 
-      {statusFilter !== "unsorted" ? (
-        <View style={styles.monthBar}>
-          <Pressable
-            onPress={() => {
-              const older = months[monthIdx + 1];
-              if (older) setSelectedMonth(older);
-            }}
-            disabled={monthIdx >= months.length - 1}
-            style={styles.monthArrow}
-            accessibilityRole="button"
-            accessibilityLabel="Previous month"
-          >
+      {/* STEP 1: Classify Pending Transactions First */}
+      {pendingItems.length > 0 ? (
+        <QuickTriageCard
+          pendingItems={pendingItems}
+          categories={household.categories}
+          currencyCode={household.currencyCode}
+          todayIso={todayIso}
+          onQuickApprove={handleQuickApprove}
+          onDismiss={handleQuickDismiss}
+          onEditDetails={openSort}
+        />
+      ) : (
+        <View style={styles.caughtUpBar}>
+          <View style={styles.caughtUpLeft}>
             <Ionicons
-              name="chevron-back"
-              size={20}
-              color={
-                monthIdx >= months.length - 1
-                  ? COLORS.border
-                  : COLORS.inkSecondary
-              }
+              name="checkmark-circle"
+              size={18}
+              color={COLORS.success}
             />
-          </Pressable>
-          <Text style={styles.monthLabel}>
-            {formatMonthLabel(effectiveMonth)}
-          </Text>
-          <Pressable
-            onPress={() => {
-              const newer = months[monthIdx - 1];
-              if (newer) setSelectedMonth(newer);
-            }}
-            disabled={monthIdx <= 0}
-            style={styles.monthArrow}
-            accessibilityRole="button"
-            accessibilityLabel="Next month"
-          >
-            <Ionicons
-              name="chevron-forward"
-              size={20}
-              color={monthIdx <= 0 ? COLORS.border : COLORS.inkSecondary}
-            />
-          </Pressable>
-        </View>
-      ) : null}
-
-      <View style={styles.controls}>
-        <View style={styles.segmented} accessibilityRole="tablist">
-          {(
-            [
-              { key: "all", label: "All" },
-              {
-                key: "unsorted",
-                label:
-                  view.allUnsortedCount > 0
-                    ? `To Sort (${view.allUnsortedCount})`
-                    : "To Sort",
-              },
-              { key: "logged", label: "Logged" },
-            ] as const
-          ).map((tab) => {
-            const active = statusFilter === tab.key;
-            return (
-              <Pressable
-                key={tab.key}
-                onPress={() => setStatusFilter(tab.key)}
-                style={[styles.segBtn, active && styles.segBtnActive]}
-                accessibilityRole="tab"
-                aria-selected={active}
-                accessibilityState={{ selected: active }}
-              >
-                <Text style={[styles.segText, active && styles.segTextActive]}>
-                  {tab.label}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
-
-        <View style={styles.searchWrap}>
-          <Ionicons name="search-outline" size={18} color={COLORS.inkMuted} />
-          <TextInput
-            value={query}
-            onChangeText={setQuery}
-            placeholder={
-              statusFilter === "unsorted"
-                ? "Search merchant or card..."
-                : "Search merchant or category..."
-            }
-            placeholderTextColor={COLORS.inkMuted}
-            style={styles.searchInput}
-            accessibilityLabel="Search transactions"
-          />
-          {query.length > 0 ? (
+            <Text style={styles.caughtUpText}>
+              All caught up · No pending taps
+            </Text>
+          </View>
+          {simulateApplePayTap ? (
             <Pressable
-              onPress={() => setQuery("")}
+              onPress={() => void handleSimulateTap()}
               hitSlop={8}
+              style={styles.simMiniBtn}
               accessibilityRole="button"
-              accessibilityLabel="Clear search"
             >
-              <Ionicons
-                name="close-circle"
-                size={18}
-                color={COLORS.inkMuted}
-              />
+              <Text style={styles.simMiniText}>+ Test tap</Text>
             </Pressable>
           ) : null}
         </View>
+      )}
+
+      {/* STEP 2: Monthly Spend & Budget At-a-Glance -> Summary */}
+      <View style={styles.heroCard}>
+        <View style={styles.heroTop}>
+          <Text style={styles.heroEyebrow}>
+            {formatMonthLabel(effectiveMonth)} · Your Spend
+          </Text>
+          <View style={styles.tabTag}>
+            <Text style={styles.tabTagText}>{targetTabLabel}</Text>
+          </View>
+        </View>
+
+        <Text style={styles.heroAmount}>
+          {formatCents(myMonthSummary.totalCents, household.currencyCode)}
+        </Text>
+
+        <Text style={styles.heroSub}>
+          {myMonthSummary.transactionCount} logged
+          {myMonthSummary.refundTotalCents < 0
+            ? ` · incl. ${formatCents(Math.abs(myMonthSummary.refundTotalCents), household.currencyCode)} refunds`
+            : ""}
+          {pendingItems.length > 0
+            ? ` · ${pendingItems.length} pending above`
+            : ""}
+        </Text>
+
+        {hasBudget ? (
+          <View style={styles.heroBudgetBlock}>
+            <View style={styles.heroTrack}>
+              <View
+                style={[
+                  styles.heroFill,
+                  {
+                    width: `${Math.min(
+                      Math.max(budgetPct, myMonthSummary.totalCents > 0 ? 2 : 0),
+                      100,
+                    )}%`,
+                    backgroundColor: budgetFillColor,
+                  },
+                ]}
+              />
+            </View>
+            <View style={styles.heroBudgetRow}>
+              <Text style={styles.heroBudgetMuted}>
+                {budgetPct}% of{" "}
+                {formatCents(
+                  myMonthSummary.totalBudgetCents,
+                  household.currencyCode,
+                )}{" "}
+                budget
+              </Text>
+              <Text
+                style={[
+                  styles.heroBudgetRight,
+                  isOverBudget ? styles.heroOver : styles.heroUnder,
+                ]}
+              >
+                {isOverBudget
+                  ? `Over ${formatCents(Math.abs(myMonthSummary.leftToSpendCents), household.currencyCode)}`
+                  : `${formatCents(myMonthSummary.leftToSpendCents, household.currencyCode)} left`}
+              </Text>
+            </View>
+          </View>
+        ) : null}
+
+        <Pressable
+          onPress={() =>
+            router.push({
+              pathname: "/(tabs)/summary",
+              params: { month: effectiveMonth },
+            })
+          }
+          style={({ pressed }) => [
+            styles.heroAction,
+            pressed && styles.heroActionPressed,
+          ]}
+          accessibilityRole="button"
+          accessibilityLabel="Open full monthly summary and trends"
+        >
+          <Text style={styles.heroActionText}>
+            View household summary &amp; trends
+          </Text>
+          <Ionicons name="arrow-forward" size={15} color={COLORS.white} />
+        </Pressable>
       </View>
 
-      {statusFilter !== "unsorted" ? (
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          style={styles.chipsScroll}
-          contentContainerStyle={styles.chipsRow}
+      {simulateApplePayTap && pendingItems.length > 0 ? (
+        <Pressable
+          onPress={() => void handleSimulateTap()}
+          style={styles.simPill}
+          accessibilityRole="button"
         >
-          {["All", ...household.categories].map((cat) => {
-            const active = selectedCategory === cat;
-            return (
+          <Ionicons name="wallet-outline" size={15} color={COLORS.primaryText} />
+          <Text style={styles.simPillText}>Simulate Apple Pay NFC Tap</Text>
+          <Ionicons name="add-circle-outline" size={15} color={COLORS.primaryText} />
+        </Pressable>
+      ) : null}
+
+      {/* STEP 3: 1-Tap Historical Month Switcher */}
+      <View style={styles.monthStripWrap}>
+        <MonthStrip
+          months={months}
+          selectedMonth={effectiveMonth}
+          onSelect={setSelectedMonth}
+          horizontalPadding={0}
+        />
+      </View>
+
+      {/* STEP 4: Activity Header + Collapsible Search/Category Filters */}
+      <View style={styles.activityHead}>
+        <Text style={styles.activityTitle}>
+          Activity · {loggedView.logged.length}
+        </Text>
+        <View style={styles.activityActions}>
+          {hasActiveFilters ? (
+            <Pressable
+              onPress={resetFilters}
+              style={styles.clearFilterBtn}
+              accessibilityRole="button"
+            >
+              <Text style={styles.clearFilterText}>Reset</Text>
+            </Pressable>
+          ) : null}
+          <Pressable
+            onPress={() => setFiltersOpen((prev) => !prev)}
+            style={[
+              styles.filterToggle,
+              (filtersOpen || hasActiveFilters) && styles.filterToggleActive,
+            ]}
+            accessibilityRole="button"
+            aria-pressed={filtersOpen}
+            accessibilityLabel="Toggle search and category filters"
+          >
+            <Ionicons
+              name={filtersOpen ? "close" : "options-outline"}
+              size={14}
+              color={
+                filtersOpen || hasActiveFilters
+                  ? COLORS.primaryText
+                  : COLORS.inkSecondary
+              }
+            />
+            <Text
+              style={[
+                styles.filterToggleText,
+                (filtersOpen || hasActiveFilters) &&
+                  styles.filterToggleTextActive,
+              ]}
+            >
+              {filtersOpen ? "Done" : hasActiveFilters ? "Filtered" : "Filter"}
+            </Text>
+          </Pressable>
+        </View>
+      </View>
+
+      {filtersOpen || hasActiveFilters ? (
+        <View style={styles.filterPanel}>
+          <View style={styles.searchWrap}>
+            <Ionicons name="search-outline" size={17} color={COLORS.inkMuted} />
+            <TextInput
+              value={query}
+              onChangeText={setQuery}
+              placeholder="Search merchant or category…"
+              placeholderTextColor={COLORS.inkSubtle}
+              style={styles.searchInput}
+              accessibilityLabel="Search transactions"
+            />
+            {query.length > 0 ? (
               <Pressable
-                key={cat}
-                onPress={() => setSelectedCategory(cat)}
-                style={[styles.chip, active && styles.chipActive]}
+                onPress={() => setQuery("")}
+                hitSlop={8}
                 accessibilityRole="button"
-                aria-pressed={active}
-                accessibilityState={{ selected: active }}
+                accessibilityLabel="Clear search"
               >
-                <Text
-                  style={[styles.chipText, active && styles.chipTextActive]}
-                >
-                  {cat}
-                </Text>
+                <Ionicons
+                  name="close-circle"
+                  size={17}
+                  color={COLORS.inkMuted}
+                />
               </Pressable>
-            );
-          })}
-        </ScrollView>
+            ) : null}
+          </View>
+
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.chipsRow}
+          >
+            {["All", ...household.categories].map((cat) => {
+              const active = selectedCategory === cat;
+              const vis = cat === "All" ? null : getCategoryVisual(cat);
+              return (
+                <Pressable
+                  key={cat}
+                  onPress={() => setSelectedCategory(cat)}
+                  style={[
+                    styles.chip,
+                    active && {
+                      backgroundColor: vis ? vis.bg : COLORS.primarySoft,
+                      borderColor: vis ? vis.color : COLORS.primary,
+                    },
+                  ]}
+                  accessibilityRole="button"
+                  aria-pressed={active}
+                  accessibilityState={{ selected: active }}
+                >
+                  {vis ? (
+                    <Ionicons
+                      name={vis.icon}
+                      size={13}
+                      color={active ? vis.color : COLORS.inkMuted}
+                    />
+                  ) : null}
+                  <Text
+                    style={[
+                      styles.chipText,
+                      active && {
+                        color: vis ? vis.color : COLORS.primaryText,
+                        fontWeight: "700",
+                      },
+                    ]}
+                  >
+                    {vis ? vis.label : "All"}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        </View>
+      ) : null}
+    </View>
+  );
+
+  return (
+    <SafeAreaView style={styles.safe} edges={["top"]}>
+      <View style={styles.topHeader}>
+        <View style={styles.identity}>
+          <View
+            style={[
+              styles.avatar,
+              { backgroundColor: activeMember?.avatarColor ?? COLORS.primary },
+            ]}
+          >
+            <Text style={styles.avatarText}>{avatarInitial}</Text>
+          </View>
+          <View style={styles.identityText}>
+            <Text style={styles.eyebrow} numberOfLines={1}>
+              {household.name}
+              {mode === "demo" ? " · Demo" : ""}
+            </Text>
+            <Text style={styles.title} numberOfLines={1}>
+              {activeMember?.displayName ?? "Overview"}
+            </Text>
+          </View>
+        </View>
+
+        <View style={styles.headerActions}>
+          <Pressable
+            onPress={() => void handlePullSheets()}
+            disabled={pullingSheets}
+            style={({ pressed }) => [
+              styles.iconBtn,
+              pressed && styles.iconBtnPressed,
+            ]}
+            accessibilityRole="button"
+            accessibilityLabel="Pull historical months from Google Sheets"
+          >
+            {pullingSheets ? (
+              <ActivityIndicator size="small" color={COLORS.primary} />
+            ) : (
+              <Ionicons
+                name="cloud-download-outline"
+                size={19}
+                color={COLORS.ink}
+              />
+            )}
+          </Pressable>
+          <Pressable
+            onPress={openQuickAdd}
+            style={({ pressed }) => [
+              styles.addBtn,
+              pressed && styles.addBtnPressed,
+            ]}
+            accessibilityRole="button"
+            accessibilityLabel="Add transaction"
+          >
+            <Ionicons name="add" size={18} color={COLORS.white} />
+            <Text style={styles.addBtnText}>Add</Text>
+          </Pressable>
+        </View>
+      </View>
+
+      {toast ? (
+        <View
+          style={[
+            styles.toast,
+            toast.tone === "err" ? styles.toastErr : styles.toastOk,
+          ]}
+          accessibilityRole="alert"
+        >
+          <Ionicons
+            name={toast.tone === "err" ? "alert-circle" : "checkmark-circle"}
+            size={15}
+            color={toast.tone === "err" ? COLORS.danger : COLORS.primary}
+          />
+          <Text
+            style={[
+              styles.toastText,
+              toast.tone === "err" ? styles.toastTextErr : styles.toastTextOk,
+            ]}
+            numberOfLines={2}
+          >
+            {toast.text}
+          </Text>
+        </View>
       ) : null}
 
       {loading ? (
@@ -365,11 +635,12 @@ export default function TransactionsScreen() {
           <ActivityIndicator size="large" color={COLORS.primary} />
         </View>
       ) : (
-        <SectionList<BudgetTransaction, TransactionSection>
-          sections={sections}
+        <SectionList<BudgetTransaction, DateTransactionSection>
+          sections={daySections}
           keyExtractor={(item) => item.id}
           stickySectionHeadersEnabled={false}
           contentContainerStyle={styles.listContent}
+          ListHeaderComponent={headerContent}
           refreshControl={
             <RefreshControl
               refreshing={refreshing}
@@ -377,77 +648,85 @@ export default function TransactionsScreen() {
               tintColor={COLORS.primary}
             />
           }
-          ListHeaderComponent={
-            simulateApplePayTap ? (
-              <Pressable
-                onPress={() => void handleSimulateTap()}
-                style={styles.simCard}
-                accessibilityRole="button"
-              >
-                <View style={styles.simLeft}>
-                  <Ionicons
-                    name="wallet-outline"
-                    size={18}
-                    color={COLORS.primary}
-                  />
-                  <Text style={styles.simText}>
-                    Simulate Apple Pay NFC Tap
-                  </Text>
-                </View>
-                <Ionicons
-                  name="chevron-forward"
-                  size={16}
-                  color={COLORS.primary}
-                />
-              </Pressable>
-            ) : undefined
-          }
           renderSectionHeader={({ section }) => (
-            <View style={styles.sectionHeader}>
-              <Text style={styles.sectionTitle}>
-                {section.title} ({section.count})
-              </Text>
+            <View style={styles.dayHeader}>
+              <Text style={styles.dayTitle}>{section.title}</Text>
               <Text
                 style={[
-                  styles.sectionTotal,
-                  section.totalCents < 0 && styles.amountRefund,
+                  styles.dayTotal,
+                  section.totalCents < 0 && styles.dayTotalRefund,
                 ]}
               >
-                {formatCents(section.totalCents, household.currencyCode)}
+                {section.totalCents < 0
+                  ? `+${formatCents(Math.abs(section.totalCents), household.currencyCode)}`
+                  : formatCents(section.totalCents, household.currencyCode)}
               </Text>
             </View>
           )}
-          ListEmptyComponent={
-            <View style={styles.empty}>
-              <View style={styles.emptyIcon}>
-                <Ionicons
-                  name={emptyCopy.icon}
-                  size={28}
-                  color={COLORS.primary}
-                />
-              </View>
-              <Text style={styles.emptyTitle}>{emptyCopy.title}</Text>
-              <Text style={styles.emptyBody}>{emptyCopy.body}</Text>
-              {hasActiveFilters ? (
-                <Pressable
-                  onPress={resetFilters}
-                  style={styles.resetBtn}
-                  accessibilityRole="button"
-                >
-                  <Text style={styles.resetBtnText}>Reset filters</Text>
-                </Pressable>
-              ) : null}
-            </View>
-          }
-          renderItem={({ item }) => (
+          renderItem={({ item, index, section }) => (
             <TransactionRow
               item={item}
               currencyCode={household.currencyCode}
               onSort={openSort}
               onEdit={openEdit}
               onRetrySync={(id) => void retrySync(id)}
+              grouped
+              isFirst={index === 0}
+              isLast={index === section.data.length - 1}
             />
           )}
+          ListEmptyComponent={
+            <View style={styles.emptyCard}>
+              <View style={styles.emptyIcon}>
+                <Ionicons
+                  name={
+                    hasActiveFilters
+                      ? "search-outline"
+                      : "document-text-outline"
+                  }
+                  size={24}
+                  color={COLORS.primary}
+                />
+              </View>
+              <Text style={styles.emptyTitle}>
+                {hasActiveFilters
+                  ? "No matching entries"
+                  : `No entries in ${formatMonthLabel(effectiveMonth)}`}
+              </Text>
+              <Text style={styles.emptyBody}>
+                {hasActiveFilters
+                  ? "Try clearing your search or choosing another category."
+                  : `Classify pending taps above, add an entry, or pull past months directly from Google Sheets.`}
+              </Text>
+              {hasActiveFilters ? (
+                <Pressable
+                  onPress={resetFilters}
+                  style={styles.emptyBtn}
+                  accessibilityRole="button"
+                >
+                  <Text style={styles.emptyBtnText}>Reset filters</Text>
+                </Pressable>
+              ) : (
+                <Pressable
+                  onPress={() => void handlePullSheets()}
+                  disabled={pullingSheets}
+                  style={styles.emptyBtn}
+                  accessibilityRole="button"
+                >
+                  <Ionicons
+                    name="cloud-download-outline"
+                    size={15}
+                    color={COLORS.primaryText}
+                  />
+                  <Text style={styles.emptyBtnText}>
+                    {pullingSheets
+                      ? "Pulling from Sheets…"
+                      : "Pull from Google Sheets"}
+                  </Text>
+                </Pressable>
+              )}
+            </View>
+          }
         />
       )}
 
@@ -461,10 +740,15 @@ export default function TransactionsScreen() {
         onSubmit={async (values) => {
           if (editorMode === "approve" && selectedTx) {
             await approveInbox(selectedTx, values);
+            showToast(
+              `Logged to ${formatCategoryLabel(values.categoryType)}`,
+            );
           } else if (editorMode === "edit" && selectedTx) {
             await editLogged(selectedTx, values);
+            showToast("Updated & queued Sheet sync");
           } else {
             await createManual(values);
+            showToast("Expense logged & syncing");
           }
           await Haptics.notificationAsync(
             Haptics.NotificationFeedbackType.Success,
@@ -472,9 +756,11 @@ export default function TransactionsScreen() {
         }}
         onDismissInbox={async (tx) => {
           await dismissInbox(tx);
+          showToast(`Ignored "${tx.description}"`);
         }}
         onDelete={async (tx) => {
           await deleteTransaction(tx);
+          showToast("Deleted & queued Sheet clear");
         }}
       />
     </SafeAreaView>
@@ -483,51 +769,139 @@ export default function TransactionsScreen() {
 
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: COLORS.bg },
-  header: {
+  topHeader: {
     flexDirection: "row",
-    alignItems: "flex-end",
+    alignItems: "center",
     justifyContent: "space-between",
     paddingHorizontal: SPACING.lg,
-    paddingTop: SPACING.md,
-    paddingBottom: SPACING.sm,
+    paddingTop: SPACING.sm,
+    paddingBottom: SPACING.md,
     gap: SPACING.md,
+    maxWidth: 680,
+    width: "100%",
+    alignSelf: "center",
   },
-  headerText: { flex: 1 },
+  identity: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: SPACING.md,
+    flex: 1,
+  },
+  avatar: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  avatarText: {
+    color: COLORS.white,
+    fontSize: 17,
+    fontWeight: "800",
+  },
+  identityText: {
+    flex: 1,
+    gap: 1,
+  },
   eyebrow: {
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: "600",
     color: COLORS.inkMuted,
     textTransform: "uppercase",
-    letterSpacing: 0.5,
+    letterSpacing: 0.4,
   },
   title: {
-    fontSize: 30,
+    fontSize: 22,
     fontWeight: "800",
     color: COLORS.ink,
-    letterSpacing: -0.5,
+    letterSpacing: -0.4,
+  },
+  headerActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: SPACING.sm,
+  },
+  iconBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    alignItems: "center",
+    justifyContent: "center",
+    ...SHADOWS.pill,
+  },
+  iconBtnPressed: {
+    backgroundColor: COLORS.surfaceSubtle,
   },
   addBtn: {
     flexDirection: "row",
     alignItems: "center",
     backgroundColor: COLORS.primary,
     paddingHorizontal: 14,
-    paddingVertical: 10,
+    height: 38,
     borderRadius: RADIUS.pill,
     gap: 4,
-    minHeight: 40,
+    ...SHADOWS.pill,
+  },
+  addBtnPressed: {
+    opacity: 0.88,
   },
   addBtnText: {
     color: COLORS.white,
     fontSize: 14,
     fontWeight: "700",
   },
+  toast: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+    marginHorizontal: SPACING.lg,
+    marginBottom: SPACING.sm,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderRadius: RADIUS.md,
+    maxWidth: 648,
+    alignSelf: "center",
+    width: "92%",
+  },
+  toastOk: {
+    backgroundColor: COLORS.primarySoft,
+    borderWidth: 1,
+    borderColor: COLORS.primaryBorder,
+  },
+  toastErr: {
+    backgroundColor: COLORS.dangerSoft,
+  },
+  toastText: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: "700",
+  },
+  toastTextOk: { color: COLORS.primaryText },
+  toastTextErr: { color: COLORS.danger },
+  center: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  listContent: {
+    paddingHorizontal: SPACING.lg,
+    paddingBottom: 40,
+    maxWidth: 680,
+    width: "100%",
+    alignSelf: "center",
+  },
+  feedHeader: {
+    gap: SPACING.md,
+    paddingBottom: SPACING.xs,
+  },
   conflictBanner: {
     flexDirection: "row",
     alignItems: "center",
     gap: SPACING.sm,
     backgroundColor: COLORS.warningSoft,
-    marginHorizontal: SPACING.lg,
-    marginBottom: SPACING.sm,
     padding: SPACING.md,
     borderRadius: RADIUS.md,
   },
@@ -542,8 +916,6 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: SPACING.sm,
     backgroundColor: COLORS.infoSoft,
-    marginHorizontal: SPACING.lg,
-    marginBottom: SPACING.sm,
     paddingHorizontal: SPACING.md,
     paddingVertical: SPACING.sm,
     borderRadius: RADIUS.md,
@@ -555,57 +927,213 @@ const styles = StyleSheet.create({
   },
   errorBanner: {
     backgroundColor: COLORS.dangerSoft,
-    marginHorizontal: SPACING.lg,
-    marginBottom: SPACING.sm,
     padding: SPACING.md,
     borderRadius: RADIUS.md,
   },
   errorText: {
     color: COLORS.danger,
     fontSize: 13,
-    fontWeight: "500",
+    fontWeight: "600",
   },
-  monthBar: {
+  caughtUpBar: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    paddingHorizontal: SPACING.lg,
-    paddingVertical: SPACING.xs,
-  },
-  monthArrow: { padding: SPACING.sm },
-  monthLabel: { fontSize: 16, fontWeight: "700", color: COLORS.ink },
-  controls: {
-    paddingHorizontal: SPACING.lg,
-    paddingBottom: SPACING.sm,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: RADIUS.md,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
     gap: SPACING.sm,
   },
-  segmented: {
+  caughtUpLeft: {
     flexDirection: "row",
-    backgroundColor: COLORS.surfaceSubtle,
-    borderRadius: RADIUS.md,
-    padding: 3,
-  },
-  segBtn: {
-    flex: 1,
-    paddingVertical: 8,
     alignItems: "center",
-    borderRadius: RADIUS.sm + 2,
+    gap: 8,
+    flex: 1,
   },
-  segBtnActive: {
-    backgroundColor: COLORS.surface,
-    shadowColor: "#000",
-    shadowOpacity: 0.06,
-    shadowRadius: 4,
-    shadowOffset: { width: 0, height: 1 },
-  },
-  segText: {
+  caughtUpText: {
     fontSize: 13,
     fontWeight: "600",
-    color: COLORS.inkMuted,
+    color: COLORS.inkSecondary,
   },
-  segTextActive: {
-    color: COLORS.ink,
+  simMiniBtn: {
+    backgroundColor: COLORS.primarySoft,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: RADIUS.pill,
+  },
+  simMiniText: {
+    fontSize: 11,
     fontWeight: "700",
+    color: COLORS.primaryText,
+  },
+  heroCard: {
+    backgroundColor: COLORS.heroBg,
+    borderRadius: RADIUS.xl,
+    padding: SPACING.xl,
+    gap: 6,
+    ...SHADOWS.elevated,
+  },
+  heroTop: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: SPACING.sm,
+  },
+  heroEyebrow: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: COLORS.heroMuted,
+    flex: 1,
+  },
+  tabTag: {
+    backgroundColor: COLORS.heroSurface,
+    borderWidth: 1,
+    borderColor: COLORS.heroBorder,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: RADIUS.pill,
+  },
+  tabTagText: {
+    fontSize: 10,
+    fontWeight: "700",
+    color: COLORS.heroSub,
+    letterSpacing: 0.3,
+  },
+  heroAmount: {
+    fontSize: 36,
+    fontWeight: "800",
+    color: COLORS.white,
+    letterSpacing: -0.8,
+    fontVariant: ["tabular-nums"],
+    marginTop: 2,
+  },
+  heroSub: {
+    fontSize: 13,
+    color: COLORS.heroSub,
+  },
+  heroBudgetBlock: {
+    marginTop: SPACING.sm,
+    gap: 7,
+  },
+  heroTrack: {
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: COLORS.heroSurface,
+    overflow: "hidden",
+  },
+  heroFill: {
+    height: 6,
+    borderRadius: 3,
+  },
+  heroBudgetRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: SPACING.sm,
+  },
+  heroBudgetMuted: {
+    fontSize: 12,
+    color: COLORS.heroMuted,
+    fontVariant: ["tabular-nums"],
+  },
+  heroBudgetRight: {
+    fontSize: 12,
+    fontWeight: "700",
+    fontVariant: ["tabular-nums"],
+  },
+  heroUnder: { color: COLORS.heroPositive },
+  heroOver: { color: COLORS.heroNegative },
+  heroAction: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginTop: SPACING.md,
+    paddingTop: SPACING.md,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.heroBorder,
+  },
+  heroActionPressed: {
+    opacity: 0.75,
+  },
+  heroActionText: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: COLORS.white,
+  },
+  simPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 7,
+    backgroundColor: COLORS.primarySoft,
+    paddingVertical: 9,
+    paddingHorizontal: SPACING.md,
+    borderRadius: RADIUS.pill,
+    alignSelf: "center",
+  },
+  simPillText: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: COLORS.primaryText,
+  },
+  monthStripWrap: {
+    marginTop: 2,
+  },
+  activityHead: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginTop: SPACING.xs,
+  },
+  activityTitle: {
+    fontSize: 16,
+    fontWeight: "800",
+    color: COLORS.ink,
+    letterSpacing: -0.2,
+  },
+  activityActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: SPACING.sm,
+  },
+  clearFilterBtn: {
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+  },
+  clearFilterText: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: COLORS.primary,
+  },
+  filterToggle: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: RADIUS.pill,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  filterToggleActive: {
+    backgroundColor: COLORS.primarySoft,
+    borderColor: COLORS.primaryBorder,
+  },
+  filterToggleText: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: COLORS.inkSecondary,
+  },
+  filterToggleTextActive: {
+    color: COLORS.primaryText,
+    fontWeight: "700",
+  },
+  filterPanel: {
+    gap: SPACING.sm,
   },
   searchWrap: {
     flexDirection: "row",
@@ -619,108 +1147,89 @@ const styles = StyleSheet.create({
     minHeight: 42,
   },
   searchInput: { flex: 1, fontSize: 15, color: COLORS.ink },
-  chipsScroll: { flexGrow: 0, marginBottom: SPACING.sm },
-  chipsRow: { paddingHorizontal: SPACING.lg, gap: SPACING.sm },
+  chipsRow: { gap: SPACING.sm, paddingVertical: 2 },
   chip: {
-    paddingHorizontal: 12,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    paddingHorizontal: 11,
     paddingVertical: 7,
     borderRadius: RADIUS.pill,
     backgroundColor: COLORS.surface,
     borderWidth: 1,
     borderColor: COLORS.border,
   },
-  chipActive: {
-    backgroundColor: COLORS.primarySoft,
-    borderColor: COLORS.primary,
-  },
   chipText: { fontSize: 12, fontWeight: "600", color: COLORS.inkSecondary },
-  chipTextActive: { color: COLORS.primaryText, fontWeight: "700" },
-  center: {
-    flex: 1,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  listContent: {
-    paddingHorizontal: SPACING.lg,
-    paddingBottom: 32,
-  },
-  simCard: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    backgroundColor: COLORS.primarySoft,
-    paddingHorizontal: SPACING.md,
-    paddingVertical: 12,
-    borderRadius: RADIUS.md,
-    marginBottom: SPACING.sm,
-  },
-  simLeft: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: SPACING.sm,
-  },
-  simText: {
-    color: COLORS.primaryText,
-    fontSize: 14,
-    fontWeight: "700",
-  },
-  sectionHeader: {
+  dayHeader: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
     paddingTop: SPACING.md,
-    paddingBottom: SPACING.sm,
+    paddingBottom: 6,
+    paddingHorizontal: 4,
   },
-  sectionTitle: {
+  dayTitle: {
     fontSize: 12,
     fontWeight: "700",
-    color: COLORS.inkSecondary,
+    color: COLORS.inkMuted,
     textTransform: "uppercase",
-    letterSpacing: 0.5,
+    letterSpacing: 0.4,
   },
-  sectionTotal: {
+  dayTotal: {
     fontSize: 12,
     fontWeight: "700",
     color: COLORS.inkSecondary,
     fontVariant: ["tabular-nums"],
   },
-  amountRefund: {
+  dayTotalRefund: {
     color: COLORS.success,
   },
-  empty: {
+  emptyCard: {
     alignItems: "center",
-    paddingVertical: 56,
+    backgroundColor: COLORS.surface,
+    borderRadius: RADIUS.xl,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    paddingVertical: 36,
     paddingHorizontal: SPACING.xl,
+    marginTop: SPACING.sm,
     gap: SPACING.sm,
+    ...SHADOWS.card,
   },
   emptyIcon: {
-    width: 56,
-    height: 56,
-    borderRadius: 28,
+    width: 50,
+    height: 50,
+    borderRadius: 25,
     backgroundColor: COLORS.primarySoft,
     alignItems: "center",
     justifyContent: "center",
-    marginBottom: SPACING.xs,
+    marginBottom: 4,
   },
   emptyTitle: {
-    fontSize: 18,
+    fontSize: 16,
     fontWeight: "700",
     color: COLORS.ink,
+    textAlign: "center",
   },
   emptyBody: {
-    fontSize: 14,
+    fontSize: 13,
     color: COLORS.inkMuted,
     textAlign: "center",
-    lineHeight: 20,
+    lineHeight: 19,
   },
-  resetBtn: {
+  emptyBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
     marginTop: SPACING.xs,
     backgroundColor: COLORS.primarySoft,
+    borderWidth: 1,
+    borderColor: COLORS.primaryBorder,
     paddingHorizontal: 16,
-    paddingVertical: 8,
+    paddingVertical: 10,
     borderRadius: RADIUS.pill,
   },
-  resetBtnText: {
+  emptyBtnText: {
     color: COLORS.primaryText,
     fontSize: 13,
     fontWeight: "700",

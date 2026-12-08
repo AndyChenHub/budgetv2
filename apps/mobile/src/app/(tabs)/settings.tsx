@@ -26,7 +26,7 @@ import {
 } from "../../lib/appUpdate";
 import { getCurrentMonthKey } from "../../lib/id";
 import { getMemberMonthTabLabel } from "../../lib/transactions";
-import { COLORS, RADIUS, SPACING } from "../../theme";
+import { COLORS, RADIUS, SHADOWS, SPACING } from "../../theme";
 
 const SHORTCUT_JSON_TEMPLATE = JSON.stringify(
   {
@@ -58,13 +58,30 @@ export default function SettingsScreen() {
     setActiveMemberId,
     queuedMutations,
     flushOfflineQueue,
+    pullingSheets,
+    lastSheetPull,
+    pullFromSheets,
   } = useBudget();
 
   const [copiedField, setCopiedField] = useState<string | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
+  const [pullError, setPullError] = useState<string | null>(null);
   const [updateResult, setUpdateResult] =
     useState<AppUpdateCheckResult | null>(null);
+
+  async function handlePullSheets() {
+    setPullError(null);
+    try {
+      await pullFromSheets();
+    } catch (err) {
+      setPullError(
+        err instanceof Error
+          ? err.message
+          : "Could not pull historical rows from Google Sheets.",
+      );
+    }
+  }
 
   async function executeSignOut() {
     setSigningOut(true);
@@ -254,6 +271,91 @@ export default function SettingsScreen() {
             </View>
           </View>
         )}
+
+        <View style={styles.card}>
+          <View style={styles.updateHeaderRow}>
+            <Text style={styles.cardTitle}>Google Sheets History</Text>
+            {lastSheetPull ? (
+              <Text style={styles.authPill}>
+                {lastSheetPull.summary.months.length} month
+                {lastSheetPull.summary.months.length === 1 ? "" : "s"}
+              </Text>
+            ) : null}
+          </View>
+          <Text style={styles.cardSub}>
+            Pulls past and edited rows from every monthly member tab (
+            <Text style={styles.codeInline}>J:M</Text>, strictly read-only).
+            Rows already pushed from the app are skipped so nothing duplicates.
+          </Text>
+
+          <Pressable
+            onPress={() => void handlePullSheets()}
+            disabled={pullingSheets}
+            style={[
+              styles.actionBtn,
+              pullingSheets && styles.actionBtnDisabled,
+            ]}
+            accessibilityRole="button"
+            accessibilityLabel="Pull historical months from Google Sheets"
+          >
+            {pullingSheets ? (
+              <View style={styles.btnInner}>
+                <ActivityIndicator size="small" color={COLORS.white} />
+                <Text style={styles.actionBtnText}>
+                  Pulling from Google Sheets…
+                </Text>
+              </View>
+            ) : (
+              <View style={styles.btnInner}>
+                <Ionicons
+                  name="sync-outline"
+                  size={18}
+                  color={COLORS.white}
+                />
+                <Text style={styles.actionBtnText}>
+                  Pull History from Google Sheets
+                </Text>
+              </View>
+            )}
+          </Pressable>
+
+          {lastSheetPull ? (
+            <View style={styles.okBox}>
+              <Ionicons
+                name="checkmark-circle-outline"
+                size={16}
+                color={COLORS.success}
+              />
+              <Text style={styles.okText}>
+                {`Checked ${lastSheetPull.summary.tabsScanned} tab(s) · ${lastSheetPull.summary.activeImported} sheet row(s) active (+${lastSheetPull.summary.inserted + lastSheetPull.summary.restored} added, −${lastSheetPull.summary.removed} removed, ${lastSheetPull.summary.skippedAppTagged} app-synced skipped).`}
+              </Text>
+            </View>
+          ) : null}
+
+          {lastSheetPull && lastSheetPull.summary.warnings.length > 0 ? (
+            <View style={styles.infoBox}>
+              <Ionicons
+                name="information-circle-outline"
+                size={16}
+                color={COLORS.info}
+              />
+              <Text style={styles.infoText}>
+                {lastSheetPull.summary.warnings.join(" ")}
+              </Text>
+            </View>
+          ) : null}
+
+          {pullError ? (
+            <View style={styles.warnBox}>
+              <Ionicons
+                name="alert-circle-outline"
+                size={16}
+                color={COLORS.warning}
+              />
+              <Text style={styles.warnText}>{pullError}</Text>
+            </View>
+          ) : null}
+        </View>
 
         <View style={styles.card}>
           <View style={styles.updateHeaderRow}>
@@ -542,7 +644,14 @@ export default function SettingsScreen() {
 
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: COLORS.bg },
-  content: { padding: SPACING.lg, gap: SPACING.lg, paddingBottom: 40 },
+  content: {
+    padding: SPACING.lg,
+    gap: SPACING.lg,
+    paddingBottom: 44,
+    maxWidth: 680,
+    width: "100%",
+    alignSelf: "center",
+  },
   eyebrow: {
     fontSize: 12,
     fontWeight: "600",
@@ -563,6 +672,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: COLORS.border,
     gap: SPACING.sm,
+    ...SHADOWS.card,
   },
   cardTitle: { fontSize: 16, fontWeight: "700", color: COLORS.ink },
   cardSub: { fontSize: 13, color: COLORS.inkSecondary, lineHeight: 19 },

@@ -17,11 +17,14 @@ export {
   isValidIsoDate,
   locateBoundedTableSlot,
   normalizeTabTitle,
+  parseMonthlyTabTitle,
   quoteSheetTabName,
   resolveMonthlySheetTab,
   sanitizeSheetText,
+  sheetsSerialToDate,
   type BoundedTableOptions,
   type BoundedTableSlot,
+  type ParsedMonthlyTab,
   type SheetTabDescriptor,
 } from "./sheets";
 
@@ -59,6 +62,7 @@ export {
   type Household,
   type Member,
   type OutboxOp,
+  type SheetPullSummary,
   type SyncStatus,
   type TransactionSource,
   type TransactionStatus,

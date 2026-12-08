@@ -1,6 +1,18 @@
 import type { SheetConfig } from "./schemas";
 
-export type TransactionSource = "apple_pay_shortcut" | "manual";
+export type TransactionSource = "apple_pay_shortcut" | "manual" | "sheet_import";
+
+export interface SheetPullSummary {
+  tabsScanned: number;
+  tabsSkipped: number;
+  months: string[];
+  inserted: number;
+  restored: number;
+  removed: number;
+  activeImported: number;
+  skippedAppTagged: number;
+  warnings: string[];
+}
 export type TransactionStatus = "inbox" | "logged" | "dismissed" | "deleted";
 export type SyncStatus = "not_synced" | "pending" | "processing" | "synced" | "failed";
 export type OutboxOp = "insert" | "update" | "delete";

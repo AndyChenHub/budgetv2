@@ -6,6 +6,7 @@ import {
   type BudgetTransaction,
   type Household,
   type Member,
+  type SheetPullSummary,
 } from "@budget-app/shared";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
@@ -91,6 +92,9 @@ interface BudgetContextValue {
     budgetCents: number,
   ) => Promise<void>;
   retrySync: (transactionId: string) => Promise<void>;
+  pullingSheets: boolean;
+  lastSheetPull: { at: string; summary: SheetPullSummary } | null;
+  pullFromSheets: (months?: string[]) => Promise<SheetPullSummary>;
   simulateApplePayTap: (() => Promise<void>) | null;
 }
 
@@ -162,8 +166,15 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
     BudgetTransaction[]
   >([]);
   const [queuedMutations, setQueuedMutations] = useState<QueuedMutation[]>([]);
+  const [pullingSheets, setPullingSheets] = useState(false);
+  const [lastSheetPull, setLastSheetPull] = useState<{
+    at: string;
+    summary: SheetPullSummary;
+  } | null>(null);
   const fetchSeqRef = useRef(0);
+  const sessionEpochRef = useRef(0);
   const prevAuthUidRef = useRef<string | null>(null);
+  const pullInFlightRef = useRef<Promise<SheetPullSummary> | null>(null);
 
   // Scope persisted offline queue per authenticated Supabase user so queued
   // edits never cross profiles on a shared device.
@@ -190,12 +201,16 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
         if (prevAuthUidRef.current !== user.id) {
           prevAuthUidRef.current = user.id;
           fetchSeqRef.current += 1;
+          sessionEpochRef.current += 1;
+          pullInFlightRef.current = null;
           setLoading(true);
           setRefreshing(false);
           setHousehold(FALLBACK_HOUSEHOLD);
           setMembers([]);
           setServerTransactions([]);
           setQueuedMutations([]);
+          setLastSheetPull(null);
+          setPullingSheets(false);
           setError(null);
           setConflictNotice(null);
         }
@@ -208,12 +223,16 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
       } else {
         prevAuthUidRef.current = null;
         fetchSeqRef.current += 1;
+        sessionEpochRef.current += 1;
+        pullInFlightRef.current = null;
         setAuthUser(null);
         setAuthStatus("signed_out");
         setHousehold(FALLBACK_HOUSEHOLD);
         setMembers([]);
         setServerTransactions([]);
         setQueuedMutations([]);
+        setLastSheetPull(null);
+        setPullingSheets(false);
         setError(null);
         setConflictNotice(null);
         setLoading(false);
@@ -550,6 +569,11 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
   const editLogged = useCallback(
     async (tx: BudgetTransaction, values: SaveValues) => {
       assertOwnedByActiveMember(tx);
+      if (tx.source === "sheet_import") {
+        throw new Error(
+          "Imported Google Sheets rows are read-only here. Edit directly in Google Sheets and pull again.",
+        );
+      }
       await runResilientMutation({
         kind: "edit_logged",
         payload: {
@@ -569,6 +593,11 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
   const deleteTransaction = useCallback(
     async (tx: BudgetTransaction) => {
       assertOwnedByActiveMember(tx);
+      if (tx.source === "sheet_import") {
+        throw new Error(
+          "Imported Google Sheets rows are read-only here. Delete directly in Google Sheets and pull again.",
+        );
+      }
       await runResilientMutation({
         kind: "delete_tx",
         payload: {
@@ -637,6 +666,37 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
     [activeMember, myTransactions, repo, fetchLatestTransactions],
   );
 
+  const pullFromSheets = useCallback(
+    async (months?: string[]): Promise<SheetPullSummary> => {
+      if (pullInFlightRef.current) {
+        return pullInFlightRef.current;
+      }
+      if (!isDemo && authStatus !== "signed_in") {
+        throw new Error("Sign in first to sync historical months from Google Sheets.");
+      }
+      const epoch = sessionEpochRef.current;
+      setPullingSheets(true);
+      const run = (async () => {
+        try {
+          const summary = await repo.pullFromSheets(months);
+          if (epoch === sessionEpochRef.current) {
+            setLastSheetPull({ at: new Date().toISOString(), summary });
+            await fetchLatestTransactions();
+          }
+          return summary;
+        } finally {
+          pullInFlightRef.current = null;
+          if (epoch === sessionEpochRef.current) {
+            setPullingSheets(false);
+          }
+        }
+      })();
+      pullInFlightRef.current = run;
+      return run;
+    },
+    [isDemo, authStatus, repo, fetchLatestTransactions],
+  );
+
   const simulateApplePayTap = useMemo(() => {
     if (!repo.simulateApplePayTap || !activeMember) return null;
     const simFn = repo.simulateApplePayTap.bind(repo);
@@ -683,6 +743,9 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
       deleteTransaction,
       setCategoryBudget,
       retrySync,
+      pullingSheets,
+      lastSheetPull,
+      pullFromSheets,
       simulateApplePayTap,
     }),
     [
@@ -714,6 +777,9 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
       deleteTransaction,
       setCategoryBudget,
       retrySync,
+      pullingSheets,
+      lastSheetPull,
+      pullFromSheets,
       simulateApplePayTap,
     ],
   );

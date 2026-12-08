@@ -44,6 +44,24 @@ export interface UpdateRowParams extends RowWriteValues {
   rowIndex: number;
 }
 
+export interface BatchSliceRequest {
+  sheetId: number;
+  title: string;
+  rangeA1: string;
+}
+
+export interface SheetsReadGateway {
+  listTabs(spreadsheetId: string): Promise<SheetTabDescriptor[]>;
+  listAllAppTaggedRows(
+    config: SheetConfig,
+    tabs?: ReadonlyArray<SheetTabDescriptor>,
+  ): Promise<Map<number, Set<number>>>;
+  batchGetColumnSlices(
+    spreadsheetId: string,
+    requests: ReadonlyArray<BatchSliceRequest>,
+  ): Promise<Map<number, unknown[][]>>;
+}
+
 export interface SheetsGateway {
   listTabs(spreadsheetId: string): Promise<SheetTabDescriptor[]>;
   findRowsBySyncTag(
@@ -256,7 +274,7 @@ export function buildDeleteRowBatchRequest(
 export function createGoogleSheetsGateway(deps: {
   getAccessToken: () => Promise<string>;
   fetchImpl?: typeof fetch;
-}): SheetsGateway {
+}): SheetsGateway & SheetsReadGateway {
   const fetchFn = deps.fetchImpl ?? fetch;
   const base = "https://sheets.googleapis.com/v4/spreadsheets";
 
@@ -299,6 +317,109 @@ export function createGoogleSheetsGateway(deps: {
         title: s.properties?.title ?? "",
         rowCount: s.properties?.gridProperties?.rowCount ?? 1000,
       }));
+    },
+
+    async listAllAppTaggedRows(config, tabs) {
+      const bySheet = new Map<number, Set<number>>();
+      const addRow = (sheetId: number, rowIndex: number) => {
+        let set = bySheet.get(sheetId);
+        if (!set) {
+          set = new Set<number>();
+          bySheet.set(sheetId, set);
+        }
+        set.add(rowIndex);
+      };
+
+      if (config.trackingMode === "hidden_column" && config.trackingColumn) {
+        columnLetterToIndex(config.trackingColumn);
+        const col = config.trackingColumn.trim().toUpperCase();
+        const searchTabs =
+          config.tabRoutingMode === "monthly_member" && tabs && tabs.length > 0
+            ? tabs
+            : [{ sheetId: config.sheetGid, title: config.tabName, rowCount: 1000 }];
+
+        const slices = await this.batchGetColumnSlices(
+          config.spreadsheetId,
+          searchTabs.map((t) => ({
+            sheetId: t.sheetId,
+            title: t.title,
+            rangeA1: `${quoteSheetTabName(t.title)}!${col}1:${col}2500`,
+          })),
+        );
+        for (const [sheetId, rows] of slices.entries()) {
+          for (let i = 0; i < rows.length; i += 1) {
+            if (String(rows[i]?.[0] ?? "").trim().length > 0) {
+              addRow(sheetId, i);
+            }
+          }
+        }
+        return bySheet;
+      }
+
+      const data = await authedJson<{
+        matchedDeveloperMetadata?: Array<{
+          developerMetadata?: {
+            location?: {
+              dimensionRange?: {
+                sheetId?: number;
+                startIndex?: number;
+              };
+            };
+          };
+        }>;
+      }>(
+        `${base}/${encodeURIComponent(config.spreadsheetId)}/developerMetadata:search`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            dataFilters: [
+              {
+                developerMetadataLookup: {
+                  metadataKey: SHEET_METADATA_TX_KEY,
+                  locationType: "ROW",
+                },
+              },
+            ],
+          }),
+        },
+      );
+
+      for (const item of data.matchedDeveloperMetadata ?? []) {
+        const dim = item.developerMetadata?.location?.dimensionRange;
+        if (!dim) continue;
+        addRow(dim.sheetId ?? 0, dim.startIndex ?? 0);
+      }
+      return bySheet;
+    },
+
+    async batchGetColumnSlices(spreadsheetId, requests) {
+      const result = new Map<number, unknown[][]>();
+      if (requests.length === 0) return result;
+      const id = encodeURIComponent(spreadsheetId);
+      const CHUNK_SIZE = 12;
+
+      for (let i = 0; i < requests.length; i += CHUNK_SIZE) {
+        const chunk = requests.slice(i, i + CHUNK_SIZE);
+        const params = new URLSearchParams();
+        for (const r of chunk) {
+          params.append("ranges", r.rangeA1);
+        }
+        params.set("valueRenderOption", "UNFORMATTED_VALUE");
+        params.set("dateTimeRenderOption", "SERIAL_NUMBER");
+
+        const payload = await authedJson<{
+          valueRanges?: Array<{ values?: unknown[][] }>;
+        }>(`${base}/${id}/values:batchGet?${params.toString()}`, {
+          method: "GET",
+        });
+
+        const valueRanges = payload.valueRanges ?? [];
+        for (let k = 0; k < chunk.length; k += 1) {
+          const reqItem = chunk[k]!;
+          result.set(reqItem.sheetId, valueRanges[k]?.values ?? []);
+        }
+      }
+      return result;
     },
 
     async findRowsBySyncTag(config, syncTag, tabs) {
