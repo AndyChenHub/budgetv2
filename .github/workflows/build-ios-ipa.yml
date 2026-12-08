@@ -1,0 +1,226 @@
+name: Build iOS Unsigned IPA
+
+on:
+  workflow_dispatch:
+    inputs:
+      demo_mode:
+        description: "Build standalone Demo Mode IPA (no Supabase env vars required)"
+        required: false
+        default: false
+        type: boolean
+      version_suffix:
+        description: "Optional filename suffix (e.g. rc1)"
+        required: false
+        default: ""
+        type: string
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  build-ios-ipa:
+    name: Build Unsigned Release IPA (arm64)
+    runs-on: macos-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Inspect and select Xcode
+        run: |
+          echo "Installed Xcode bundles:"
+          ls -d /Applications/Xcode*.app || true
+          PREFERRED_XCODE="$(ls -d /Applications/Xcode_27*.app 2>/dev/null | grep -vi beta | sort -V | tail -n 1 || true)"
+          if [ -n "$PREFERRED_XCODE" ]; then
+            echo "Selecting $PREFERRED_XCODE"
+            sudo xcode-select -s "$PREFERRED_XCODE"
+          fi
+          xcodebuild -version
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Verify tests and types before native build
+        run: |
+          pnpm test
+          pnpm typecheck
+
+      - name: Prepare Expo public environment (.env)
+        env:
+          INPUT_DEMO_MODE: ${{ inputs.demo_mode || false }}
+          SB_URL: ${{ vars.EXPO_PUBLIC_SUPABASE_URL || secrets.EXPO_PUBLIC_SUPABASE_URL }}
+          SB_ANON: ${{ vars.EXPO_PUBLIC_SUPABASE_ANON_KEY || secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
+          SB_HH: ${{ vars.EXPO_PUBLIC_HOUSEHOLD_ID || secrets.EXPO_PUBLIC_HOUSEHOLD_ID || '00000000-0000-4000-8000-000000000001' }}
+        run: |
+          set -euo pipefail
+          if [ "$INPUT_DEMO_MODE" = "true" ]; then
+            echo "Building in Demo Mode (in-memory sample data)."
+            printf 'EXPO_PUBLIC_DEMO_MODE=true\n' > apps/mobile/.env
+          else
+            if [ -z "$SB_URL" ] || [ -z "$SB_ANON" ]; then
+              echo "::error::Missing EXPO_PUBLIC_SUPABASE_URL or EXPO_PUBLIC_SUPABASE_ANON_KEY."
+              echo "Add them under GitHub Repo → Settings → Secrets and variables → Actions → Variables"
+              echo "(or re-run this workflow with demo_mode=true)."
+              exit 1
+            fi
+            {
+              printf 'EXPO_PUBLIC_SUPABASE_URL=%s\n' "$SB_URL"
+              printf 'EXPO_PUBLIC_SUPABASE_ANON_KEY=%s\n' "$SB_ANON"
+              printf 'EXPO_PUBLIC_HOUSEHOLD_ID=%s\n' "$SB_HH"
+              printf 'EXPO_PUBLIC_DEMO_MODE=false\n'
+            } > apps/mobile/.env
+            echo "Wrote apps/mobile/.env for live Supabase mode (values masked)."
+          fi
+
+      - name: Cache CocoaPods downloads
+        uses: actions/cache@v4
+        with:
+          path: ~/Library/Caches/CocoaPods
+          key: cocoapods-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'apps/mobile/app.json') }}
+          restore-keys: |
+            cocoapods-${{ runner.os }}-
+
+      - name: Generate native iOS project (Expo prebuild)
+        working-directory: apps/mobile
+        env:
+          CI: 1
+        run: pnpm exec expo prebuild --platform ios --clean --non-interactive --no-install
+
+      - name: Configure Node path for Xcode script phases
+        working-directory: apps/mobile/ios
+        run: |
+          NODE_BIN="$(command -v node)"
+          printf 'export NODE_BINARY=%q\n' "$NODE_BIN" > .xcode.env.local
+          cat .xcode.env.local
+
+      - name: Install CocoaPods
+        working-directory: apps/mobile/ios
+        env:
+          LANG: en_US.UTF-8
+        run: pod install || pod install --repo-update
+
+      - name: Build unsigned arm64 Release archive
+        working-directory: apps/mobile/ios
+        env:
+          CI: 1
+          RCT_NO_LAUNCH_PACKAGER: 1
+        run: |
+          set -euo pipefail
+          WORKSPACE="$(find . -maxdepth 1 -name '*.xcworkspace' ! -name 'project.xcworkspace' | head -n 1 | sed 's|^\./||')"
+          if [ -z "$WORKSPACE" ]; then
+            echo "::error::No .xcworkspace found in apps/mobile/ios"
+            exit 1
+          fi
+          SCHEME="$(xcodebuild -workspace "$WORKSPACE" -list -json | node -e '
+            const data = JSON.parse(require("fs").readFileSync(0, "utf8"));
+            const schemes = data.workspace?.schemes ?? [];
+            const pick = schemes.find((s) => !s.startsWith("Pods-")) ?? schemes[0] ?? "";
+            process.stdout.write(pick);
+          ')"
+          if [ -z "$SCHEME" ]; then
+            echo "::error::Could not determine Xcode scheme for $WORKSPACE"
+            exit 1
+          fi
+          echo "Archiving workspace=$WORKSPACE scheme=$SCHEME"
+
+          mkdir -p build
+          if command -v xcbeautify >/dev/null 2>&1; then
+            xcodebuild \
+              -workspace "$WORKSPACE" \
+              -scheme "$SCHEME" \
+              -configuration Release \
+              -sdk iphoneos \
+              -destination "generic/platform=iOS" \
+              -archivePath "$PWD/build/BudgetApp.xcarchive" \
+              CODE_SIGN_IDENTITY="" \
+              CODE_SIGNING_REQUIRED=NO \
+              CODE_SIGNING_ALLOWED=NO \
+              AD_HOC_CODE_SIGNING_ALLOWED=YES \
+              archive | xcbeautify
+          else
+            xcodebuild \
+              -workspace "$WORKSPACE" \
+              -scheme "$SCHEME" \
+              -configuration Release \
+              -sdk iphoneos \
+              -destination "generic/platform=iOS" \
+              -archivePath "$PWD/build/BudgetApp.xcarchive" \
+              CODE_SIGN_IDENTITY="" \
+              CODE_SIGNING_REQUIRED=NO \
+              CODE_SIGNING_ALLOWED=NO \
+              AD_HOC_CODE_SIGNING_ALLOWED=YES \
+              archive
+          fi
+
+      - name: Package unsigned .ipa and verify JS bundle
+        id: package
+        working-directory: apps/mobile/ios
+        env:
+          SUFFIX: ${{ inputs.version_suffix }}
+          APP_DEMO: ${{ inputs.demo_mode || false }}
+        run: |
+          set -euo pipefail
+          APP_PATH="$(find build/BudgetApp.xcarchive/Products/Applications -maxdepth 1 -name '*.app' | head -n 1)"
+          if [ -z "$APP_PATH" ] || [ ! -d "$APP_PATH" ]; then
+            echo "::error::Built .app bundle not found in archive"
+            exit 1
+          fi
+
+          if [ ! -f "$APP_PATH/Info.plist" ]; then
+            echo "::error::Info.plist missing from $APP_PATH"
+            exit 1
+          fi
+          if [ ! -f "$APP_PATH/main.jsbundle" ] && [ ! -f "$APP_PATH/main.jsbundle.hbc" ]; then
+            echo "::error::main.jsbundle missing from $APP_PATH — React Native bundle phase did not run!"
+            ls -la "$APP_PATH"
+            exit 1
+          fi
+
+          SAFE_SUFFIX="$(printf '%s' "$SUFFIX" | tr -cd 'A-Za-z0-9._-')"
+          MODE_TAG=""
+          if [ "$APP_DEMO" = "true" ]; then
+            MODE_TAG="-demo"
+          fi
+          if [ -n "$SAFE_SUFFIX" ]; then
+            BASE_NAME="BudgetApp${MODE_TAG}-${SAFE_SUFFIX}-unsigned"
+          else
+            BASE_NAME="BudgetApp${MODE_TAG}-unsigned"
+          fi
+          IPA_NAME="${BASE_NAME}.ipa"
+
+          rm -rf build/Payload "build/$IPA_NAME"
+          mkdir -p build/Payload
+          cp -R "$APP_PATH" build/Payload/
+          # Strip any placeholder signature so Sideloadly / AltStore / SideStore re-signs cleanly.
+          rm -rf build/Payload/*.app/_CodeSignature
+
+          (cd build && zip -qry "$IPA_NAME" Payload)
+          ls -lh "build/$IPA_NAME"
+          shasum -a 256 "build/$IPA_NAME"
+          printf 'ipa_name=%s\n' "$IPA_NAME" >> "$GITHUB_OUTPUT"
+          printf 'artifact_name=%s\n' "$BASE_NAME" >> "$GITHUB_OUTPUT"
+
+      - name: Clean temporary .env
+        if: always()
+        run: rm -f apps/mobile/.env
+
+      - name: Upload unsigned .ipa artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.package.outputs.artifact_name }}
+          path: apps/mobile/ios/build/${{ steps.package.outputs.ipa_name }}
+          retention-days: 30
+          if-no-files-found: error

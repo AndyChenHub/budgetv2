@@ -6,9 +6,19 @@
     "scheme": "budgetapp",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
+    "icon": "./assets/icon.png",
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#0F766E"
+    },
     "ios": {
       "supportsTablet": false,
-      "bundleIdentifier": "com.household.budgetapp"
+      "bundleIdentifier": "com.household.budgetapp",
+      "buildNumber": "1",
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false
+      }
     },
     "android": {
       "package": "com.household.budgetapp"

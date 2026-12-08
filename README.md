@@ -40,6 +40,7 @@ Scan the QR code with **Expo Go** on your iPhone.
 - [docs/acceptance-criteria.md](docs/acceptance-criteria.md) — verifiable acceptance criteria (`AC-001`–`AC-008`)
 - [docs/adr/README.md](docs/adr/README.md) — architecture decision records
 - [docs/ios-shortcut-setup.md](docs/ios-shortcut-setup.md) — Apple Pay Shortcuts automation guide
+- [docs/ios-ipa-sideload.md](docs/ios-ipa-sideload.md) — free unsigned iOS `.ipa` cloud build & sideload guide
 - [docs/CODEMAPS/overview.md](docs/CODEMAPS/overview.md) — module-by-module architecture codemap
 - [docs/growth-log/2026-12-08.md](docs/growth-log/2026-12-08.md) — reusable engineering patterns captured via ECC
 - [docs/ecc-agent-sort.md](docs/ecc-agent-sort.md) — DAILY vs LIBRARY ECC skill & agent map
