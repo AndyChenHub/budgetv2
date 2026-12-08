@@ -3,6 +3,13 @@
 All notable changes to **Budget App** are documented in this file.
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.0] - 2026-12-08
+
+Native GitHub Over-The-Air (OTA) auto-updater with CryptoKit SHA-256 verification, 2-strike crash rollback, instant reload banner, and Obsidian Update from GitHub modal
+
+### Features
+- feat(mobile): add native GitHub OTA instant auto-updater and rollback (65966f9)
+
 ## [1.3.0] - 2026-12-08
 
 Self-serve personal X-Ingest-Token generator backed by strict auth.uid()-bound rotate_my_ingest_token Supabase RPC storing only SHA-256 hashes (zero new native pods)
