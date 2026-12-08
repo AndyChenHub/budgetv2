@@ -17,7 +17,8 @@
       "bundleIdentifier": "com.household.budgetapp",
       "buildNumber": "1",
       "infoPlist": {
-        "ITSAppUsesNonExemptEncryption": false
+        "ITSAppUsesNonExemptEncryption": false,
+        "LSApplicationQueriesSchemes": ["shortcuts"]
       }
     },
     "android": {

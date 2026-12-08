@@ -47,6 +47,16 @@ import {
 } from "../lib/savingsGoal";
 import { getAppEnv, getSupabaseClient } from "../lib/supabase";
 import { countUnsortedForMember } from "../lib/transactions";
+import {
+  DEFAULT_WALLET_CONNECT_PREFS,
+  deriveWalletConnectionStatus,
+  generateIngestTokenPair,
+  getWalletConnectStorageKey,
+  parseWalletConnectPrefs,
+  sendApplePayTestTap,
+  type WalletConnectPrefs,
+  type WalletConnectionStatus,
+} from "../lib/walletConnect";
 
 const ACTIVE_MEMBER_STORAGE_KEY = "budget_app_active_member_id_v1";
 const DEMO_QUEUE_STORAGE_KEY = "budget_app_offline_queue_v1";
@@ -110,6 +120,24 @@ interface BudgetContextValue {
   /** User-configurable integer-cent savings goal persisted per account on device. */
   savingsGoal: SavingsGoalConfig;
   updateSavingsGoal: (next: SavingsGoalConfig) => Promise<void>;
+  /** Apple Wallet Shortcuts connection status & setup popup controls. */
+  walletConnection: WalletConnectionStatus;
+  walletPrefsLoaded: boolean;
+  walletModalOpen: boolean;
+  openWalletConnectModal: () => void;
+  closeWalletConnectModal: (
+    outcome?: "dismissed" | "completed",
+  ) => Promise<void>;
+  /**
+   * Generates a 256-bit CSPRNG `X-Ingest-Token` on device and persists ONLY its
+   * lowercase SHA-256 hash via `rotate_my_ingest_token`. Caller holds raw token
+   * strictly in ephemeral modal memory and clears it on close.
+   */
+  rotateMyIngestToken: () => Promise<{ token: string; rotatedAt: string }>;
+  sendWalletTestTap: (token?: string) => Promise<
+    | { ok: true; deduplicated: boolean; isDemo: boolean }
+    | { ok: false; error: string }
+  >;
   simulateApplePayTap: (() => Promise<void>) | null;
 }
 
@@ -193,9 +221,18 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
   }>({ count: 0, totalCents: 0 });
   const [savingsGoal, setSavingsGoal] =
     useState<SavingsGoalConfig>(DEFAULT_SAVINGS_GOAL);
+  const [walletPrefs, setWalletPrefs] = useState<WalletConnectPrefs>(
+    DEFAULT_WALLET_CONNECT_PREFS,
+  );
+  const walletPrefsRef = useRef<WalletConnectPrefs>(
+    DEFAULT_WALLET_CONNECT_PREFS,
+  );
+  const [walletPrefsLoaded, setWalletPrefsLoaded] = useState(false);
+  const [walletModalOpen, setWalletModalOpen] = useState(false);
   const fetchSeqRef = useRef(0);
   const sessionEpochRef = useRef(0);
   const goalEpochRef = useRef(0);
+  const walletEpochRef = useRef(0);
   const prevAuthUidRef = useRef<string | null>(null);
   const pullInFlightRef = useRef<Promise<SheetPullSummary> | null>(null);
 
@@ -226,6 +263,7 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
           fetchSeqRef.current += 1;
           sessionEpochRef.current += 1;
           goalEpochRef.current += 1;
+          walletEpochRef.current += 1;
           pullInFlightRef.current = null;
           setLoading(true);
           setRefreshing(false);
@@ -238,6 +276,10 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
           setTriageGateDismissed(false);
           setTriageSessionStats({ count: 0, totalCents: 0 });
           setSavingsGoal(DEFAULT_SAVINGS_GOAL);
+          walletPrefsRef.current = DEFAULT_WALLET_CONNECT_PREFS;
+          setWalletPrefs(DEFAULT_WALLET_CONNECT_PREFS);
+          setWalletPrefsLoaded(false);
+          setWalletModalOpen(false);
           setError(null);
           setConflictNotice(null);
         }
@@ -252,6 +294,7 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
         fetchSeqRef.current += 1;
         sessionEpochRef.current += 1;
         goalEpochRef.current += 1;
+        walletEpochRef.current += 1;
         pullInFlightRef.current = null;
         setAuthUser(null);
         setAuthStatus("signed_out");
@@ -264,6 +307,10 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
         setTriageGateDismissed(false);
         setTriageSessionStats({ count: 0, totalCents: 0 });
         setSavingsGoal(DEFAULT_SAVINGS_GOAL);
+        walletPrefsRef.current = DEFAULT_WALLET_CONNECT_PREFS;
+        setWalletPrefs(DEFAULT_WALLET_CONNECT_PREFS);
+        setWalletPrefsLoaded(false);
+        setWalletModalOpen(false);
         setError(null);
         setConflictNotice(null);
         setLoading(false);
@@ -762,6 +809,105 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
     [isDemo, authUser?.id],
   );
 
+  const walletStorageKey = useMemo(() => {
+    if (isDemo) {
+      return activeMember
+        ? getWalletConnectStorageKey(true, null, activeMember.id)
+        : null;
+    }
+    return authUser?.id
+      ? getWalletConnectStorageKey(false, authUser.id)
+      : null;
+  }, [isDemo, activeMember, authUser?.id]);
+
+  useEffect(() => {
+    if (!walletStorageKey) {
+      walletPrefsRef.current = DEFAULT_WALLET_CONNECT_PREFS;
+      setWalletPrefs(DEFAULT_WALLET_CONNECT_PREFS);
+      setWalletPrefsLoaded(false);
+      return;
+    }
+    const epoch = ++walletEpochRef.current;
+    setWalletPrefsLoaded(false);
+    void AsyncStorage.getItem(walletStorageKey)
+      .then((raw) => {
+        if (epoch !== walletEpochRef.current) return;
+        const parsed = parseWalletConnectPrefs(raw);
+        walletPrefsRef.current = parsed;
+        setWalletPrefs(parsed);
+        setWalletPrefsLoaded(true);
+      })
+      .catch(() => {
+        if (epoch !== walletEpochRef.current) return;
+        walletPrefsRef.current = DEFAULT_WALLET_CONNECT_PREFS;
+        setWalletPrefs(DEFAULT_WALLET_CONNECT_PREFS);
+        setWalletPrefsLoaded(true);
+      });
+  }, [walletStorageKey]);
+
+  const persistWalletPrefs = useCallback(
+    async (updater: (prev: WalletConnectPrefs) => WalletConnectPrefs) => {
+      const nextPrefs = updater(walletPrefsRef.current);
+      walletPrefsRef.current = nextPrefs;
+      setWalletPrefs(nextPrefs);
+      if (!walletStorageKey) return;
+      const epoch = ++walletEpochRef.current;
+      await AsyncStorage.setItem(
+        walletStorageKey,
+        JSON.stringify(nextPrefs),
+      ).catch(() => undefined);
+      if (epoch === walletEpochRef.current) {
+        setWalletPrefsLoaded(true);
+      }
+    },
+    [walletStorageKey],
+  );
+
+  const walletConnection = useMemo<WalletConnectionStatus>(
+    () => deriveWalletConnectionStatus(myTransactions, walletPrefs),
+    [myTransactions, walletPrefs],
+  );
+
+  const openWalletConnectModal = useCallback(() => {
+    setWalletModalOpen(true);
+  }, []);
+
+  const closeWalletConnectModal = useCallback(
+    async (outcome?: "dismissed" | "completed") => {
+      setWalletModalOpen(false);
+      if (!outcome) return;
+      const nowIso = new Date().toISOString();
+      await persistWalletPrefs((prev) => ({
+        ...prev,
+        status:
+          outcome === "completed"
+            ? "completed"
+            : prev.status === "completed"
+              ? "completed"
+              : "dismissed",
+        updatedAt: nowIso,
+      }));
+    },
+    [persistWalletPrefs],
+  );
+
+  const rotateMyIngestToken = useCallback(async () => {
+    if (!isDemo && authStatus !== "signed_in") {
+      throw new Error("Sign in first to generate a personal ingest token.");
+    }
+    if (!activeMember) {
+      throw new Error("No active household member linked to this account.");
+    }
+    const { token, tokenHash } = await generateIngestTokenPair();
+    const res = await repo.rotateMyIngestToken(tokenHash);
+    await persistWalletPrefs((prev) => ({
+      ...prev,
+      tokenRotatedAt: res.rotatedAt,
+      updatedAt: res.rotatedAt,
+    }));
+    return { token, rotatedAt: res.rotatedAt };
+  }, [isDemo, authStatus, activeMember, repo, persistWalletPrefs]);
+
   const simulateApplePayTap = useMemo(() => {
     if (!repo.simulateApplePayTap || !activeMember) return null;
     const simFn = repo.simulateApplePayTap.bind(repo);
@@ -771,6 +917,51 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
       await fetchLatestTransactions();
     };
   }, [repo, activeMember, fetchLatestTransactions]);
+
+  const sendWalletTestTap = useCallback(
+    async (token?: string) => {
+      if (isDemo && simulateApplePayTap) {
+        await simulateApplePayTap();
+        const nowIso = new Date().toISOString();
+        await persistWalletPrefs((prev) => ({
+          ...prev,
+          status: "completed",
+          updatedAt: nowIso,
+        }));
+        return { ok: true as const, deduplicated: false, isDemo: true };
+      }
+      const res = await sendApplePayTestTap({
+        webhookUrl: ingestWebhookUrl,
+        token: token ?? "",
+        cardLabel: activeMember?.sheetCode
+          ? `Apple Wallet (${activeMember.sheetCode})`
+          : "Apple Wallet",
+      });
+      if (!res.ok) {
+        return res;
+      }
+      await fetchLatestTransactions().catch(() => undefined);
+      const nowIso = new Date().toISOString();
+      await persistWalletPrefs((prev) => ({
+        ...prev,
+        status: "completed",
+        updatedAt: nowIso,
+      }));
+      return {
+        ok: true as const,
+        deduplicated: res.deduplicated,
+        isDemo: false,
+      };
+    },
+    [
+      isDemo,
+      simulateApplePayTap,
+      ingestWebhookUrl,
+      activeMember?.sheetCode,
+      fetchLatestTransactions,
+      persistWalletPrefs,
+    ],
+  );
 
   const value = useMemo<BudgetContextValue>(
     () => ({
@@ -818,6 +1009,13 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
       recordTriageClassified,
       savingsGoal,
       updateSavingsGoal,
+      walletConnection,
+      walletPrefsLoaded,
+      walletModalOpen,
+      openWalletConnectModal,
+      closeWalletConnectModal,
+      rotateMyIngestToken,
+      sendWalletTestTap,
       simulateApplePayTap,
     }),
     [
@@ -859,6 +1057,13 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
       recordTriageClassified,
       savingsGoal,
       updateSavingsGoal,
+      walletConnection,
+      walletPrefsLoaded,
+      walletModalOpen,
+      openWalletConnectModal,
+      closeWalletConnectModal,
+      rotateMyIngestToken,
+      sendWalletTestTap,
       simulateApplePayTap,
     ],
   );

@@ -23,6 +23,12 @@ import {
 } from "@budget-app/shared";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { generateUuid, getLocalTodayIso } from "./id";
+import { isValidSha256Hex } from "./walletConnect";
+
+export interface RotateIngestTokenResult {
+  memberId: string;
+  rotatedAt: string;
+}
 
 export interface BudgetRepository {
   readonly mode: "demo" | "supabase";
@@ -35,6 +41,7 @@ export interface BudgetRepository {
   editLoggedTx(input: EditLoggedTxInput): Promise<BudgetTransaction>;
   deleteTx(input: DeleteTxInput): Promise<BudgetTransaction>;
   setCategoryBudget(input: SetCategoryBudgetInput): Promise<Member>;
+  rotateMyIngestToken(tokenHash: string): Promise<RotateIngestTokenResult>;
   retrySync(transactionId: string): Promise<boolean>;
   pullFromSheets(months?: string[]): Promise<SheetPullSummary>;
   subscribe(onChange: () => void): () => void;
@@ -299,6 +306,29 @@ export class SupabaseBudgetRepository implements BudgetRepository {
       throw new Error(error?.message ?? "Failed to update category budget");
     }
     return mapMemberRow(data as Record<string, unknown>);
+  }
+
+  async rotateMyIngestToken(tokenHash: string): Promise<RotateIngestTokenResult> {
+    const clean = tokenHash.trim().toLowerCase();
+    if (!isValidSha256Hex(clean)) {
+      throw new Error("Invalid SHA-256 ingest token hash");
+    }
+    const { data, error } = await this.client.rpc("rotate_my_ingest_token", {
+      p_token_hash: clean,
+    });
+    if (error || !data) {
+      throw new Error(
+        error?.message ?? "Could not rotate personal Apple Pay ingest token",
+      );
+    }
+    const row = data as Record<string, unknown>;
+    return {
+      memberId: String(row.member_id ?? ""),
+      rotatedAt:
+        typeof row.rotated_at === "string"
+          ? row.rotated_at
+          : new Date().toISOString(),
+    };
   }
 
   async retrySync(transactionId: string): Promise<boolean> {
@@ -1014,6 +1044,16 @@ export class DemoBudgetRepository implements BudgetRepository {
       activeImported: importedRows.length,
       skippedAppTagged: 3,
       warnings: [],
+    };
+  }
+
+  async rotateMyIngestToken(tokenHash: string): Promise<RotateIngestTokenResult> {
+    if (!isValidSha256Hex(tokenHash)) {
+      throw new Error("Invalid SHA-256 ingest token hash");
+    }
+    return {
+      memberId: this.members[0]?.id ?? "demo-member",
+      rotatedAt: new Date().toISOString(),
     };
   }
 

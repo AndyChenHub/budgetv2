@@ -636,7 +636,57 @@ begin
 end;
 $$;
 
--- 5. Revoke anon/public execution and grant authenticated only on all 7 client RPCs.
+create or replace function public.rotate_my_ingest_token(p_token_hash text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_uid        uuid := (select auth.uid());
+  v_clean_hash text := lower(btrim(coalesce(p_token_hash, '')));
+  v_member_id  uuid;
+begin
+  if v_uid is null then
+    raise exception 'Authentication required to rotate ingest token'
+      using errcode = '42501';
+  end if;
+
+  if v_clean_hash !~ '^[0-9a-f]{64}$' then
+    raise exception 'Invalid token hash (expected 64 lowercase hex characters)'
+      using errcode = '22023';
+  end if;
+
+  if v_clean_hash = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855' then
+    raise exception 'Token hash cannot correspond to an empty token'
+      using errcode = '22023';
+  end if;
+
+  begin
+    update public.members
+       set ingest_token_hash = v_clean_hash
+     where auth_user_id = v_uid
+       and is_active = true
+    returning id into v_member_id;
+  exception
+    when unique_violation then
+      raise exception 'Could not store token hash; please generate a fresh token'
+        using errcode = '22023';
+  end;
+
+  if v_member_id is null then
+    raise exception 'No active household member linked to your account'
+      using errcode = '42501';
+  end if;
+
+  return jsonb_build_object(
+    'member_id', v_member_id,
+    'rotated_at', now()
+  );
+end;
+$$;
+
+-- 5. Revoke anon/public execution and grant authenticated only on all client RPCs.
 revoke execute on function public.create_manual_tx(uuid, uuid, text, date, text, text, bigint, text, uuid) from public, anon;
 revoke execute on function public.approve_inbox_tx(uuid, int, date, text, text, bigint, uuid) from public, anon;
 revoke execute on function public.dismiss_inbox_tx(uuid, int, uuid) from public, anon;
@@ -644,6 +694,7 @@ revoke execute on function public.edit_logged_tx(uuid, int, date, text, text, bi
 revoke execute on function public.delete_tx(uuid, int, uuid) from public, anon;
 revoke execute on function public.retry_failed_outbox_job(uuid) from public, anon;
 revoke execute on function public.set_member_category_budget(uuid, text, bigint) from public, anon;
+revoke execute on function public.rotate_my_ingest_token(text) from public, anon;
 revoke execute on function public.tx_json_with_sync(uuid) from public, anon;
 
 grant execute on function public.create_manual_tx(uuid, uuid, text, date, text, text, bigint, text, uuid) to authenticated;
@@ -653,6 +704,7 @@ grant execute on function public.edit_logged_tx(uuid, int, date, text, text, big
 grant execute on function public.delete_tx(uuid, int, uuid) to authenticated;
 grant execute on function public.retry_failed_outbox_job(uuid) to authenticated;
 grant execute on function public.set_member_category_budget(uuid, text, bigint) to authenticated;
+grant execute on function public.rotate_my_ingest_token(text) to authenticated;
 grant execute on function public.tx_json_with_sync(uuid) to authenticated;
 
 commit;

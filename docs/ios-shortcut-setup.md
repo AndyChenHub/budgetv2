@@ -8,7 +8,7 @@ Repeat these steps once on **each household member's iPhone** (about 2 minutes p
 
 - Deployed `ingest-apple-pay` Supabase Edge Function URL:  
   `https://<YOUR_PROJECT_REF>.supabase.co/functions/v1/ingest-apple-pay`
-- Your personal member ingest token (generated once during provisioning via PowerShell; keep private — it is never displayed in the app UI).
+- Your personal member ingest token (`X-Ingest-Token`) — you can now generate and copy a one-time 256-bit `bg_...` token directly inside the app's **Connect Apple Wallet** popup (shown once on first launch when no Shortcut taps have arrived yet, or anytime under **Settings → Apple Wallet & Shortcuts**). Only the SHA-256 hash is stored in `public.members.ingest_token_hash` via the `auth.uid()`-bound `rotate_my_ingest_token` RPC.
 
 ## Step-by-Step Automation
 

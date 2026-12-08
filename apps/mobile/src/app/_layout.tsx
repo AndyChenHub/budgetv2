@@ -3,9 +3,10 @@ import * as Crypto from "expo-crypto";
 import * as Haptics from "expo-haptics";
 import { Stack } from "expo-router";
 import { StatusBar } from "expo-status-bar";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Platform } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
+import { AppleWalletConnectModal } from "../components/AppleWalletConnectModal";
 import { AuthScreen } from "../components/AuthScreen";
 import { TransactionEditorModal } from "../components/TransactionEditorModal";
 import { TriageDeckScreen } from "../components/TriageDeckScreen";
@@ -20,6 +21,8 @@ if (Platform.OS !== "web") {
   installCryptoRandomProvider({
     randomUUID: () => Crypto.randomUUID(),
     getRandomValues: (array) => Crypto.getRandomValues(array),
+    sha256Hex: (input) =>
+      Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, input),
   });
 }
 
@@ -29,6 +32,7 @@ function RootNavigator() {
     authStatus,
     loading,
     error,
+    ingestWebhookUrl,
     household,
     activeMember,
     memberLinkStatus,
@@ -36,13 +40,32 @@ function RootNavigator() {
     triageGateDismissed,
     triageSessionStats,
     dismissTriageGate,
+    reopenTriageDeck,
     recordTriageClassified,
     approveInbox,
     dismissInbox,
+    refresh,
+    walletConnection,
+    walletPrefsLoaded,
+    walletModalOpen,
+    openWalletConnectModal,
+    closeWalletConnectModal,
+    rotateMyIngestToken,
+    sendWalletTestTap,
     simulateApplePayTap,
   } = useBudget();
 
   const [editingTx, setEditingTx] = useState<BudgetTransaction | null>(null);
+  const autoPromptedKeyRef = useRef<string | null>(null);
+  const deckHandoffTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (deckHandoffTimerRef.current) {
+        clearTimeout(deckHandoffTimerRef.current);
+      }
+    };
+  }, []);
 
   const pendingItems = useMemo(
     () =>
@@ -51,6 +74,48 @@ function RootNavigator() {
       ),
     [myTransactions],
   );
+
+  // Launch screen after sign-in (or Demo launch): sequential card deck starting
+  // with the most recent pending transaction before showing the budgeting tabs.
+  const showTriageGate =
+    !loading &&
+    activeMember !== null &&
+    !triageGateDismissed &&
+    (pendingItems.length > 0 || triageSessionStats.count > 0);
+
+  // First-run Apple Wallet setup popup: automatically shown once when the user
+  // enters the dashboard with zero Shortcut taps received and no prior dismissal.
+  useEffect(() => {
+    if (!activeMember) {
+      autoPromptedKeyRef.current = null;
+      return;
+    }
+    if (
+      loading ||
+      showTriageGate ||
+      !walletPrefsLoaded ||
+      !walletConnection.shouldAutoPrompt
+    ) {
+      return;
+    }
+    if (mode === "supabase" && authStatus !== "signed_in") return;
+    const key = `${mode}:${activeMember.id}`;
+    if (autoPromptedKeyRef.current === key) return;
+    const timer = setTimeout(() => {
+      autoPromptedKeyRef.current = key;
+      openWalletConnectModal();
+    }, 420);
+    return () => clearTimeout(timer);
+  }, [
+    loading,
+    activeMember,
+    showTriageGate,
+    walletPrefsLoaded,
+    walletConnection.shouldAutoPrompt,
+    mode,
+    authStatus,
+    openWalletConnectModal,
+  ]);
 
   if (mode === "supabase") {
     if (authStatus === "loading") {
@@ -69,14 +134,6 @@ function RootNavigator() {
       return <AuthScreen key="unlinked" variant="unlinked" />;
     }
   }
-
-  // Launch screen after sign-in (or Demo launch): sequential card deck starting
-  // with the most recent pending transaction before showing the budgeting tabs.
-  const showTriageGate =
-    !loading &&
-    activeMember !== null &&
-    !triageGateDismissed &&
-    (pendingItems.length > 0 || triageSessionStats.count > 0);
 
   if (showTriageGate) {
     return (
@@ -136,9 +193,35 @@ function RootNavigator() {
   }
 
   return (
-    <Stack screenOptions={{ headerShown: false }}>
-      <Stack.Screen name="(tabs)" />
-    </Stack>
+    <>
+      <Stack screenOptions={{ headerShown: false }}>
+        <Stack.Screen name="(tabs)" />
+      </Stack>
+
+      <AppleWalletConnectModal
+        visible={walletModalOpen && activeMember !== null}
+        mode={mode}
+        memberName={activeMember?.displayName ?? "your account"}
+        webhookUrl={ingestWebhookUrl}
+        connection={walletConnection}
+        onClose={closeWalletConnectModal}
+        onRotateToken={rotateMyIngestToken}
+        onSendTestTap={sendWalletTestTap}
+        onRefreshTransactions={refresh}
+        onOpenSortingDeck={() => {
+          if (Platform.OS === "ios") {
+            if (deckHandoffTimerRef.current) {
+              clearTimeout(deckHandoffTimerRef.current);
+            }
+            deckHandoffTimerRef.current = setTimeout(() => {
+              reopenTriageDeck();
+            }, 260);
+          } else {
+            reopenTriageDeck();
+          }
+        }}
+      />
+    </>
   );
 }
 

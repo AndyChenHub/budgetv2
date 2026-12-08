@@ -10,6 +10,7 @@ export type CryptoIntTypedArray =
 export interface CryptoRandomProvider {
   randomUUID?: () => string;
   getRandomValues?: <T extends CryptoIntTypedArray>(array: T) => T;
+  sha256Hex?: (input: string) => Promise<string>;
 }
 
 interface CryptoLikeGlobal {
@@ -82,6 +83,54 @@ export function installCryptoRandomProvider(
 }
 
 /**
+ * Fills a fresh `Uint8Array` of `byteLength` bytes using Web Crypto or the
+ * registered native CSPRNG provider (`expo-crypto` on Hermes). Fails closed if
+ * no cryptographically secure random source is available.
+ */
+export function generateRandomBytes(byteLength: number): Uint8Array {
+  if (!Number.isSafeInteger(byteLength) || byteLength < 1 || byteLength > 1024) {
+    throw new Error("byteLength must be an integer between 1 and 1024");
+  }
+  const bytes = new Uint8Array(byteLength);
+  const webCrypto = globalThis.crypto;
+  if (typeof webCrypto?.getRandomValues === "function") {
+    webCrypto.getRandomValues(bytes);
+    return bytes;
+  }
+  if (typeof registeredRandomProvider?.getRandomValues === "function") {
+    registeredRandomProvider.getRandomValues(bytes);
+    return bytes;
+  }
+  throw new Error("Cryptographically secure random source unavailable");
+}
+
+/**
+ * Computes a lowercase 64-char SHA-256 hex digest using Web Crypto `subtle`
+ * (Node 24, secure browsers) or the registered native provider (`expo-crypto`
+ * on iOS/Android Hermes). Fails closed if unavailable.
+ */
+export async function sha256Hex(input: string): Promise<string> {
+  if (typeof registeredRandomProvider?.sha256Hex === "function") {
+    const digest = (await registeredRandomProvider.sha256Hex(input))
+      .trim()
+      .toLowerCase();
+    if (!/^[0-9a-f]{64}$/.test(digest)) {
+      throw new Error("Invalid SHA-256 digest returned by crypto provider");
+    }
+    return digest;
+  }
+  const subtle = globalThis.crypto?.subtle;
+  if (typeof subtle?.digest === "function") {
+    const encoded = new TextEncoder().encode(input);
+    const hashBuffer = await subtle.digest("SHA-256", encoded);
+    return Array.from(new Uint8Array(hashBuffer), (b) =>
+      b.toString(16).padStart(2, "0"),
+    ).join("");
+  }
+  throw new Error("SHA-256 digest provider unavailable");
+}
+
+/**
  * Generates a lowercase RFC 4122 UUID v4 using Web Crypto (Node 24, browsers)
  * or the registered native CSPRNG provider (`expo-crypto` on React Native
  * Hermes). Fails closed if no cryptographically secure source is available.
@@ -94,14 +143,7 @@ export function generateUuid(): string {
   if (typeof registeredRandomProvider?.randomUUID === "function") {
     return registeredRandomProvider.randomUUID().toLowerCase();
   }
-  const bytes = new Uint8Array(16);
-  if (typeof webCrypto?.getRandomValues === "function") {
-    webCrypto.getRandomValues(bytes);
-  } else if (typeof registeredRandomProvider?.getRandomValues === "function") {
-    registeredRandomProvider.getRandomValues(bytes);
-  } else {
-    throw new Error("Cryptographically secure random source unavailable");
-  }
+  const bytes = generateRandomBytes(16);
   bytes[6] = ((bytes[6] ?? 0) & 0x0f) | 0x40;
   bytes[8] = ((bytes[8] ?? 0) & 0x3f) | 0x80;
   const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");

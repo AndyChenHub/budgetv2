@@ -36,6 +36,10 @@ import { getCategoryVisual } from "../../lib/categories";
 import { getCurrentMonthKey } from "../../lib/id";
 import { MIN_GOAL_CENTS } from "../../lib/savingsGoal";
 import { getMemberMonthTabLabel } from "../../lib/transactions";
+import {
+  SHORTCUT_JSON_TEMPLATE,
+  formatLastTapDate,
+} from "../../lib/walletConnect";
 import { COLORS, RADIUS, SHADOWS, SPACING } from "../../theme";
 
 function formatBudgetDraft(cents: number): string {
@@ -57,17 +61,6 @@ function parseNonNegativeCentsOrNull(raw: string): number | null {
     return null;
   }
 }
-
-const SHORTCUT_JSON_TEMPLATE = JSON.stringify(
-  {
-    merchant: "<Shortcut Input: Merchant>",
-    amount: "<Shortcut Input: Amount>",
-    card_label: "<Shortcut Input: Card or Pass>",
-    occurred_at: "<Formatted Current Date (ISO 8601)>",
-  },
-  null,
-  2,
-);
 
 const APP_VERSION = Constants.expoConfig?.version ?? "0.1.0";
 const APP_BUILD = Constants.expoConfig?.ios?.buildNumber ?? "1";
@@ -94,6 +87,8 @@ export default function SettingsScreen() {
     setCategoryBudget,
     savingsGoal,
     updateSavingsGoal,
+    walletConnection,
+    openWalletConnectModal,
   } = useBudget();
 
   const [copiedField, setCopiedField] = useState<string | null>(null);
@@ -1148,12 +1143,43 @@ export default function SettingsScreen() {
         </View>
 
         <View style={styles.card}>
-          <Text style={styles.cardTitle}>Apple Pay Shortcuts Setup</Text>
+          <View style={styles.updateHeaderRow}>
+            <Text style={styles.cardTitle}>Apple Wallet &amp; Shortcuts</Text>
+            <Text
+              style={
+                walletConnection.verifiedLive
+                  ? styles.authPill
+                  : styles.versionPill
+              }
+            >
+              {walletConnection.verifiedLive
+                ? "Connected"
+                : walletConnection.markedReady
+                  ? "Ready"
+                  : "Not connected"}
+            </Text>
+          </View>
           <Text style={styles.cardSub}>
-            In iPhone Shortcuts → Automation → + → Transaction (Wallet) → Run
-            Immediately → Get Contents of URL (POST JSON with header{" "}
-            <Text style={styles.codeInline}>X-Ingest-Token</Text>).
+            {walletConnection.verifiedLive
+              ? `${walletConnection.shortcutTxCount} Apple Wallet tap${walletConnection.shortcutTxCount === 1 ? "" : "s"} received${formatLastTapDate(walletConnection.lastTapAt) ? ` (latest ${formatLastTapDate(walletConnection.lastTapAt)})` : ""}. Open the setup popup to rotate your token or send a test tap.`
+              : "Auto-track contactless Apple Pay taps and alert banners via iPhone Shortcuts Transaction Automation."}
           </Text>
+
+          <Pressable
+            onPress={openWalletConnectModal}
+            style={styles.actionBtn}
+            accessibilityRole="button"
+            accessibilityLabel="Open Apple Wallet setup popup"
+          >
+            <View style={styles.btnInner}>
+              <Ionicons name="wallet-outline" size={18} color={COLORS.white} />
+              <Text style={styles.actionBtnText}>
+                {walletConnection.verifiedLive
+                  ? "Manage Apple Wallet Connection"
+                  : "Connect Apple Wallet"}
+              </Text>
+            </View>
+          </Pressable>
 
           <Pressable
             onPress={() => void copy("url", ingestWebhookUrl)}
@@ -1186,8 +1212,9 @@ export default function SettingsScreen() {
           </Pressable>
 
           <Text style={styles.footnote}>
-            Note: iOS triggers Wallet automations on physical NFC taps only. Use
-            Quick Add for online or in-app Apple Pay purchases.
+            Note: iOS blocks third-party apps from reading Wallet or bank
+            notifications directly. Apple Shortcuts triggers on physical NFC
+            taps only — use Quick Add for online purchases.
           </Text>
         </View>
       </ScrollView>

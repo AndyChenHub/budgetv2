@@ -91,6 +91,8 @@ export default function FinanceDashboardScreen() {
     pullFromSheets,
     reopenTriageDeck,
     savingsGoal,
+    walletConnection,
+    openWalletConnectModal,
     simulateApplePayTap,
   } = useBudget();
 
@@ -811,6 +813,50 @@ export default function FinanceDashboardScreen() {
               </View>
               <View style={styles.pendingCtaWrap}>
                 <Text style={styles.pendingStripCta}>Sort</Text>
+                <Ionicons
+                  name="chevron-forward"
+                  size={14}
+                  color={COLORS.primaryText}
+                />
+              </View>
+            </SpringPressable>
+          ) : null}
+
+          {/* Compact Apple Wallet connect prompt shown until first Shortcut tap is verified */}
+          {!walletConnection.verifiedLive ? (
+            <SpringPressable
+              onPress={openWalletConnectModal}
+              scaleTo={0.985}
+              haptic="selection"
+              contentStyle={styles.walletStrip}
+              accessibilityRole="button"
+              accessibilityLabel="Connect Apple Wallet to automatically track transactions"
+            >
+              <View style={styles.walletStripLeft}>
+                <View style={styles.walletStripIcon}>
+                  <Ionicons
+                    name="wallet-outline"
+                    size={16}
+                    color={COLORS.obsidianInk}
+                  />
+                </View>
+                <View style={styles.walletStripCopy}>
+                  <Text style={styles.walletStripTitle} numberOfLines={1}>
+                    {walletConnection.markedReady
+                      ? "Finish Apple Wallet test"
+                      : "Connect Apple Wallet"}
+                  </Text>
+                  <Text style={styles.walletStripSub} numberOfLines={1}>
+                    {walletConnection.markedReady
+                      ? "Run your shortcut or send a test tap"
+                      : "Auto-track contactless taps & alerts"}
+                  </Text>
+                </View>
+              </View>
+              <View style={styles.pendingCtaWrap}>
+                <Text style={styles.pendingStripCta}>
+                  {walletConnection.markedReady ? "Verify" : "Set up"}
+                </Text>
                 <Ionicons
                   name="chevron-forward"
                   size={14}
@@ -1694,6 +1740,49 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: "600",
     color: COLORS.primaryText,
+  },
+  walletStrip: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    backgroundColor: COLORS.surface,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    minHeight: 54,
+    borderRadius: RADIUS.lg,
+    gap: SPACING.sm,
+    ...SHADOWS.card,
+  },
+  walletStripLeft: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 11,
+    flex: 1,
+    minWidth: 0,
+  },
+  walletStripIcon: {
+    width: 32,
+    height: 32,
+    borderRadius: 9,
+    backgroundColor: COLORS.obsidian,
+    alignItems: "center",
+    justifyContent: "center",
+    flexShrink: 0,
+  },
+  walletStripCopy: {
+    flex: 1,
+    minWidth: 0,
+    gap: 1,
+  },
+  walletStripTitle: {
+    fontSize: 14,
+    fontWeight: "600",
+    color: COLORS.ink,
+    letterSpacing: -0.15,
+  },
+  walletStripSub: {
+    fontSize: 12,
+    color: COLORS.inkMuted,
   },
 
   // Unified Spending + Docked Savings Overview Module
