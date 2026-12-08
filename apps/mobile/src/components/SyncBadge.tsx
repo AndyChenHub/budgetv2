@@ -36,7 +36,7 @@ const BADGE_MAP: Record<
     dot: COLORS.danger,
   },
   not_synced: {
-    label: "Inbox only",
+    label: "Unsorted",
     bg: COLORS.surfaceSubtle,
     fg: COLORS.inkMuted,
     dot: COLORS.inkMuted,

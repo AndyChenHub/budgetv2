@@ -4,7 +4,7 @@ import {
   formatCents,
   parseCurrencyToCents,
 } from "@budget-app/shared";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Modal,
   Pressable,
@@ -22,6 +22,10 @@ import {
   formatMonthLabel,
   getAvailableMonths,
 } from "../../lib/summary";
+import {
+  countAllUnsorted,
+  countUnsortedForMember,
+} from "../../lib/transactions";
 import { COLORS, RADIUS, SPACING } from "../../theme";
 
 export default function SummaryScreen() {
@@ -30,7 +34,6 @@ export default function SummaryScreen() {
     members,
     activeMember,
     transactions,
-    inboxCount,
     setCategoryBudget,
   } = useBudget();
 
@@ -46,7 +49,14 @@ export default function SummaryScreen() {
   const [budgetError, setBudgetError] = useState<string | null>(null);
   const [savingBudget, setSavingBudget] = useState(false);
 
-  const monthIdx = Math.max(0, months.indexOf(selectedMonth));
+  useEffect(() => {
+    setEditingCategory(null);
+  }, [activeMember?.id, memberScope]);
+
+  const effectiveMonth = months.includes(selectedMonth)
+    ? selectedMonth
+    : currentMonth;
+  const monthIdx = Math.max(0, months.indexOf(effectiveMonth));
   const scopedMember =
     memberScope === "all"
       ? null
@@ -54,14 +64,25 @@ export default function SummaryScreen() {
 
   const summary = useMemo(
     () =>
-      computeMonthlySummary(transactions, members, selectedMonth, {
+      computeMonthlySummary(transactions, members, effectiveMonth, {
         categories: household.categories,
         memberId: scopedMember?.id ?? null,
       }),
-    [transactions, members, selectedMonth, household.categories, scopedMember],
+    [transactions, members, effectiveMonth, household.categories, scopedMember],
   );
 
-  const budgetEditTarget = scopedMember ?? activeMember;
+  const scopedUnsortedCount = useMemo(
+    () =>
+      scopedMember
+        ? countUnsortedForMember(transactions, scopedMember.id)
+        : countAllUnsorted(transactions),
+    [transactions, scopedMember],
+  );
+
+  const canEditBudget =
+    activeMember !== null &&
+    (scopedMember === null || scopedMember.id === activeMember.id);
+  const budgetEditTarget = canEditBudget ? activeMember : null;
 
   function openBudgetEditor(category: string) {
     if (!budgetEditTarget) return;
@@ -130,7 +151,7 @@ export default function SummaryScreen() {
               }
             />
           </Pressable>
-          <Text style={styles.monthLabel}>{formatMonthLabel(selectedMonth)}</Text>
+          <Text style={styles.monthLabel}>{formatMonthLabel(effectiveMonth)}</Text>
           <Pressable
             onPress={() => {
               const newer = months[monthIdx - 1];
@@ -191,7 +212,7 @@ export default function SummaryScreen() {
             {summary.refundTotalCents < 0
               ? ` · incl. ${formatCents(summary.refundTotalCents, household.currencyCode)} refunds`
               : ""}
-            {inboxCount > 0 ? ` · ${inboxCount} unsorted` : ""}
+            {scopedUnsortedCount > 0 ? ` · ${scopedUnsortedCount} unsorted` : ""}
           </Text>
 
           {hasAnyBudget ? (
@@ -229,10 +250,12 @@ export default function SummaryScreen() {
           <View style={styles.sectionHeader}>
             <Text style={styles.sectionTitle}>Category Budgets</Text>
             <Text style={styles.sectionHint}>
-              {scopedMember
-                ? "Tap row to edit cap"
-                : budgetEditTarget
-                  ? `Tap to edit ${budgetEditTarget.displayName}'s cap`
+              {canEditBudget
+                ? scopedMember
+                  ? "Tap row to edit cap"
+                  : `Tap to edit ${activeMember.displayName}'s cap`
+                : scopedMember
+                  ? `${scopedMember.displayName}'s caps · view only`
                   : ""}
             </Text>
           </View>
@@ -247,10 +270,17 @@ export default function SummaryScreen() {
             return (
               <Pressable
                 key={row.category}
-                onPress={() => openBudgetEditor(row.category)}
+                onPress={
+                  canEditBudget ? () => openBudgetEditor(row.category) : undefined
+                }
+                disabled={!canEditBudget}
                 style={styles.catRow}
-                accessibilityRole="button"
-                accessibilityLabel={`Edit ${row.category} monthly budget`}
+                accessibilityRole={canEditBudget ? "button" : undefined}
+                accessibilityLabel={
+                  canEditBudget
+                    ? `Edit ${row.category} monthly budget`
+                    : `${row.category} monthly budget`
+                }
               >
                 <View style={styles.barTop}>
                   <Text style={styles.barName}>
@@ -510,9 +540,16 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
+    gap: SPACING.sm,
   },
   sectionTitle: { fontSize: 16, fontWeight: "700", color: COLORS.ink },
-  sectionHint: { fontSize: 11, color: COLORS.inkMuted, fontWeight: "500" },
+  sectionHint: {
+    fontSize: 11,
+    color: COLORS.inkMuted,
+    fontWeight: "500",
+    flexShrink: 1,
+    textAlign: "right",
+  },
   emptyText: { fontSize: 14, color: COLORS.inkMuted },
   catRow: { gap: 5, paddingVertical: 2 },
   barRow: { gap: 6 },

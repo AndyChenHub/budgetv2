@@ -4,6 +4,8 @@ import { useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useBudget } from "../../context/BudgetContext";
+import { getCurrentMonthKey } from "../../lib/id";
+import { getMemberMonthTabLabel } from "../../lib/transactions";
 import { COLORS, RADIUS, SPACING } from "../../theme";
 
 const SHORTCUT_JSON_TEMPLATE = JSON.stringify(
@@ -38,6 +40,11 @@ export default function SettingsScreen() {
   }
 
   const cfg = household.sheetConfig;
+  const activeTabLabel = getMemberMonthTabLabel(
+    cfg,
+    getCurrentMonthKey(),
+    activeMember?.sheetCode,
+  );
 
   return (
     <SafeAreaView style={styles.safe} edges={["top"]}>
@@ -50,10 +57,11 @@ export default function SettingsScreen() {
         </View>
 
         <View style={styles.card}>
-          <Text style={styles.cardTitle}>Active Member (Auth Deferred)</Text>
+          <Text style={styles.cardTitle}>Your Profile (Auth Deferred)</Text>
           <Text style={styles.cardSub}>
-            Choose who is using this iPhone. Full login UI will replace this
-            selector when auth is enabled.
+            Choose who is using this iPhone. Transactions only shows your own
+            entries; Summary combines everyone in the household. Full login UI
+            will replace this selector when auth is enabled.
           </Text>
           <View style={styles.memberList}>
             {members.map((m) => {
@@ -97,9 +105,14 @@ export default function SettingsScreen() {
           <Text style={styles.kv}>
             Routing:{" "}
             {cfg.tabRoutingMode === "monthly_member"
-              ? "Monthly per-member tab ({Mmm}{YY} AQ / AC, space-tolerant)"
+              ? "Monthly per-member tab ({Mmm}{YY} {code}, space-tolerant)"
               : `Fixed tab · ${cfg.tabName} (gid ${cfg.sheetGid})`}
           </Text>
+          {activeMember ? (
+            <Text style={styles.kv}>
+              Your current tab: {activeMember.displayName} → {activeTabLabel}
+            </Text>
+          ) : null}
           <Text style={styles.kv} numberOfLines={1}>
             ID: {cfg.spreadsheetId}
           </Text>

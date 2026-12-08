@@ -54,6 +54,6 @@ Prepared using ECC's **Intent-Driven Development** conventions.
 - **AC-008 — Offline Mutation Queue & Sync Visibility**
   - *Scenario:* Device is offline when member submits Quick Add or approves an inbox item.
   - *Action:* Queue mutation locally, then flush queue twice after reconnecting.
-  - *Expected:* Mutation persists with stable UUID `idempotency_key`, replays cleanly on reconnect, removes itself on success, and shows `Pending` / `Synced` / `Failed` status in Ledger.
+  - *Expected:* Mutation persists with stable UUID `idempotency_key`, replays cleanly on reconnect, removes itself on success, and shows `Pending` / `Synced` / `Failed` status in Transactions.
   - *Must not:* Drop queued edits on app reload or duplicate rows on double-flush.
   - *Verification:* Automated queue unit test (`apps/mobile/src/lib/__tests__/offlineQueue.test.ts`).

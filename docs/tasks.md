@@ -18,7 +18,7 @@
 - [x] Automated unit & concurrency/idempotency tests (`AC-001`–`AC-007`)
 
 ## Phase 3 — Expo React Native iOS App (`apps/mobile`)
-- [x] Expo SDK 58 Router layout + 4 tabs (`Inbox`, `Ledger`, `Summary`, `Settings`) + `Quick Add` modal
+- [x] Expo SDK 58 Router layout + 3 tabs (personal `Transactions` combining `To Sort` & `Logged`, household `Summary`, `Settings`) + `Quick Add` modal
 - [x] Repository abstraction (`SupabaseBudgetRepository` + `DemoBudgetRepository`)
 - [x] Persisted offline mutation queue with stable UUID `idempotency_key`s, serialized storage mutex, mid-flush enqueue safety, and optimistic UI overlay (`AC-008`)
 - [x] Optimistic concurrency `409 Conflict` UX resolution

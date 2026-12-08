@@ -1,6 +1,6 @@
 # Budget App
 
-Fast, multi-user iOS budgeting app for households (2–10 people). Captures Apple Pay NFC taps via **iOS Shortcuts**, queues them into a shared **Inbox** for quick sorting, shows all spending live across every phone, and mirrors approved rows (`Date`, `Transaction`, `Type`, `Amount`) into Google Sheets (`budget` tab).
+Fast, personal-first iOS budgeting app for households (2–10 people). Captures Apple Pay NFC taps via **iOS Shortcuts**, lists each person's own pending (`To Sort`) and logged items in **Transactions** (with per-row Google Sheets sync badges), shows combined household spending & category budgets in **Summary** for everyone, and mirrors approved rows (`DATE`, `TRANSACTION`, `CATEGORY`, `ACTUAL` in columns `J:M`) into each member's monthly Google Sheets tab.
 
 ## Stack
 

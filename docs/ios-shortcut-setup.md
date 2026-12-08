@@ -38,7 +38,7 @@ Repeat these steps once on **each household member's iPhone** (about 2 minutes p
 
 ## Quick Test (Without Spending Money)
 
-Test from PowerShell using a throwaway `$0.01` entry (or dismiss it in the Inbox afterward):
+Test from PowerShell using a throwaway `$0.01` entry (or dismiss it under **Transactions → To Sort** afterward):
 
 ```powershell
 $headers = @{
@@ -56,4 +56,4 @@ Invoke-RestMethod -Uri "https://<YOUR_PROJECT_REF>.supabase.co/functions/v1/inge
   -Method Post -Headers $headers -Body $body
 ```
 
-Sending the exact same payload twice should return `201` on the first call and `200` (`deduplicated: true`) on the second call, creating **only 1** Inbox item.
+Sending the exact same payload twice should return `201` on the first call and `200` (`deduplicated: true`) on the second call, creating **only 1** unsorted transaction.

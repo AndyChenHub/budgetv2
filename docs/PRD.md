@@ -6,29 +6,29 @@
 
 ## 1. Problem & Goal
 
-Household members pay throughout the day with Apple Pay and want every purchase tracked in a shared **Google Sheet** (`budget` tab) **and** visible immediately inside an iOS app — without manually copying numbers from bank apps or creating duplicates on flaky connections.
+Household members pay throughout the day with Apple Pay and want every purchase tracked in a shared **Google Sheet** workbook (`budget`, per-member monthly tabs `{Mmm}{YY} {sheetCode}`) **and** visible immediately inside an iOS app — without manually copying numbers from bank apps or creating duplicates on flaky connections.
 
 ## 2. Core User Journey
 
-1. **Capture (Automatic):** Member taps Apple Pay on iPhone or Apple Watch → iOS Shortcuts *Transaction (Wallet)* automation (`Run Immediately`) sends an HTTPS `POST` to `ingest-apple-pay`. Transaction lands in the shared **Inbox** (`status = 'inbox'`).
-2. **Capture (Manual Fallback):** Member uses **Quick Add** in-app for online/in-app Apple Pay checkouts, cash, or bank transfers.
-3. **Sort / Triage:** Member opens **Inbox** (filter: *Mine* or *Everyone*), confirms/edits **Date**, **Transaction**, **Type**, and **Amount**, and taps **Approve & Log** (or **Dismiss** for false/declined taps).
-4. **Commit & Mirror:** Approval writes atomically to Postgres (`status = 'logged'`) and queues a transactional outbox job that mirrors the row to Google Sheets (`1MKB4Z9grRqxhlQsW4uMg8wGWnQU_-A0idoMVQaFt1gs`, tab `budget`, `gid=1364416681`).
-5. **View Everything:** Every connected iPhone sees the live household **Ledger** (with per-row Google Sheets sync status badges + retry) and monthly **Summary** (spend by `Type` and member).
+1. **Capture (Automatic):** Member taps Apple Pay on iPhone or Apple Watch → iOS Shortcuts *Transaction (Wallet)* automation (`Run Immediately`) sends an HTTPS `POST` to `ingest-apple-pay`. Transaction lands in that member's **Transactions** list under **To Sort** (DB `status = 'inbox'`).
+2. **Capture (Manual Fallback):** Member uses **Quick Add** in-app for online/in-app Apple Pay checkouts, cash, refunds, or bank transfers.
+3. **Sort / Manage:** Member opens **Transactions** (scoped strictly to their own entries — filter: *All*, *To Sort*, or *Logged*, plus month, search, and category chips), confirms/edits **Date**, **Transaction**, **Category**, and **Amount** (expense or refund), and taps **Approve & Log to Sheet** (or **Dismiss** for false/declined taps).
+4. **Commit & Mirror:** Approval writes atomically to Postgres (`status = 'logged'`) and queues a transactional outbox job that mirrors the row to that member's monthly tab in Google Sheets (`1MKB4Z9grRqxhlQsW4uMg8wGWnQU_-A0idoMVQaFt1gs`, columns `J:M`, `{Mmm}{YY} {sheetCode}`).
+5. **View Shared Summary:** Every connected iPhone can inspect per-row sync status badges + retry on their own **Transactions**, and view the combined household monthly **Summary** (spend vs budget caps by `CATEGORY` and by member for everyone, with budget cap edits restricted to the active member).
 
 ## 3. Target Sheet Fields
 
-| Field | Required on Inbox | Required on Approve (`logged`) | Target Sheet Column (Default; Verify Before Live Sync) |
+| Field | Required while Unsorted (`inbox`) | Required on Approve (`logged`) | Target Sheet Column (Verified `J:M`) |
 |---|---|---|---|
-| `tx_date` | Yes (defaults to `occurred_at` date) | Yes | `A` (`Date`) |
-| `description` | Yes (from Apple Pay `merchant`) | Yes | `B` (`Transaction`) |
-| `category_type` | No (`null` until sorted) | Yes | `C` (`Type`) |
-| `amount_cents` | Yes (positive integer minor units) | Yes | `D` (`Amount`) |
+| `tx_date` | Yes (defaults to `occurred_at` date) | Yes | `J` (`DATE`) |
+| `description` | Yes (from Apple Pay `merchant`) | Yes | `K` (`TRANSACTION`) |
+| `category_type` | No (`null` until sorted) | Yes | `L` (`CATEGORY`) |
+| `amount_cents` | Yes (signed non-zero integer minor units; negative = refund) | Yes | `M` (`ACTUAL`) |
 
 ## 4. Scope Boundaries
 
 ### In Scope (MVP)
-- Multi-user shared Inbox, Ledger, Summary, and Settings tabs on iOS (Expo / React Native).
+- 3-tab iOS app (Expo / React Native): personal **Transactions** (`All` / `To Sort` / `Logged`), household **Summary** (for everyone), and **Settings**.
 - Apple Pay NFC tap webhook ingestion via iOS Shortcuts with per-member bearer token.
 - Offline-resilient mutation queue and optimistic UI updates.
 - One-way idempotent Google Sheets mirror (only approved `logged` rows hit Sheets).

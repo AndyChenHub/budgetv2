@@ -4,7 +4,7 @@ import { useBudget } from "../../context/BudgetContext";
 import { COLORS } from "../../theme";
 
 export default function TabsLayout() {
-  const { inboxCount } = useBudget();
+  const { myUnsortedCount } = useBudget();
 
   return (
     <Tabs
@@ -27,25 +27,12 @@ export default function TabsLayout() {
       <Tabs.Screen
         name="index"
         options={{
-          title: "Inbox",
-          tabBarBadge: inboxCount > 0 ? inboxCount : undefined,
+          title: "Transactions",
+          tabBarBadge: myUnsortedCount > 0 ? myUnsortedCount : undefined,
           tabBarBadgeStyle: { backgroundColor: COLORS.primary, color: COLORS.white },
           tabBarIcon: ({ color, size }) => (
             <Ionicons
-              name="file-tray-outline"
-              size={size}
-              color={typeof color === "string" ? color : COLORS.inkMuted}
-            />
-          ),
-        }}
-      />
-      <Tabs.Screen
-        name="ledger"
-        options={{
-          title: "Ledger",
-          tabBarIcon: ({ color, size }) => (
-            <Ionicons
-              name="list-outline"
+              name="receipt-outline"
               size={size}
               color={typeof color === "string" ? color : COLORS.inkMuted}
             />

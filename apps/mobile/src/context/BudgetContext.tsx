@@ -31,6 +31,7 @@ import {
   type BudgetRepository,
 } from "../lib/repository";
 import { getAppEnv, getSupabaseClient } from "../lib/supabase";
+import { countUnsortedForMember } from "../lib/transactions";
 
 const ACTIVE_MEMBER_STORAGE_KEY = "budget_app_active_member_id_v1";
 
@@ -53,8 +54,12 @@ interface BudgetContextValue {
   members: Member[];
   activeMember: Member | null;
   setActiveMemberId: (id: string) => Promise<void>;
+  /** All household transactions (used by the shared Summary tab). */
   transactions: BudgetTransaction[];
-  inboxCount: number;
+  /** Transactions belonging strictly to `activeMember`. */
+  myTransactions: BudgetTransaction[];
+  /** Pending unsorted transaction count for `activeMember` only. */
+  myUnsortedCount: number;
   queuedMutations: QueuedMutation[];
   refresh: () => Promise<void>;
   flushOfflineQueue: () => Promise<void>;
@@ -288,8 +293,18 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
     [activeMember, household.id, runResilientMutation],
   );
 
+  const assertOwnedByActiveMember = useCallback(
+    (tx: BudgetTransaction) => {
+      if (!activeMember || tx.memberId !== activeMember.id) {
+        throw new Error("You can only modify your own transactions.");
+      }
+    },
+    [activeMember],
+  );
+
   const approveInbox = useCallback(
     async (tx: BudgetTransaction, values: SaveValues) => {
+      assertOwnedByActiveMember(tx);
       await runResilientMutation({
         kind: "approve_inbox",
         payload: {
@@ -303,11 +318,12 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
         },
       });
     },
-    [runResilientMutation],
+    [assertOwnedByActiveMember, runResilientMutation],
   );
 
   const dismissInbox = useCallback(
     async (tx: BudgetTransaction) => {
+      assertOwnedByActiveMember(tx);
       await runResilientMutation({
         kind: "dismiss_inbox",
         payload: {
@@ -317,11 +333,12 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
         },
       });
     },
-    [runResilientMutation],
+    [assertOwnedByActiveMember, runResilientMutation],
   );
 
   const editLogged = useCallback(
     async (tx: BudgetTransaction, values: SaveValues) => {
+      assertOwnedByActiveMember(tx);
       await runResilientMutation({
         kind: "edit_logged",
         payload: {
@@ -335,11 +352,12 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
         },
       });
     },
-    [runResilientMutation],
+    [assertOwnedByActiveMember, runResilientMutation],
   );
 
   const deleteTransaction = useCallback(
     async (tx: BudgetTransaction) => {
+      assertOwnedByActiveMember(tx);
       await runResilientMutation({
         kind: "delete_tx",
         payload: {
@@ -349,11 +367,14 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
         },
       });
     },
-    [runResilientMutation],
+    [assertOwnedByActiveMember, runResilientMutation],
   );
 
   const setCategoryBudget = useCallback(
     async (memberId: string, categoryType: string, budgetCents: number) => {
+      if (!activeMember || memberId !== activeMember.id) {
+        throw new Error("You can only edit your own budget caps.");
+      }
       const updated = await repo.setCategoryBudget({
         memberId,
         categoryType,
@@ -363,15 +384,46 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
         prev.map((m) => (m.id === updated.id ? updated : m)),
       );
     },
-    [repo],
+    [activeMember, repo],
+  );
+
+  const transactions = useMemo(
+    () => applyQueuedMutationsOverlay(serverTransactions, queuedMutations),
+    [serverTransactions, queuedMutations],
+  );
+
+  const myTransactions = useMemo(
+    () =>
+      activeMember
+        ? transactions.filter((t) => t.memberId === activeMember.id)
+        : [],
+    [transactions, activeMember],
+  );
+
+  const myUnsortedCount = useMemo(
+    () => countUnsortedForMember(transactions, activeMember?.id ?? null),
+    [transactions, activeMember],
   );
 
   const retrySync = useCallback(
     async (transactionId: string) => {
-      await repo.retrySync(transactionId);
-      await fetchLatestTransactions();
+      if (!activeMember || !myTransactions.some((t) => t.id === transactionId)) {
+        setError("You can only retry sync for your own transactions.");
+        return;
+      }
+      try {
+        setError(null);
+        await repo.retrySync(transactionId);
+        await fetchLatestTransactions();
+      } catch (err) {
+        setError(
+          err instanceof Error
+            ? err.message
+            : "Failed to retry Google Sheets sync.",
+        );
+      }
     },
-    [repo, fetchLatestTransactions],
+    [activeMember, myTransactions, repo, fetchLatestTransactions],
   );
 
   const simulateApplePayTap = useMemo(() => {
@@ -383,16 +435,6 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
       await fetchLatestTransactions();
     };
   }, [repo, activeMember, fetchLatestTransactions]);
-
-  const transactions = useMemo(
-    () => applyQueuedMutationsOverlay(serverTransactions, queuedMutations),
-    [serverTransactions, queuedMutations],
-  );
-
-  const inboxCount = useMemo(
-    () => transactions.filter((t) => t.status === "inbox").length,
-    [transactions],
-  );
 
   const value = useMemo<BudgetContextValue>(
     () => ({
@@ -408,7 +450,8 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
       activeMember,
       setActiveMemberId,
       transactions,
-      inboxCount,
+      myTransactions,
+      myUnsortedCount,
       queuedMutations,
       refresh: async () => {
         await flushOfflineQueue();
@@ -436,7 +479,8 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
       activeMember,
       setActiveMemberId,
       transactions,
-      inboxCount,
+      myTransactions,
+      myUnsortedCount,
       queuedMutations,
       flushOfflineQueue,
       loadAll,

@@ -1,10 +1,10 @@
 # AGENTS.md — Budget App
 
-Household iOS budgeting app (2–10 users) built with **Expo / React Native (TypeScript)** and **Supabase (Postgres + Realtime + Edge Functions)**. Captures Apple Pay NFC taps via **iOS Shortcuts Transaction Automation**, lets users triage/sort transactions in a shared Inbox, shows full household spending in-app, and mirrors approved rows one-way into Google Sheets (`budget` tab, `gid=1364416681`).
+Household iOS budgeting app (2–10 users) built with **Expo / React Native (TypeScript)** and **Supabase (Postgres + Realtime + Edge Functions)**. Captures Apple Pay NFC taps via **iOS Shortcuts Transaction Automation**, shows each user **only their own** pending (`To Sort`) and logged entries in **Transactions**, provides a shared household **Summary** for everyone, and mirrors approved rows one-way into each member's monthly Google Sheets tab.
 
 ## Repository Map
 
-- `apps/mobile/` — Expo Router React Native iOS app (Inbox, Ledger, Summary, Settings, Quick Add, offline queue)
+- `apps/mobile/` — Expo Router React Native iOS app (3 tabs: personal `Transactions`, household `Summary`, `Settings` + `Quick Add` modal & offline queue)
 - `packages/shared/` — Pure TypeScript domain logic, `zod` schemas, money parser (integer cents), formula-injection sanitizer, dedupe key & sheet row mappers
 - `supabase/migrations/` — Postgres schema + atomic RPC functions (transactional outbox, optimistic locking, advisory lock)
 - `supabase/functions/` — Deno Edge Functions (`ingest-apple-pay`, `sync-sheets`) with pure injectable handler modules tested under Vitest

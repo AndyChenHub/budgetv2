@@ -47,7 +47,7 @@ flowchart LR
    - **Safe update & delete:** Re-resolves current row index via `developerMetadata:search` (moves automatically when users sort/insert/delete rows above). Deletes default to `clear_mapped_cells` (never shifting unrelated summary tables on the same tab).
 
 5. **Expo React Native App (`apps/mobile/`)**
-   - File-based routing via **Expo Router** with 4 tabs (`Inbox`, `Ledger`, `Summary`, `Settings`) + `Quick Add` modal.
+   - File-based routing via **Expo Router** with 3 tabs (personal `Transactions`, shared household `Summary`, `Settings`) + `Quick Add` modal.
    - Optimistic state + persisted offline mutation queue (`AsyncStorage` wrapper) with stable UUID `idempotency_key`s.
    - Supabase Realtime listener on `transactions` and `sheet_sync_outbox`.
    - Built-in **Demo Mode** (`EXPO_PUBLIC_DEMO_MODE=true` when Supabase URL is not yet configured) using the exact same repository contract so the app is immediately testable on iPhone via Expo Go.
