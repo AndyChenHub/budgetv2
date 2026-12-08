@@ -25,6 +25,7 @@ import { useBudget } from "../../context/BudgetContext";
 import { formatCategoryLabel, getCategoryVisual } from "../../lib/categories";
 import { getCurrentMonthKey } from "../../lib/id";
 import {
+  buildContinuousMonthRange,
   computeMonthOverMonthDelta,
   computeMonthlySummary,
   computeMonthlyTrend,
@@ -56,10 +57,15 @@ export default function SummaryScreen() {
   } = useBudget();
 
   const currentMonth = getCurrentMonthKey();
-  const months = useMemo(
+  const dataMonths = useMemo(
     () => getAvailableMonths(transactions, currentMonth),
     [transactions, currentMonth],
   );
+  const monthRange = useMemo(
+    () => buildContinuousMonthRange(dataMonths, currentMonth),
+    [dataMonths, currentMonth],
+  );
+  const months = monthRange.monthsDesc;
   const [selectedMonth, setSelectedMonth] = useState(currentMonth);
   const [memberScope, setMemberScope] = useState<string>("all");
   const [editingCategory, setEditingCategory] = useState<string | null>(null);
@@ -135,11 +141,11 @@ export default function SummaryScreen() {
 
   const trendPoints = useMemo(
     () =>
-      computeMonthlyTrend(transactions, members, months, {
+      computeMonthlyTrend(transactions, members, dataMonths, {
         memberId: scopedMember?.id ?? null,
         maxMonths: 12,
       }),
-    [transactions, members, months, scopedMember],
+    [transactions, members, dataMonths, scopedMember],
   );
 
   const scopedUnsortedCount = useMemo(
@@ -311,6 +317,8 @@ export default function SummaryScreen() {
 
         <MonthStrip
           months={months}
+          dataMonths={dataMonths}
+          currentMonth={currentMonth}
           selectedMonth={effectiveMonth}
           onSelect={setSelectedMonth}
           horizontalPadding={0}

@@ -56,6 +56,79 @@ export function getAvailableMonths(
   return Array.from(set).sort((a, b) => b.localeCompare(a));
 }
 
+const MONTH_KEY_PATTERN = /^(\d{4})-(0[1-9]|1[0-2])$/;
+const MAX_CONTINUOUS_MONTH_SPAN = 120; // 10-year safety cap against stray typo dates
+
+export interface ContinuousMonthRange {
+  /** Continuous `YYYY-MM` list from `maxMonth` down to `minMonth` (inclusive, descending). */
+  monthsDesc: string[];
+  /** Distinct 4-digit years descending across `[minMonth, maxMonth]`. */
+  yearsDesc: number[];
+  minMonth: string;
+  maxMonth: string;
+  /** Months that actually contain at least one transaction entry. */
+  dataMonthSet: Set<string>;
+}
+
+function monthKeyToOrdinal(key: string): number | null {
+  const match = MONTH_KEY_PATTERN.exec(key);
+  if (!match) return null;
+  return Number(match[1]) * 12 + (Number(match[2]) - 1);
+}
+
+function ordinalToMonthKey(ordinal: number): string {
+  const year = Math.floor(ordinal / 12);
+  const month = (ordinal % 12) + 1;
+  return `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}`;
+}
+
+/**
+ * Expands available data months into a continuous descending month/year range
+ * starting from the earliest available data month up to `currentMonthKey`
+ * (this month), inclusive. Any stray dates beyond `currentMonthKey` are excluded
+ * from `maxMonth` unless `includeFutureMonths` is true.
+ */
+export function buildContinuousMonthRange(
+  dataMonths: ReadonlyArray<string>,
+  currentMonthKey: string,
+  options: { maxSpanMonths?: number } = {},
+): ContinuousMonthRange {
+  const maxSpan = Math.max(1, options.maxSpanMonths ?? MAX_CONTINUOUS_MONTH_SPAN);
+  const fallbackOrd =
+    monthKeyToOrdinal(currentMonthKey) ??
+    new Date().getUTCFullYear() * 12 + new Date().getUTCMonth();
+  const maxOrd = fallbackOrd;
+
+  const dataMonthSet = new Set<string>();
+  let minOrd = maxOrd;
+  for (const raw of dataMonths) {
+    const key = raw.slice(0, 7);
+    const ord = monthKeyToOrdinal(key);
+    if (ord === null) continue;
+    dataMonthSet.add(key);
+    if (ord <= maxOrd && ord < minOrd) {
+      minOrd = ord;
+    }
+  }
+
+  const clampedMinOrd = Math.max(minOrd, maxOrd - (maxSpan - 1));
+  const monthsDesc: string[] = [];
+  const yearSet = new Set<number>();
+  for (let ord = maxOrd; ord >= clampedMinOrd; ord -= 1) {
+    const mk = ordinalToMonthKey(ord);
+    monthsDesc.push(mk);
+    yearSet.add(Math.floor(ord / 12));
+  }
+
+  return {
+    monthsDesc,
+    yearsDesc: Array.from(yearSet).sort((a, b) => b - a),
+    minMonth: ordinalToMonthKey(clampedMinOrd),
+    maxMonth: ordinalToMonthKey(maxOrd),
+    dataMonthSet,
+  };
+}
+
 export function formatMonthLabel(monthKey: string): string {
   const [yearStr, monthStr] = monthKey.split("-");
   const year = Number(yearStr);

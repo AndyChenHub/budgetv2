@@ -7,6 +7,7 @@ import {
 } from "../../supabase/functions/_shared/sync-handler";
 import {
   buildAtomicInsertBatchRequest,
+  buildClearDuplicatedTabBatchRequest,
   buildClearMappedCellsBatchRequest,
   buildUpdateRowBatchRequest,
   type SheetsGateway,
@@ -22,6 +23,7 @@ const MONTHLY_CONFIG: SheetConfig = {
   headerMarker: "DATE",
   footerMarker: "Total",
   autoInsertAboveTotal: true,
+  autoCreateMonthlyTab: true,
   columns: {
     date: "J",
     transaction: "K",
@@ -45,11 +47,13 @@ const FIXED_CONFIG: SheetConfig = {
 };
 
 const WORKBOOK_TABS: SheetTabDescriptor[] = [
-  { sheetId: 101, title: "Nov26 AQ", rowCount: 150 },
-  { sheetId: 102, title: "Dec26 AQ", rowCount: 150 },
-  { sheetId: 201, title: "Jul26 AC", rowCount: 150 },
-  { sheetId: 202, title: "Dec26AC", rowCount: 150 },
-  { sheetId: 1364416681, title: "budget", rowCount: 1000 },
+  { sheetId: 101, title: "Nov26 AQ", rowCount: 150, index: 14 },
+  { sheetId: 102, title: "Dec26 AQ", rowCount: 150, index: 15 },
+  { sheetId: 103, title: "template AQ", rowCount: 150, index: 16 },
+  { sheetId: 201, title: "Jul26 AC", rowCount: 150, index: 24 },
+  { sheetId: 202, title: "Dec26AC", rowCount: 150, index: 29 },
+  { sheetId: 203, title: " monthly template", rowCount: 150, index: 30 },
+  { sheetId: 1364416681, title: "budget", rowCount: 1000, index: 31 },
 ];
 
 function makeJob(overrides: Partial<OutboxJob> = {}): OutboxJob {
@@ -123,14 +127,43 @@ describe("sheets-client pure batchUpdate builders", () => {
     ).updateCells.rows[0]!.values[0]!.userEnteredValue;
     expect(txCell).toEqual({ stringValue: "'=CMD|'/C calc'!A0" });
 
-    const amountCell = (
-      cellUpdates[3] as {
-        updateCells: {
-          rows: Array<{ values: Array<{ userEnteredValue: Record<string, unknown> }> }>;
-        };
-      }
-    ).updateCells.rows[0]!.values[0]!.userEnteredValue;
-    expect(amountCell).toEqual({ numberValue: -15.99 });
+    const dateUpdate = cellUpdates[0] as {
+      updateCells: {
+        fields: string;
+        rows: Array<{
+          values: Array<{
+            userEnteredValue: Record<string, unknown>;
+            userEnteredFormat?: { numberFormat?: { type: string; pattern: string } };
+          }>;
+        }>;
+      };
+    };
+    expect(dateUpdate.updateCells.fields).toBe(
+      "userEnteredValue,userEnteredFormat.numberFormat",
+    );
+    expect(dateUpdate.updateCells.rows[0]!.values[0]!.userEnteredFormat?.numberFormat).toEqual({
+      type: "DATE",
+      pattern: "d mmm yyyy",
+    });
+
+    const amountUpdate = cellUpdates[3] as {
+      updateCells: {
+        fields: string;
+        rows: Array<{
+          values: Array<{
+            userEnteredValue: Record<string, unknown>;
+            userEnteredFormat?: { numberFormat?: { type: string; pattern: string } };
+          }>;
+        }>;
+      };
+    };
+    expect(amountUpdate.updateCells.rows[0]!.values[0]!.userEnteredValue).toEqual({
+      numberValue: -15.99,
+    });
+    expect(amountUpdate.updateCells.rows[0]!.values[0]!.userEnteredFormat?.numberFormat).toEqual({
+      type: "NUMBER",
+      pattern: "#,##0.00",
+    });
 
     const metaReq = reqs.find((r) => "createDeveloperMetadata" in r) as {
       createDeveloperMetadata: {
@@ -167,6 +200,13 @@ describe("sheets-client pure batchUpdate builders", () => {
     expect(reqs.some((r) => "deleteDimension" in r)).toBe(false);
     expect(reqs.filter((r) => "updateCells" in r)).toHaveLength(4);
     expect(reqs.some((r) => "deleteDeveloperMetadata" in r)).toBe(true);
+  });
+
+  it("builds cleanup batchUpdate clearing only occupied J:M cells and copied metadataIds", () => {
+    const reqs = buildClearDuplicatedTabBatchRequest(MONTHLY_CONFIG, 999, [37, 38], [501, 502]);
+    expect(reqs.filter((r) => "updateCells" in r)).toHaveLength(8);
+    expect(reqs.filter((r) => "deleteDeveloperMetadata" in r)).toHaveLength(2);
+    expect(reqs.some((r) => "deleteDimension" in r)).toBe(false);
   });
 
   it("builds update row request targeting shifted row index on target sheetId", () => {
@@ -379,9 +419,111 @@ describe("sync-sheets Edge Function handler", () => {
     );
   });
 
-  it("fails with descriptive message when monthly tab does not exist yet", async () => {
+  it("auto-creates a new monthly tab from member template (AQ) and caches it for same-batch jobs", async () => {
+    const j1 = makeJob({
+      jobId: "j-jan1",
+      transactionId: "tx-jan1",
+      txDate: "2027-01-03",
+      memberSheetCode: "AQ",
+      sheetSeq: 90,
+    });
+    const j2 = makeJob({
+      jobId: "j-jan2",
+      transactionId: "tx-jan2",
+      txDate: "2027-01-09",
+      memberSheetCode: "AQ",
+      sheetSeq: 91,
+    });
     const { repo, sheets } = makeMocks(
       { id: HH_UUID, sheetConfig: MONTHLY_CONFIG },
+      [j1, j2],
+    );
+    const duplicateMock = vi.fn(async () => ({
+      sheetId: 777,
+      title: "Jan27 AQ",
+      rowCount: 150,
+      index: 16,
+    }));
+    sheets.duplicateMonthlyTab = duplicateMock;
+
+    const handler = createSyncHandler({ syncSecret: secret, repo, sheets });
+    const res = await handler(makeAuthRequest());
+    expect(res.status).toBe(200);
+    expect(duplicateMock).toHaveBeenCalledTimes(1);
+    expect(duplicateMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        newTitle: "Jan27 AQ",
+        insertSheetIndex: 16,
+        sourceTab: expect.objectContaining({ sheetId: 103, title: "template AQ" }),
+      }),
+    );
+    expect(sheets.insertRowAtomic).toHaveBeenCalledTimes(2);
+    expect(sheets.insertRowAtomic).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ sheetId: 777 }),
+    );
+    expect(sheets.insertRowAtomic).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ sheetId: 777 }),
+    );
+  });
+
+  it("duplicates latest prior member tab (Dec26AC) when member has no dedicated template tab", async () => {
+    const { repo, sheets } = makeMocks(
+      { id: HH_UUID, sheetConfig: MONTHLY_CONFIG },
+      [makeJob({ txDate: "2027-01-04", memberSheetCode: "AC" })],
+    );
+    const duplicateMock = vi.fn(async () => ({
+      sheetId: 888,
+      title: "Jan27 AC",
+      rowCount: 150,
+      index: 30,
+    }));
+    sheets.duplicateMonthlyTab = duplicateMock;
+
+    const handler = createSyncHandler({ syncSecret: secret, repo, sheets });
+    await handler(makeAuthRequest());
+    expect(duplicateMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        newTitle: "Jan27 AC",
+        insertSheetIndex: 30,
+        sourceTab: expect.objectContaining({ sheetId: 202, title: "Dec26AC" }),
+      }),
+    );
+    expect(repo.completeOutboxJob).toHaveBeenCalledWith(
+      expect.objectContaining({ sheetGid: 888, sheetRowNumber: 38 }),
+    );
+  });
+
+  it("recovers gracefully if duplicateMonthlyTab hits HTTP 400 because tab was created concurrently", async () => {
+    const { repo, sheets } = makeMocks(
+      { id: HH_UUID, sheetConfig: MONTHLY_CONFIG },
+      [makeJob({ txDate: "2027-01-04", memberSheetCode: "AQ" })],
+    );
+    sheets.duplicateMonthlyTab = vi.fn(async () => {
+      throw new Error("Google Sheets API error (HTTP 400)");
+    });
+    vi.mocked(sheets.listTabs)
+      .mockResolvedValueOnce(WORKBOOK_TABS.map((t) => ({ ...t })))
+      .mockResolvedValueOnce([
+        ...WORKBOOK_TABS.map((t) => ({ ...t })),
+        { sheetId: 901, title: "Jan27 AQ", rowCount: 150, index: 16 },
+      ]);
+
+    const handler = createSyncHandler({ syncSecret: secret, repo, sheets });
+    await handler(makeAuthRequest());
+    expect(sheets.insertRowAtomic).toHaveBeenCalledWith(
+      expect.objectContaining({ sheetId: 901 }),
+    );
+    expect(repo.failOutboxJob).not.toHaveBeenCalled();
+  });
+
+  it("fails with descriptive message when monthly tab does not exist and autoCreateMonthlyTab is false", async () => {
+    const { repo, sheets } = makeMocks(
+      {
+        id: HH_UUID,
+        sheetConfig: { ...MONTHLY_CONFIG, autoCreateMonthlyTab: false },
+      },
       [makeJob({ txDate: "2027-01-03", memberSheetCode: "AQ" })],
     );
     const handler = createSyncHandler({ syncSecret: secret, repo, sheets });

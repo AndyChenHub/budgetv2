@@ -51,6 +51,7 @@ export const sheetConfigSchema = z
     headerMarker: z.string().trim().max(40).default("DATE"),
     footerMarker: z.string().trim().max(40).default("Total"),
     autoInsertAboveTotal: z.boolean().default(true),
+    autoCreateMonthlyTab: z.boolean().default(true),
     columns: z.object({
       date: columnLetterSchema,
       transaction: columnLetterSchema,
@@ -110,6 +111,7 @@ export const DEFAULT_SHEET_CONFIG: SheetConfig = {
   headerMarker: "DATE",
   footerMarker: "Total",
   autoInsertAboveTotal: true,
+  autoCreateMonthlyTab: true,
   columns: {
     date: "J",
     transaction: "K",

@@ -22,6 +22,7 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { DonutChart } from "../../components/DonutChart";
 import { MonthStrip } from "../../components/MonthStrip";
+import { RecentTransactionsCard } from "../../components/RecentTransactionsCard";
 import { SyncBadge } from "../../components/SyncBadge";
 import {
   TransactionEditorModal,
@@ -33,6 +34,7 @@ import { formatCategoryLabel, getCategoryVisual } from "../../lib/categories";
 import { getCurrentMonthKey, getLocalTodayIso } from "../../lib/id";
 import { computeSavingsGoalProgress } from "../../lib/savingsGoal";
 import {
+  buildContinuousMonthRange,
   computeMonthOverMonthDelta,
   computeMonthlySummary,
   formatCompactCents,
@@ -44,6 +46,7 @@ import {
   getMemberAvailableMonths,
   getMemberMonthTabLabel,
   groupTransactionsByDate,
+  sortRecentTransactions,
 } from "../../lib/transactions";
 import { COLORS, RADIUS, SHADOWS, SPACING } from "../../theme";
 
@@ -82,7 +85,7 @@ export default function FinanceDashboardScreen() {
   const currentMonth = getCurrentMonthKey();
   const [scope, setScope] = useState<"me" | "all">("me");
 
-  const months = useMemo(
+  const dataMonths = useMemo(
     () =>
       scope === "all"
         ? getAvailableMonths(transactions, currentMonth)
@@ -93,6 +96,12 @@ export default function FinanceDashboardScreen() {
           ),
     [scope, transactions, myTransactions, activeMember?.id, currentMonth],
   );
+
+  const monthRange = useMemo(
+    () => buildContinuousMonthRange(dataMonths, currentMonth),
+    [dataMonths, currentMonth],
+  );
+  const months = monthRange.monthsDesc;
 
   const [selectedMonth, setSelectedMonth] = useState(currentMonth);
   const [drawerCategory, setDrawerCategory] = useState<string | null>(null); // "ALL" or category key
@@ -248,8 +257,10 @@ export default function FinanceDashboardScreen() {
   // Personal logged transactions for the selected month (strictly scoped to activeMember).
   const myMonthLogged = useMemo(
     () =>
-      myTransactions.filter(
-        (t) => t.status === "logged" && t.txDate.startsWith(effectiveMonth),
+      sortRecentTransactions(
+        myTransactions.filter(
+          (t) => t.status === "logged" && t.txDate.startsWith(effectiveMonth),
+        ),
       ),
     [myTransactions, effectiveMonth],
   );
@@ -414,8 +425,11 @@ export default function FinanceDashboardScreen() {
           </View>
           <View style={styles.identityText}>
             <Text style={styles.eyebrow} numberOfLines={1}>
-              {household.name}
-              {mode === "demo" ? " · Demo" : ""}
+              {mode === "demo"
+                ? myUnsortedCount > 0
+                  ? "Budget · Demo"
+                  : `${household.name} · Demo`
+                : household.name}
             </Text>
             <Text style={styles.title} numberOfLines={1}>
               {activeMember?.displayName ?? "Dashboard"}
@@ -548,9 +562,11 @@ export default function FinanceDashboardScreen() {
             </View>
           ) : null}
 
-          {/* Historical Month Selector Strip */}
+          {/* Historical Month & Year Selector (earliest data through this month) */}
           <MonthStrip
             months={months}
+            dataMonths={dataMonths}
+            currentMonth={currentMonth}
             selectedMonth={effectiveMonth}
             onSelect={setSelectedMonth}
             horizontalPadding={0}
@@ -919,7 +935,23 @@ export default function FinanceDashboardScreen() {
             </View>
           ))}
 
-          {/* 4. EXPENSE CATEGORIES LIST AT BOTTOM WITH ICONS & AMOUNTS */}
+          {/* 4. RECENT TRANSACTIONS (clean minimalist feed with View All) */}
+          <RecentTransactionsCard
+            items={myMonthLogged}
+            currencyCode={household.currencyCode}
+            todayIso={todayIso}
+            maxItems={5}
+            monthLabel={formatMonthShortLabel(effectiveMonth, {
+              includeYear: true,
+            })}
+            onPressItem={openEdit}
+            onViewAll={() => {
+              setDrawerQuery("");
+              setDrawerCategory("ALL");
+            }}
+          />
+
+          {/* 5. EXPENSE CATEGORIES LIST AT BOTTOM WITH ICONS & AMOUNTS */}
           <View style={styles.card}>
             <View style={styles.cardHeader}>
               <View>

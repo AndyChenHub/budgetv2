@@ -61,12 +61,28 @@ describe("Edge Function domain parity with @budget-app/shared", () => {
     }
 
     const tabs = [
-      { sheetId: 1, title: "Dec26 AQ", rowCount: 200 },
-      { sheetId: 2, title: "Dec26AC", rowCount: 200 },
+      { sheetId: 1, title: "Dec26 AQ", rowCount: 200, index: 15 },
+      { sheetId: 3, title: "template AQ", rowCount: 200, index: 16 },
+      { sheetId: 2, title: "Dec26AC", rowCount: 200, index: 29 },
+      { sheetId: 4, title: " monthly template", rowCount: 200, index: 30 },
     ];
     expect(edge.resolveMonthlySheetTab(tabs, "2026-12-08", "AC")).toEqual(
       shared.resolveMonthlySheetTab(tabs, "2026-12-08", "AC"),
     );
+    for (const code of ["AQ", "AC", "JD"]) {
+      expect(edge.selectMonthlyTabTemplate(tabs, "2027-01-05", code)).toEqual(
+        shared.selectMonthlyTabTemplate(tabs, "2027-01-05", code),
+      );
+    }
+    expect(
+      shared.selectMonthlyTabTemplate(tabs, "2027-01-05", "AQ")?.reason,
+    ).toBe("member_template");
+    expect(
+      shared.selectMonthlyTabTemplate(tabs, "2027-01-05", "AC")?.reason,
+    ).toBe("member_latest_prior");
+    expect(
+      shared.selectMonthlyTabTemplate(tabs, "2027-01-05", "JD")?.reason,
+    ).toBe("generic_template");
 
     const rows = [
       ["DATE", "TRANSACTION", "CATEGORY", "ACTUAL"],
@@ -81,6 +97,18 @@ describe("Edge Function domain parity with @budget-app/shared", () => {
       }),
     ).toEqual(
       shared.locateBoundedTableSlot(rows, {
+        headerMarker: "DATE",
+        footerMarker: "Total",
+      }),
+    );
+
+    expect(
+      edge.findOccupiedBoundedTableRows(rows, {
+        headerMarker: "DATE",
+        footerMarker: "Total",
+      }),
+    ).toEqual(
+      shared.findOccupiedBoundedTableRows(rows, {
         headerMarker: "DATE",
         footerMarker: "Total",
       }),
@@ -117,9 +145,158 @@ describe("createGoogleSheetsGateway HTTP contract", () => {
       fetchImpl: fetchMock as unknown as typeof fetch,
     });
     expect(await gw.listTabs("sheet-123")).toEqual([
-      { sheetId: 0, title: "Overview", rowCount: 50 },
-      { sheetId: 102, title: "Dec26 AQ", rowCount: 150 },
+      { sheetId: 0, title: "Overview", rowCount: 50, index: 0 },
+      { sheetId: 102, title: "Dec26 AQ", rowCount: 150, index: 1 },
     ]);
+  });
+
+  it("duplicates monthly tab, clears only copied J:M rows, and strips only new tab developer metadata", async () => {
+    const calls: Array<{ url: string; body?: unknown }> = [];
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      const parsedBody = init?.body ? JSON.parse(String(init.body)) : undefined;
+      calls.push({ url, body: parsedBody });
+      if (url.endsWith(":batchUpdate") && calls.length === 1) {
+        return new Response(
+          JSON.stringify({
+            replies: [
+              {
+                duplicateSheet: {
+                  properties: {
+                    sheetId: 9001,
+                    title: "Jan27 AC",
+                    index: 30,
+                    gridProperties: { rowCount: 150 },
+                  },
+                },
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes("/values/")) {
+        return new Response(
+          JSON.stringify({
+            values: [
+              ["DATE", "TRANSACTION", "CATEGORY", "ACTUAL"],
+              [46357, "Old Dec Coffee", "DINING OUT", 6.5],
+              ["", "", "", ""],
+              ["Total", "", "", 6.5],
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes("developerMetadata:search")) {
+        return new Response(
+          JSON.stringify({
+            matchedDeveloperMetadata: [
+              {
+                developerMetadata: {
+                  metadataId: 111, // belongs to source Dec26AC (202) — MUST NOT DELETE!
+                  location: { dimensionRange: { sheetId: 202, startIndex: 1 } },
+                },
+              },
+              {
+                developerMetadata: {
+                  metadataId: 222, // copied onto new Jan27 AC (9001) — MUST DELETE!
+                  location: { dimensionRange: { sheetId: 9001, startIndex: 1 } },
+                },
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({ replies: [] }), { status: 200 });
+    });
+
+    const gw = createGoogleSheetsGateway({
+      getAccessToken: async () => "tok",
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    });
+
+    const created = await gw.duplicateMonthlyTab!({
+      config: BASE_CONFIG,
+      sourceTab: { sheetId: 202, title: "Dec26AC", rowCount: 150, index: 29 },
+      newTitle: "Jan27 AC",
+      insertSheetIndex: 30,
+    });
+
+    expect(created).toEqual({
+      sheetId: 9001,
+      title: "Jan27 AC",
+      rowCount: 150,
+      index: 30,
+    });
+    const cleanupCall = calls[calls.length - 1]!.body as {
+      requests: Array<Record<string, unknown>>;
+    };
+    const deletedMeta = cleanupCall.requests.filter((r) => "deleteDeveloperMetadata" in r);
+    expect(deletedMeta).toEqual([
+      {
+        deleteDeveloperMetadata: {
+          dataFilter: { developerMetadataLookup: { metadataId: 222 } },
+        },
+      },
+    ]);
+    const clearedCells = cleanupCall.requests.filter((r) => "updateCells" in r);
+    expect(clearedCells).toHaveLength(4); // only row 1 (J:M), never header (0) or Total (3)
+  });
+
+  it("rolls back newly duplicated tab via deleteSheet if post-duplicate cleanup fails", async () => {
+    const batchBodies: Array<Record<string, unknown>> = [];
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith(":batchUpdate")) {
+        const parsed = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        batchBodies.push(parsed);
+        if (batchBodies.length === 1) {
+          return new Response(
+            JSON.stringify({
+              replies: [
+                {
+                  duplicateSheet: {
+                    properties: {
+                      sheetId: 9002,
+                      title: "Jan27 AC",
+                      index: 30,
+                      gridProperties: { rowCount: 150 },
+                    },
+                  },
+                },
+              ],
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(JSON.stringify({ replies: [] }), { status: 200 });
+      }
+      if (url.includes("/values/")) {
+        return new Response("rate limited", { status: 429 });
+      }
+      return new Response(JSON.stringify({ matchedDeveloperMetadata: [] }), {
+        status: 200,
+      });
+    });
+
+    const gw = createGoogleSheetsGateway({
+      getAccessToken: async () => "tok",
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    });
+
+    await expect(
+      gw.duplicateMonthlyTab!({
+        config: BASE_CONFIG,
+        sourceTab: { sheetId: 202, title: "Dec26AC", rowCount: 150, index: 29 },
+        newTitle: "Jan27 AC",
+        insertSheetIndex: 30,
+      }),
+    ).rejects.toThrow("HTTP 429");
+
+    expect(batchBodies).toHaveLength(2);
+    expect(batchBodies[1]).toEqual({
+      requests: [{ deleteSheet: { sheetId: 9002 } }],
+    });
   });
 
   it("returns all matching developerMetadata rows in monthly_member mode and filters to sheetGid in fixed mode", async () => {

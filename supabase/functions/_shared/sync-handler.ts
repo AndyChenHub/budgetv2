@@ -7,6 +7,7 @@ import {
   parseSheetConfig,
   readBodyWithLimit,
   resolveMonthlySheetTab,
+  selectMonthlyTabTemplate,
   type SheetConfig,
   type SheetTabDescriptor,
 } from "./domain.ts";
@@ -76,11 +77,12 @@ function jsonResponse(body: unknown, status: number): Response {
   });
 }
 
-function resolveJobTargetTab(
+async function resolveOrCreateJobTargetTab(
   config: SheetConfig,
   job: OutboxJob,
-  tabs: ReadonlyArray<SheetTabDescriptor>,
-): SheetTabDescriptor {
+  tabs: SheetTabDescriptor[],
+  sheets: SheetsGateway,
+): Promise<SheetTabDescriptor> {
   if (config.tabRoutingMode === "fixed") {
     const matched = tabs.find((t) => t.sheetId === config.sheetGid);
     if (!matched) {
@@ -94,13 +96,51 @@ function resolveJobTargetTab(
     throw new Error("Member sheet_code is missing for monthly tab routing");
   }
   const resolved = resolveMonthlySheetTab(tabs, job.txDate, code);
-  if (!resolved) {
-    const expected = formatCanonicalMonthTab(job.txDate, code);
+  if (resolved) {
+    return resolved;
+  }
+
+  const expected = formatCanonicalMonthTab(job.txDate, code);
+  if (config.autoCreateMonthlyTab === false || !sheets.duplicateMonthlyTab) {
     throw new Error(
       `Monthly tab "${expected}" not found in spreadsheet — create it from your template tab first`,
     );
   }
-  return resolved;
+
+  const plan = selectMonthlyTabTemplate(tabs, job.txDate, code);
+  if (!plan) {
+    throw new Error(
+      `Monthly tab "${expected}" not found and no template or prior month tab exists to copy`,
+    );
+  }
+
+  try {
+    const created = await sheets.duplicateMonthlyTab({
+      config,
+      sourceTab: plan.sourceTab,
+      newTitle: expected,
+      insertSheetIndex: plan.insertSheetIndex,
+    });
+    const insertedAt = created.index ?? plan.insertSheetIndex;
+    for (const existing of tabs) {
+      if (typeof existing.index === "number" && existing.index >= insertedAt) {
+        existing.index += 1;
+      }
+    }
+    tabs.push(created);
+    return created;
+  } catch (err) {
+    // Handle race where a user manually added the tab seconds before duplicateSheet ran.
+    if (err instanceof Error && err.message.includes("HTTP 400")) {
+      const refreshed = await sheets.listTabs(config.spreadsheetId);
+      tabs.splice(0, tabs.length, ...refreshed);
+      const concurrent = resolveMonthlySheetTab(tabs, job.txDate, code);
+      if (concurrent) {
+        return concurrent;
+      }
+    }
+    throw err;
+  }
 }
 
 async function cleanupStaleRows(
@@ -154,7 +194,7 @@ async function processSingleJob(
     return;
   }
 
-  const target = resolveJobTargetTab(config, job, tabs);
+  const target = await resolveOrCreateJobTargetTab(config, job, tabs, sheets);
   const onTarget = matches.find((m) => m.sheetId === target.sheetId) ?? null;
   const staleElsewhere = matches.filter((m) => m !== onTarget);
   const categoryType = job.categoryType?.trim() || "UNCATEGORISED";

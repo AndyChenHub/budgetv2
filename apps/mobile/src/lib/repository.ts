@@ -473,6 +473,7 @@ export class DemoBudgetRepository implements BudgetRepository {
     const m2 = shiftMonthPrefix(monthPrefix, -2);
     const m3 = shiftMonthPrefix(monthPrefix, -3);
     const m4 = shiftMonthPrefix(monthPrefix, -4);
+    const m13 = shiftMonthPrefix(monthPrefix, -13);
     const annieId = this.members[0]!.id;
     const andrewId = this.members[1]!.id;
     const makeSheetRow = (
@@ -741,6 +742,8 @@ export class DemoBudgetRepository implements BudgetRepository {
       makeSheetRow(12, andrewId, "AC", m3, "14", "Car Wash & Fuel", "AUTO", 9100),
       makeSheetRow(13, annieId, "AQ", m4, "20", "Sample Grocery", "GROCERIES", 15500),
       makeSheetRow(14, andrewId, "AC", m4, "09", "Sample Dinner", "DINING OUT", 7900),
+      makeSheetRow(15, annieId, "AQ", m13, "14", "Prior Year Market", "GROCERIES", 13200),
+      makeSheetRow(16, andrewId, "AC", m13, "19", "Prior Year Transit", "TRAVEL", 4800),
     ];
     this.txs = new Map(seed.map((t) => [t.id, t]));
   }

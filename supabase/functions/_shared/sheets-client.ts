@@ -3,6 +3,7 @@ import {
   centsToDecimalNumber,
   columnLetterToIndex,
   dateToSheetsSerial,
+  findOccupiedBoundedTableRows,
   locateBoundedTableSlot,
   quoteSheetTabName,
   sanitizeSheetText,
@@ -62,8 +63,18 @@ export interface SheetsReadGateway {
   ): Promise<Map<number, unknown[][]>>;
 }
 
+export interface DuplicateMonthlyTabParams {
+  config: SheetConfig;
+  sourceTab: SheetTabDescriptor;
+  newTitle: string;
+  insertSheetIndex: number;
+}
+
 export interface SheetsGateway {
   listTabs(spreadsheetId: string): Promise<SheetTabDescriptor[]>;
+  duplicateMonthlyTab?(
+    params: DuplicateMonthlyTabParams,
+  ): Promise<SheetTabDescriptor>;
   findRowsBySyncTag(
     config: SheetConfig,
     syncTag: string,
@@ -90,12 +101,36 @@ type ExtendedValue =
 
 export type SheetsBatchRequest = Record<string, unknown>;
 
+interface CellNumberFormat {
+  type: "DATE" | "NUMBER";
+  pattern: string;
+}
+
 function singleCellUpdate(
   sheetId: number,
   rowIndex: number,
   columnIndex: number,
   userEnteredValue: ExtendedValue,
+  numberFormat?: CellNumberFormat,
 ): SheetsBatchRequest {
+  if (numberFormat) {
+    return {
+      updateCells: {
+        start: { sheetId, rowIndex, columnIndex },
+        rows: [
+          {
+            values: [
+              {
+                userEnteredValue,
+                userEnteredFormat: { numberFormat },
+              },
+            ],
+          },
+        ],
+        fields: "userEnteredValue,userEnteredFormat.numberFormat",
+      },
+    };
+  }
   return {
     updateCells: {
       start: { sheetId, rowIndex, columnIndex },
@@ -116,22 +151,34 @@ function buildMappedCellUpdates(
   const typeCol = columnLetterToIndex(config.columns.type);
   const amountCol = columnLetterToIndex(config.columns.amount);
 
-  const dateValue: ExtendedValue =
-    config.dateMode === "serial"
-      ? { numberValue: dateToSheetsSerial(values.txDate) }
-      : { stringValue: values.txDate };
+  const isSerialDate = config.dateMode === "serial";
+  const dateValue: ExtendedValue = isSerialDate
+    ? { numberValue: dateToSheetsSerial(values.txDate) }
+    : { stringValue: values.txDate };
 
   return [
-    singleCellUpdate(sheetId, rowIndex, dateCol, dateValue),
+    singleCellUpdate(
+      sheetId,
+      rowIndex,
+      dateCol,
+      dateValue,
+      isSerialDate ? { type: "DATE", pattern: "d mmm yyyy" } : undefined,
+    ),
     singleCellUpdate(sheetId, rowIndex, txCol, {
       stringValue: sanitizeSheetText(values.description),
     }),
     singleCellUpdate(sheetId, rowIndex, typeCol, {
       stringValue: sanitizeSheetText(values.categoryType),
     }),
-    singleCellUpdate(sheetId, rowIndex, amountCol, {
-      numberValue: centsToDecimalNumber(values.amountCents, config.amountSign),
-    }),
+    singleCellUpdate(
+      sheetId,
+      rowIndex,
+      amountCol,
+      {
+        numberValue: centsToDecimalNumber(values.amountCents, config.amountSign),
+      },
+      { type: "NUMBER", pattern: "#,##0.00" },
+    ),
   ];
 }
 
@@ -251,6 +298,47 @@ export function buildClearMappedCellsBatchRequest(
   return requests;
 }
 
+/**
+ * Builds `spreadsheets:batchUpdate` requests that wipe ONLY mapped transaction
+ * cells (`J:M` + optional `trackingColumn`) on occupied data rows of a newly
+ * duplicated monthly tab and strip copied `"t"` row Developer Metadata scoped
+ * strictly to `newSheetId` (by explicit `metadataId`). Preserves all `SUM`,
+ * `SUMIFS`, borders, budgets, and formatting.
+ */
+export function buildClearDuplicatedTabBatchRequest(
+  config: SheetConfig,
+  newSheetId: number,
+  occupiedRowIndices: ReadonlyArray<number>,
+  copiedMetadataIds: ReadonlyArray<number>,
+): SheetsBatchRequest[] {
+  const cols = [
+    columnLetterToIndex(config.columns.date),
+    columnLetterToIndex(config.columns.transaction),
+    columnLetterToIndex(config.columns.type),
+    columnLetterToIndex(config.columns.amount),
+  ];
+  if (config.trackingMode === "hidden_column" && config.trackingColumn) {
+    cols.push(columnLetterToIndex(config.trackingColumn));
+  }
+
+  const requests: SheetsBatchRequest[] = [];
+  for (const rowIndex of occupiedRowIndices) {
+    for (const col of cols) {
+      requests.push(singleCellUpdate(newSheetId, rowIndex, col, {}));
+    }
+  }
+  for (const metadataId of copiedMetadataIds) {
+    requests.push({
+      deleteDeveloperMetadata: {
+        dataFilter: {
+          developerMetadataLookup: { metadataId },
+        },
+      },
+    });
+  }
+  return requests;
+}
+
 export function buildDeleteRowBatchRequest(
   config: SheetConfig,
   rowIndex: number,
@@ -304,19 +392,166 @@ export function createGoogleSheetsGateway(deps: {
           properties?: {
             sheetId?: number;
             title?: string;
+            index?: number;
             gridProperties?: { rowCount?: number };
           };
         }>;
       }>(
-        `${base}/${id}?fields=sheets(properties(sheetId,title,gridProperties.rowCount))`,
+        `${base}/${id}?fields=sheets(properties(sheetId,title,index,gridProperties.rowCount))`,
         { method: "GET" },
       );
 
-      return (meta.sheets ?? []).map((s) => ({
+      return (meta.sheets ?? []).map((s, idx) => ({
         sheetId: s.properties?.sheetId ?? 0,
         title: s.properties?.title ?? "",
         rowCount: s.properties?.gridProperties?.rowCount ?? 1000,
+        index: s.properties?.index ?? idx,
       }));
+    },
+
+    async duplicateMonthlyTab({ config, sourceTab, newTitle, insertSheetIndex }) {
+      const cleanTitle = newTitle.trim();
+      if (cleanTitle.length === 0 || cleanTitle.length > 80) {
+        throw new Error("Invalid target monthly tab title");
+      }
+      const id = encodeURIComponent(config.spreadsheetId);
+      const dupPayload = await authedJson<{
+        replies?: Array<{
+          duplicateSheet?: {
+            properties?: {
+              sheetId?: number;
+              title?: string;
+              index?: number;
+              gridProperties?: { rowCount?: number };
+            };
+          };
+        }>;
+      }>(`${base}/${id}:batchUpdate`, {
+        method: "POST",
+        body: JSON.stringify({
+          requests: [
+            {
+              duplicateSheet: {
+                sourceSheetId: sourceTab.sheetId,
+                insertSheetIndex: Math.max(0, Math.floor(insertSheetIndex)),
+                newSheetName: cleanTitle,
+              },
+            },
+          ],
+        }),
+      });
+
+      const props = dupPayload.replies?.[0]?.duplicateSheet?.properties;
+      if (typeof props?.sheetId !== "number" || !Number.isSafeInteger(props.sheetId)) {
+        throw new Error("Google Sheets did not return duplicated sheetId");
+      }
+      const created: SheetTabDescriptor = {
+        sheetId: props.sheetId,
+        title: props.title ?? cleanTitle,
+        rowCount: props.gridProperties?.rowCount ?? sourceTab.rowCount,
+        index: props.index ?? Math.max(0, Math.floor(insertSheetIndex)),
+      };
+
+      // If scanning or clearing copied rows/metadata fails, best-effort remove
+      // ONLY the freshly duplicated tab so retries never land on an uncleaned tab.
+      try {
+        // Scan mapped transaction columns (bounded 1..2500) + any copied `"t"` row metadata in parallel.
+        const colLetters = [
+          config.columns.date,
+          config.columns.transaction,
+          config.columns.type,
+          config.columns.amount,
+        ];
+        if (config.trackingMode === "hidden_column" && config.trackingColumn) {
+          colLetters.push(config.trackingColumn);
+        }
+        const sorted = colLetters
+          .map((letter) => ({ letter, idx: columnLetterToIndex(letter) }))
+          .sort((a, b) => a.idx - b.idx);
+        const min = sorted[0]!;
+        const max = sorted[sorted.length - 1]!;
+        const dataColOffsets = sorted.map((c) => c.idx - min.idx);
+        const dateColOffset = columnLetterToIndex(config.columns.date) - min.idx;
+        const range = encodeURIComponent(
+          `${quoteSheetTabName(created.title)}!${min.letter}1:${max.letter}2500`,
+        );
+
+        const metaPromise =
+          config.trackingMode === "developer_metadata"
+            ? authedJson<{
+                matchedDeveloperMetadata?: Array<{
+                  developerMetadata?: {
+                    metadataId?: number;
+                    location?: {
+                      dimensionRange?: { sheetId?: number };
+                    };
+                  };
+                }>;
+              }>(`${base}/${id}/developerMetadata:search`, {
+                method: "POST",
+                body: JSON.stringify({
+                  dataFilters: [
+                    {
+                      developerMetadataLookup: {
+                        metadataKey: SHEET_METADATA_TX_KEY,
+                        locationType: "ROW",
+                      },
+                    },
+                  ],
+                }),
+              })
+            : Promise.resolve({ matchedDeveloperMetadata: [] });
+
+        const [vals, metaRes] = await Promise.all([
+          authedJson<{ values?: unknown[][] }>(
+            `${base}/${id}/values/${range}?valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=SERIAL_NUMBER`,
+            { method: "GET" },
+          ),
+          metaPromise,
+        ]);
+
+        const occupiedRows = findOccupiedBoundedTableRows(vals.values ?? [], {
+          headerMarker: config.headerMarker,
+          footerMarker: config.footerMarker,
+          dateColOffset,
+          dataColOffsets,
+          fallbackHeaderRowCount: config.headerRowCount,
+        });
+
+        const copiedMetaIds: number[] = [];
+        for (const item of metaRes.matchedDeveloperMetadata ?? []) {
+          const meta = item.developerMetadata;
+          const dimSheetId = meta?.location?.dimensionRange?.sheetId ?? 0;
+          if (dimSheetId === created.sheetId && typeof meta?.metadataId === "number") {
+            copiedMetaIds.push(meta.metadataId);
+          }
+        }
+
+        const cleanupRequests = buildClearDuplicatedTabBatchRequest(
+          config,
+          created.sheetId,
+          occupiedRows,
+          copiedMetaIds,
+        );
+        if (cleanupRequests.length > 0) {
+          await authedJson(`${base}/${id}:batchUpdate`, {
+            method: "POST",
+            body: JSON.stringify({ requests: cleanupRequests }),
+          });
+        }
+      } catch (err) {
+        if (created.sheetId !== sourceTab.sheetId) {
+          await authedJson(`${base}/${id}:batchUpdate`, {
+            method: "POST",
+            body: JSON.stringify({
+              requests: [{ deleteSheet: { sheetId: created.sheetId } }],
+            }),
+          }).catch(() => undefined);
+        }
+        throw err;
+      }
+
+      return created;
     },
 
     async listAllAppTaggedRows(config, tabs) {

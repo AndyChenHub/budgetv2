@@ -181,6 +181,14 @@ export interface SheetTabDescriptor {
   sheetId: number;
   title: string;
   rowCount: number;
+  /** 0-based tab order index in the Google Sheets workbook (when available). */
+  index?: number;
+}
+
+export interface MonthlyTabTemplateSelection {
+  sourceTab: SheetTabDescriptor;
+  insertSheetIndex: number;
+  reason: "member_template" | "member_latest_prior" | "member_earliest" | "generic_template";
 }
 
 /** Normalizes a spreadsheet tab title by removing all whitespace and lowercasing. */
@@ -218,6 +226,160 @@ export function resolveMonthlySheetTab(
   const canonical = formatCanonicalMonthTab(txDate, memberSheetCode);
   const targetNorm = normalizeTabTitle(canonical);
   return tabs.find((t) => normalizeTabTitle(t.title) === targetNorm) ?? null;
+}
+
+/**
+ * Selects the safest source tab to duplicate when creating a new monthly member
+ * tab (e.g. `"Jan27 AQ"` or `"Jan27 AC"`) and computes a tidy chronological
+ * `insertSheetIndex` directly beside that member's existing monthly tabs.
+ *
+ * Priority:
+ *  1. Per-member template tab (`template <CODE>` / `<CODE> template`, e.g. `template AQ`)
+ *  2. Latest prior monthly tab for that member (`monthKey < targetMonthKey`, e.g. `Dec26AC`)
+ *  3. Earliest existing monthly tab for that member (when backfilling an older month)
+ *  4. Generic workbook template tab (`monthly template` / `template`)
+ */
+export function selectMonthlyTabTemplate(
+  tabs: ReadonlyArray<SheetTabDescriptor>,
+  txDate: string,
+  memberSheetCode: string,
+): MonthlyTabTemplateSelection | null {
+  if (!isValidIsoDate(txDate)) {
+    throw new Error(`Invalid ISO calendar date: "${txDate}"`);
+  }
+  const codeNorm = normalizeTabTitle(memberSheetCode);
+  if (codeNorm.length === 0) {
+    throw new Error("memberSheetCode is required for monthly tab routing");
+  }
+  const targetMonthKey = txDate.slice(0, 7);
+
+  const tabPos = (tab: SheetTabDescriptor, fallbackIdx: number): number =>
+    typeof tab.index === "number" && Number.isSafeInteger(tab.index) && tab.index >= 0
+      ? tab.index
+      : fallbackIdx;
+
+  const memberMonthly: Array<{ tab: SheetTabDescriptor; pos: number; monthKey: string }> = [];
+  let memberTemplate: { tab: SheetTabDescriptor; pos: number } | null = null;
+  let genericTemplate: { tab: SheetTabDescriptor; pos: number } | null = null;
+
+  for (let i = 0; i < tabs.length; i += 1) {
+    const tab = tabs[i]!;
+    const pos = tabPos(tab, i);
+    const norm = normalizeTabTitle(tab.title);
+
+    if (
+      !memberTemplate &&
+      (norm === `template${codeNorm}` ||
+        norm === `${codeNorm}template` ||
+        norm === `monthlytemplate${codeNorm}`)
+    ) {
+      memberTemplate = { tab, pos };
+      continue;
+    }
+
+    if (!genericTemplate && (norm === "monthlytemplate" || norm === "template")) {
+      genericTemplate = { tab, pos };
+      continue;
+    }
+
+    const parsed = parseMonthlyTabTitle(tab.title);
+    if (parsed && parsed.sheetCodeNorm === codeNorm) {
+      memberMonthly.push({ tab, pos, monthKey: parsed.monthKey });
+    }
+  }
+
+  memberMonthly.sort((a, b) => a.monthKey.localeCompare(b.monthKey));
+  const prior = memberMonthly.filter((m) => m.monthKey < targetMonthKey);
+  const later = memberMonthly.filter((m) => m.monthKey > targetMonthKey);
+  const latestPrior = prior.length > 0 ? prior[prior.length - 1]! : null;
+  const earliestLater = later.length > 0 ? later[0]! : null;
+
+  let insertSheetIndex: number;
+  if (latestPrior) {
+    insertSheetIndex = latestPrior.pos + 1;
+  } else if (earliestLater) {
+    insertSheetIndex = earliestLater.pos;
+  } else if (memberTemplate) {
+    insertSheetIndex = memberTemplate.pos;
+  } else if (genericTemplate) {
+    insertSheetIndex = genericTemplate.pos;
+  } else {
+    insertSheetIndex = tabs.length;
+  }
+
+  if (memberTemplate) {
+    return { sourceTab: memberTemplate.tab, insertSheetIndex, reason: "member_template" };
+  }
+  if (latestPrior) {
+    return { sourceTab: latestPrior.tab, insertSheetIndex, reason: "member_latest_prior" };
+  }
+  if (earliestLater) {
+    return { sourceTab: earliestLater.tab, insertSheetIndex, reason: "member_earliest" };
+  }
+  if (genericTemplate) {
+    return { sourceTab: genericTemplate.tab, insertSheetIndex, reason: "generic_template" };
+  }
+  return null;
+}
+
+/**
+ * Returns 0-based row indices strictly between `headerMarker` (`DATE`) and
+ * `footerMarker` (`Total`) that contain any non-empty mapped cell value.
+ * Used after duplicating a prior month tab so only mapped transaction columns
+ * are cleared without touching summary formulas or total rows.
+ */
+export function findOccupiedBoundedTableRows(
+  rows: ReadonlyArray<ReadonlyArray<unknown>>,
+  options: BoundedTableOptions = {},
+): number[] {
+  const dateOffset = options.dateColOffset ?? 0;
+  const headerMarker = options.headerMarker?.trim().toLowerCase() ?? "";
+  const footerMarker = options.footerMarker?.trim().toLowerCase() ?? "";
+
+  let headerRowIndex = (options.fallbackHeaderRowCount ?? 1) - 1;
+  if (headerMarker.length > 0) {
+    let foundHeader = -1;
+    for (let i = 0; i < rows.length; i += 1) {
+      const cell = String(rows[i]?.[dateOffset] ?? "").trim().toLowerCase();
+      if (cell === headerMarker) {
+        foundHeader = i;
+        break;
+      }
+    }
+    if (foundHeader === -1) {
+      throw new Error(
+        `Header marker "${options.headerMarker}" not found in duplicated tab`,
+      );
+    }
+    headerRowIndex = foundHeader;
+  }
+
+  let totalRowIndex: number | null = null;
+  if (footerMarker.length > 0) {
+    for (let i = headerRowIndex + 1; i < rows.length; i += 1) {
+      const cell = String(rows[i]?.[dateOffset] ?? "").trim().toLowerCase();
+      if (cell === footerMarker) {
+        totalRowIndex = i;
+        break;
+      }
+    }
+  }
+
+  const scanEnd = totalRowIndex !== null ? totalRowIndex : rows.length;
+  const occupied: number[] = [];
+  for (let i = headerRowIndex + 1; i < scanEnd; i += 1) {
+    const row = rows[i] ?? [];
+    const cells = options.dataColOffsets
+      ? options.dataColOffsets.map((offset) => row[offset])
+      : row;
+    const hasValue = cells.some(
+      (cell) => cell !== undefined && cell !== null && String(cell).trim() !== "",
+    );
+    if (hasValue) {
+      occupied.push(i);
+    }
+  }
+  return occupied;
 }
 
 export interface BoundedTableOptions {

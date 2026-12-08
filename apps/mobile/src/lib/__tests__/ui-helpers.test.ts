@@ -13,6 +13,7 @@ import {
   parseSavingsGoalJson,
 } from "../savingsGoal";
 import {
+  buildContinuousMonthRange,
   computeMonthOverMonthDelta,
   computeMonthlyTrend,
   formatCompactCents,
@@ -20,7 +21,9 @@ import {
 } from "../summary";
 import {
   formatFriendlyDateLabel,
+  formatRecentTransactionTimestamp,
   groupTransactionsByDate,
+  sortRecentTransactions,
 } from "../transactions";
 
 const MEMBERS: Member[] = [
@@ -219,5 +222,85 @@ describe("UI & analytics helpers", () => {
     expect(customDone.isComplete).toBe(true);
     expect(customDone.remainingCents).toBe(0);
     expect(customDone.isAutoFromBudget).toBe(false);
+  });
+
+  it("builds a continuous descending month/year range from earliest data up to this month", () => {
+    const range = buildContinuousMonthRange(
+      ["2025-10", "2026-08", "2027-03"], // stray future date should not push past currentMonth
+      "2026-12",
+    );
+    expect(range.minMonth).toBe("2025-10");
+    expect(range.maxMonth).toBe("2026-12");
+    expect(range.monthsDesc).toHaveLength(15);
+    expect(range.monthsDesc[0]).toBe("2026-12");
+    expect(range.monthsDesc[range.monthsDesc.length - 1]).toBe("2025-10");
+    expect(range.monthsDesc).toContain("2026-01"); // gap month filled continuously
+    expect(range.yearsDesc).toEqual([2026, 2025]);
+    expect(range.dataMonthSet.has("2025-10")).toBe(true);
+    expect(range.dataMonthSet.has("2026-01")).toBe(false);
+
+    const clamped = buildContinuousMonthRange(["2005-01"], "2026-12", {
+      maxSpanMonths: 24,
+    });
+    expect(clamped.monthsDesc).toHaveLength(24);
+    expect(clamped.minMonth).toBe("2025-01");
+  });
+
+  it("formats Recent Transactions timestamps cleanly and sorts newest-first", () => {
+    expect(
+      formatRecentTransactionTimestamp(
+        {
+          txDate: "2026-12-08",
+          occurredAt: "2026-12-08T09:42:00Z",
+          source: "apple_pay_shortcut",
+        },
+        "2026-12-08",
+        { timeZone: "UTC" },
+      ),
+    ).toBe("Today, 09:42");
+
+    expect(
+      formatRecentTransactionTimestamp(
+        {
+          txDate: "2026-12-07",
+          occurredAt: "2026-12-07T08:15:00Z",
+          source: "manual",
+        },
+        "2026-12-08",
+        { timeZone: "UTC" },
+      ),
+    ).toBe("Yesterday, 08:15");
+
+    expect(
+      formatRecentTransactionTimestamp(
+        {
+          txDate: "2026-06-28",
+          occurredAt: "2026-06-28T10:22:00Z",
+          source: "manual",
+        },
+        "2026-12-08",
+        { timeZone: "UTC" },
+      ),
+    ).toBe("Jun 28, 10:22");
+
+    // Imported Google Sheets rows omit fake 00:00 times and include prior year.
+    expect(
+      formatRecentTransactionTimestamp(
+        {
+          txDate: "2025-11-14",
+          occurredAt: "2025-11-14T00:00:00Z",
+          source: "sheet_import",
+        },
+        "2026-12-08",
+        { timeZone: "UTC" },
+      ),
+    ).toBe("Nov 14, 2025");
+
+    const sorted = sortRecentTransactions([
+      makeTx({ id: "old", txDate: "2026-12-04", occurredAt: "2026-12-04T12:00:00Z" }),
+      makeTx({ id: "t1", txDate: "2026-12-08", occurredAt: "2026-12-08T08:15:00Z" }),
+      makeTx({ id: "t2", txDate: "2026-12-08", occurredAt: "2026-12-08T09:42:00Z" }),
+    ]);
+    expect(sorted.map((t) => t.id)).toEqual(["t2", "t1", "old"]);
   });
 });

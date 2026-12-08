@@ -243,6 +243,81 @@ export function groupTransactionsByDate(
     }));
 }
 
+const SHORT_MONTH_NAMES = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+] as const;
+
+/**
+ * Formats a clean fintech timestamp matching the Recent Transactions list design:
+ * e.g. `"Today, 09:42"`, `"Yesterday, 18:15"`, `"Jun 28, 10:22"`.
+ * Imported Google Sheets rows have calendar dates without tap times, so they
+ * render `"Today"`, `"Yesterday"`, `"Jun 28"`, or `"Jun 28, 2025"` without fake `"00:00"`.
+ */
+export function formatRecentTransactionTimestamp(
+  tx: Pick<BudgetTransaction, "txDate" | "occurredAt" | "source">,
+  todayIso: string,
+  options: { timeZone?: string } = {},
+): string {
+  let dayLabel: string;
+  if (tx.txDate === todayIso) {
+    dayLabel = "Today";
+  } else if (tx.txDate === shiftIsoDay(todayIso, -1)) {
+    dayLabel = "Yesterday";
+  } else if (isValidIsoDate(tx.txDate)) {
+    const [y, m, d] = tx.txDate.split("-").map(Number);
+    const mon = SHORT_MONTH_NAMES[(m ?? 1) - 1] ?? "";
+    const sameYear = todayIso.slice(0, 4) === tx.txDate.slice(0, 4);
+    dayLabel = sameYear ? `${mon} ${d}` : `${mon} ${d}, ${y}`;
+  } else {
+    dayLabel = tx.txDate;
+  }
+
+  if (tx.source === "sheet_import" || !tx.occurredAt) {
+    return dayLabel;
+  }
+
+  const parsedMs = Date.parse(tx.occurredAt);
+  if (!Number.isFinite(parsedMs)) {
+    return dayLabel;
+  }
+
+  const dt = new Date(parsedMs);
+  const hhmm = options.timeZone
+    ? new Intl.DateTimeFormat("en-GB", {
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: false,
+        timeZone: options.timeZone,
+      }).format(dt)
+    : `${String(dt.getHours()).padStart(2, "0")}:${String(dt.getMinutes()).padStart(2, "0")}`;
+
+  return `${dayLabel}, ${hhmm}`;
+}
+
+/** Sorts logged transactions newest-first by calendar date, then `occurredAt` / `createdAt`. */
+export function sortRecentTransactions(
+  items: ReadonlyArray<BudgetTransaction>,
+): BudgetTransaction[] {
+  return [...items].sort((a, b) => {
+    const dayCmp = b.txDate.localeCompare(a.txDate);
+    if (dayCmp !== 0) return dayCmp;
+    const occCmp = (b.occurredAt || "").localeCompare(a.occurredAt || "");
+    if (occCmp !== 0) return occCmp;
+    return (b.createdAt || "").localeCompare(a.createdAt || "");
+  });
+}
+
 /** Formats the target Google Sheet tab label for a member and `YYYY-MM` month key. */
 export function getMemberMonthTabLabel(
   sheetConfig: SheetConfig,
