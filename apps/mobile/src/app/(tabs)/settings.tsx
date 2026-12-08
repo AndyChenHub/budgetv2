@@ -74,7 +74,10 @@ export default function SettingsScreen() {
                         {m.displayName.slice(0, 1).toUpperCase()}
                       </Text>
                     </View>
-                    <Text style={styles.memberName}>{m.displayName}</Text>
+                    <Text style={styles.memberName}>
+                      {m.displayName}
+                      {m.sheetCode ? ` (${m.sheetCode})` : ""}
+                    </Text>
                   </View>
                   {selected ? (
                     <Ionicons
@@ -91,13 +94,22 @@ export default function SettingsScreen() {
 
         <View style={styles.card}>
           <Text style={styles.cardTitle}>Google Sheet Target</Text>
-          <Text style={styles.kv}>Tab: {cfg.tabName} (gid {cfg.sheetGid})</Text>
+          <Text style={styles.kv}>
+            Routing:{" "}
+            {cfg.tabRoutingMode === "monthly_member"
+              ? "Monthly per-member tab ({Mmm}{YY} AQ / AC, space-tolerant)"
+              : `Fixed tab · ${cfg.tabName} (gid ${cfg.sheetGid})`}
+          </Text>
           <Text style={styles.kv} numberOfLines={1}>
             ID: {cfg.spreadsheetId}
           </Text>
           <Text style={styles.kv}>
-            Columns: {cfg.columns.date}=Date · {cfg.columns.transaction}=Transaction ·{" "}
-            {cfg.columns.type}=Type · {cfg.columns.amount}=Amount
+            Columns: {cfg.columns.date}=DATE · {cfg.columns.transaction}=TRANSACTION ·{" "}
+            {cfg.columns.type}=CATEGORY · {cfg.columns.amount}=ACTUAL
+          </Text>
+          <Text style={styles.kv}>
+            Bounds: "{cfg.headerMarker}" → "{cfg.footerMarker}" ·{" "}
+            {cfg.autoInsertAboveTotal ? "auto-insert above Total" : "fixed rows"}
           </Text>
           <Text style={styles.kv}>
             Tracking: {cfg.trackingMode} · Delete: {cfg.deleteMode}
@@ -112,7 +124,15 @@ export default function SettingsScreen() {
                 before running live sync.
               </Text>
             </View>
-          ) : null}
+          ) : (
+            <View style={styles.okBox}>
+              <Ionicons name="checkmark-circle-outline" size={16} color={COLORS.success} />
+              <Text style={styles.okText}>
+                Verified workbook layout active (header marker "{cfg.headerMarker}"
+                required before every write).
+              </Text>
+            </View>
+          )}
         </View>
 
         <View style={styles.card}>
@@ -235,6 +255,16 @@ const styles = StyleSheet.create({
     marginTop: SPACING.xs,
   },
   warnText: { flex: 1, fontSize: 12, color: COLORS.warning, lineHeight: 17 },
+  okBox: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: SPACING.sm,
+    backgroundColor: COLORS.successSoft,
+    padding: SPACING.md,
+    borderRadius: RADIUS.md,
+    marginTop: SPACING.xs,
+  },
+  okText: { flex: 1, fontSize: 12, color: COLORS.success, lineHeight: 17 },
   actionBtn: {
     backgroundColor: COLORS.primary,
     borderRadius: RADIUS.md,

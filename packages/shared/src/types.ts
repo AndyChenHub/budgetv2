@@ -19,6 +19,10 @@ export interface Member {
   householdId: string;
   authUserId: string | null;
   displayName: string;
+  /** Short suffix used to route monthly Google Sheet tabs (e.g. "AQ", "AC"). */
+  sheetCode: string;
+  /** Monthly category budget caps in integer cents (e.g. { GROCERIES: 40000 }). */
+  categoryBudgets: Record<string, number>;
   avatarColor: string;
   isActive: boolean;
   createdAt: string;

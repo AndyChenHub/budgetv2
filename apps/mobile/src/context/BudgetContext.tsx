@@ -63,6 +63,11 @@ interface BudgetContextValue {
   dismissInbox: (tx: BudgetTransaction) => Promise<void>;
   editLogged: (tx: BudgetTransaction, values: SaveValues) => Promise<void>;
   deleteTransaction: (tx: BudgetTransaction) => Promise<void>;
+  setCategoryBudget: (
+    memberId: string,
+    categoryType: string,
+    budgetCents: number,
+  ) => Promise<void>;
   retrySync: (transactionId: string) => Promise<void>;
   simulateApplePayTap: (() => Promise<void>) | null;
 }
@@ -347,6 +352,20 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
     [runResilientMutation],
   );
 
+  const setCategoryBudget = useCallback(
+    async (memberId: string, categoryType: string, budgetCents: number) => {
+      const updated = await repo.setCategoryBudget({
+        memberId,
+        categoryType,
+        budgetCents,
+      });
+      setMembers((prev) =>
+        prev.map((m) => (m.id === updated.id ? updated : m)),
+      );
+    },
+    [repo],
+  );
+
   const retrySync = useCallback(
     async (transactionId: string) => {
       await repo.retrySync(transactionId);
@@ -401,6 +420,7 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
       dismissInbox,
       editLogged,
       deleteTransaction,
+      setCategoryBudget,
       retrySync,
       simulateApplePayTap,
     }),
@@ -425,6 +445,7 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
       dismissInbox,
       editLogged,
       deleteTransaction,
+      setCategoryBudget,
       retrySync,
       simulateApplePayTap,
     ],

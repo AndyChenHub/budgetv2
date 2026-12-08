@@ -14,14 +14,39 @@ const UUID_PATTERN =
 const SHEETS_EPOCH_UTC_MS = Date.UTC(1899, 11, 30);
 const MS_PER_DAY = 86_400_000;
 
+const SHORT_MONTHS = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+] as const;
+
 export const SHEET_METADATA_TX_KEY = "t";
 export const DEVELOPER_METADATA_SAFE_ROW_WARN = 3500;
 
+export interface SheetTabDescriptor {
+  sheetId: number;
+  title: string;
+  rowCount: number;
+}
+
 export interface SheetConfig {
   spreadsheetId: string;
+  tabRoutingMode: "monthly_member" | "fixed";
   sheetGid: number;
   tabName: string;
   headerRowCount: number;
+  headerMarker: string;
+  footerMarker: string;
+  autoInsertAboveTotal: boolean;
   columns: {
     date: string;
     transaction: string;
@@ -36,21 +61,58 @@ export interface SheetConfig {
   verifiedLayout: boolean;
 }
 
-export function parseCurrencyToCents(input: string | number): number {
+export interface BoundedTableOptions {
+  headerMarker?: string;
+  footerMarker?: string;
+  dateColOffset?: number;
+  dataColOffsets?: ReadonlyArray<number>;
+  fallbackHeaderRowCount?: number;
+  autoInsertAboveTotal?: boolean;
+}
+
+export interface BoundedTableSlot {
+  headerRowIndex: number;
+  totalRowIndex: number | null;
+  targetRowIndex: number;
+  insertRowAt: number | null;
+}
+
+export function parseCurrencyToCents(
+  input: string | number,
+  options: { allowNegative?: boolean } = {},
+): number {
+  const allowNegative = options.allowNegative === true;
+  let isNegative = false;
   let normalized: string;
+
   if (typeof input === "number") {
-    if (!Number.isFinite(input) || input <= 0) {
-      throw new Error("Amount must be a finite positive number");
+    if (!Number.isFinite(input) || input === 0) {
+      throw new Error("Amount must be a finite non-zero number");
     }
-    normalized = String(input);
+    if (input < 0) {
+      if (!allowNegative) throw new Error("Amount must be a finite positive number");
+      isNegative = true;
+      normalized = String(Math.abs(input));
+    } else {
+      normalized = String(input);
+    }
   } else if (typeof input === "string") {
-    const trimmed = input.trim();
-    if (trimmed.length === 0) throw new Error("Amount cannot be empty");
-    if (trimmed.includes("-")) throw new Error("Amount must be positive");
-    normalized = trimmed
-      .replace(/^(?:[A-Za-z]{1,3}\s*)?[$£€¥]?\s*/, "")
-      .replace(/,/g, "")
-      .trim();
+    let working = input.trim();
+    if (working.length === 0) throw new Error("Amount cannot be empty");
+    if (working.startsWith("-")) {
+      if (!allowNegative) throw new Error("Amount must be positive");
+      isNegative = true;
+      working = working.slice(1).trim();
+    }
+    working = working.replace(/^(?:[A-Za-z]{1,3}\s*)?[$£€¥]?\s*/, "").trim();
+    if (working.startsWith("-")) {
+      if (isNegative) throw new Error("Invalid currency amount");
+      if (!allowNegative) throw new Error("Amount must be positive");
+      isNegative = true;
+      working = working.slice(1).trim();
+    }
+    if (working.includes("-")) throw new Error("Invalid currency amount");
+    normalized = working.replace(/,/g, "").trim();
   } else {
     throw new Error("Unsupported amount type");
   }
@@ -60,11 +122,11 @@ export function parseCurrencyToCents(input: string | number): number {
 
   const whole = Number(match[1] ?? "0");
   const frac = Number((match[2] ?? "").padEnd(2, "0"));
-  const cents = whole * 100 + frac;
-  if (!Number.isSafeInteger(cents) || cents <= 0 || cents > MAX_AMOUNT_CENTS) {
+  const absCents = whole * 100 + frac;
+  if (!Number.isSafeInteger(absCents) || absCents <= 0 || absCents > MAX_AMOUNT_CENTS) {
     throw new Error("Amount out of supported range");
   }
-  return cents;
+  return isNegative ? -absCents : absCents;
 }
 
 export function centsToDecimalNumber(
@@ -115,10 +177,34 @@ export function parseSheetConfig(raw: unknown): SheetConfig {
     throw new Error("sheet_config.sheetGid must be a non-negative integer");
   }
 
-  const rawHeader = obj.headerRowCount === undefined ? 1 : Number(obj.headerRowCount);
-  if (!Number.isSafeInteger(rawHeader) || rawHeader < 0 || rawHeader > 50) {
-    throw new Error("sheet_config.headerRowCount must be 0..50");
+  const tabRoutingMode: "monthly_member" | "fixed" =
+    obj.tabRoutingMode === "fixed" ? "fixed" : "monthly_member";
+
+  const defaultHeaderCount = tabRoutingMode === "monthly_member" ? 37 : 1;
+  const rawHeader =
+    obj.headerRowCount === undefined
+      ? defaultHeaderCount
+      : Number(obj.headerRowCount);
+  if (!Number.isSafeInteger(rawHeader) || rawHeader < 0 || rawHeader > 200) {
+    throw new Error("sheet_config.headerRowCount must be 0..200");
   }
+
+  const headerMarker =
+    typeof obj.headerMarker === "string"
+      ? obj.headerMarker.trim().slice(0, 40)
+      : tabRoutingMode === "monthly_member"
+        ? "DATE"
+        : "";
+  const footerMarker =
+    typeof obj.footerMarker === "string"
+      ? obj.footerMarker.trim().slice(0, 40)
+      : tabRoutingMode === "monthly_member"
+        ? "Total"
+        : "";
+  const autoInsertAboveTotal =
+    typeof obj.autoInsertAboveTotal === "boolean"
+      ? obj.autoInsertAboveTotal
+      : true;
 
   const colsRaw = obj.columns;
   if (!colsRaw || typeof colsRaw !== "object" || Array.isArray(colsRaw)) {
@@ -160,9 +246,13 @@ export function parseSheetConfig(raw: unknown): SheetConfig {
 
   return {
     spreadsheetId,
+    tabRoutingMode,
     sheetGid,
     tabName,
     headerRowCount: rawHeader,
+    headerMarker,
+    footerMarker,
+    autoInsertAboveTotal,
     columns,
     dateMode: obj.dateMode === "iso_string" ? "iso_string" : "serial",
     amountSign: obj.amountSign === "negative" ? "negative" : "positive",
@@ -262,6 +352,113 @@ export function encodeSyncTag(seq: number): string {
 
 export function quoteSheetTabName(tabName: string): string {
   return `'${tabName.replace(/'/g, "''")}'`;
+}
+
+export function normalizeTabTitle(title: string): string {
+  return title.replace(/\s+/g, "").toLowerCase();
+}
+
+export function formatCanonicalMonthTab(
+  txDate: string,
+  memberSheetCode: string,
+): string {
+  if (!isValidIsoDate(txDate)) {
+    throw new Error(`Invalid ISO calendar date: "${txDate}"`);
+  }
+  const code = memberSheetCode.trim();
+  if (code.length === 0) {
+    throw new Error("memberSheetCode is required for monthly tab routing");
+  }
+  const match = ISO_DATE_PATTERN.exec(txDate)!;
+  const yy = match[1]!.slice(-2);
+  const monthIdx = Number(match[2]) - 1;
+  return `${SHORT_MONTHS[monthIdx]!}${yy} ${code}`;
+}
+
+export function resolveMonthlySheetTab(
+  tabs: ReadonlyArray<SheetTabDescriptor>,
+  txDate: string,
+  memberSheetCode: string,
+): SheetTabDescriptor | null {
+  const canonical = formatCanonicalMonthTab(txDate, memberSheetCode);
+  const targetNorm = normalizeTabTitle(canonical);
+  return tabs.find((t) => normalizeTabTitle(t.title) === targetNorm) ?? null;
+}
+
+export function locateBoundedTableSlot(
+  rows: ReadonlyArray<ReadonlyArray<unknown>>,
+  options: BoundedTableOptions = {},
+): BoundedTableSlot {
+  const dateOffset = options.dateColOffset ?? 0;
+  const headerMarker = options.headerMarker?.trim().toLowerCase() ?? "";
+  const footerMarker = options.footerMarker?.trim().toLowerCase() ?? "";
+  const autoInsert = options.autoInsertAboveTotal !== false;
+
+  let headerRowIndex = (options.fallbackHeaderRowCount ?? 1) - 1;
+  if (headerMarker.length > 0) {
+    let foundHeader = -1;
+    for (let i = 0; i < rows.length; i += 1) {
+      const cell = String(rows[i]?.[dateOffset] ?? "").trim().toLowerCase();
+      if (cell === headerMarker) {
+        foundHeader = i;
+        break;
+      }
+    }
+    if (foundHeader === -1) {
+      throw new Error(
+        `Header marker "${options.headerMarker}" not found in mapped Date column`,
+      );
+    }
+    headerRowIndex = foundHeader;
+  }
+
+  let totalRowIndex: number | null = null;
+  if (footerMarker.length > 0) {
+    for (let i = headerRowIndex + 1; i < rows.length; i += 1) {
+      const cell = String(rows[i]?.[dateOffset] ?? "").trim().toLowerCase();
+      if (cell === footerMarker) {
+        totalRowIndex = i;
+        break;
+      }
+    }
+  }
+
+  const scanEnd = totalRowIndex !== null ? totalRowIndex : rows.length;
+  let lastOccupied = headerRowIndex;
+  for (let i = headerRowIndex + 1; i < scanEnd; i += 1) {
+    const row = rows[i] ?? [];
+    const cells = options.dataColOffsets
+      ? options.dataColOffsets.map((offset) => row[offset])
+      : row;
+    const hasValue = cells.some(
+      (cell) => cell !== undefined && cell !== null && String(cell).trim() !== "",
+    );
+    if (hasValue) {
+      lastOccupied = i;
+    }
+  }
+
+  const targetRowIndex = lastOccupied + 1;
+  let insertRowAt: number | null = null;
+
+  if (totalRowIndex !== null) {
+    if (targetRowIndex >= totalRowIndex) {
+      if (!autoInsert) {
+        throw new Error(
+          `Transaction table above "${options.footerMarker}" row is full`,
+        );
+      }
+      insertRowAt = totalRowIndex;
+    } else if (
+      autoInsert &&
+      targetRowIndex === totalRowIndex - 1 &&
+      totalRowIndex - headerRowIndex >= 3
+    ) {
+      insertRowAt = targetRowIndex;
+    }
+  }
+
+  return { headerRowIndex, totalRowIndex, targetRowIndex, insertRowAt };
 }
 
 export function normalizeMerchant(value: string): string {

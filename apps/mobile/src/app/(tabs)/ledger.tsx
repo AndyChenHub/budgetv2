@@ -184,6 +184,7 @@ export default function LedgerScreen() {
         }
         renderItem={({ item }) => {
           const payer = memberMap.get(item.memberId);
+          const isRefund = item.amountCents < 0;
           return (
             <Pressable
               onPress={() => {
@@ -206,14 +207,17 @@ export default function LedgerScreen() {
                     {item.description}
                   </Text>
                 </View>
-                <Text style={styles.amount}>
+                <Text
+                  style={[styles.amount, isRefund && styles.amountRefund]}
+                >
                   {formatCents(item.amountCents, household.currencyCode)}
                 </Text>
               </View>
 
               <View style={styles.rowBottom}>
                 <Text style={styles.meta} numberOfLines={1}>
-                  {item.txDate} · {item.categoryType ?? "Other"} ·{" "}
+                  {item.txDate} · {item.categoryType ?? "UNCATEGORISED"}
+                  {isRefund ? " · Refund" : ""} ·{" "}
                   {payer?.displayName ?? "Member"}
                 </Text>
                 <SyncBadge
@@ -352,6 +356,9 @@ const styles = StyleSheet.create({
     fontWeight: "800",
     color: COLORS.ink,
     fontVariant: ["tabular-nums"],
+  },
+  amountRefund: {
+    color: COLORS.success,
   },
   rowBottom: {
     flexDirection: "row",

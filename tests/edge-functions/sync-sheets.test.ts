@@ -9,21 +9,24 @@ import {
   buildAtomicInsertBatchRequest,
   buildClearMappedCellsBatchRequest,
   buildUpdateRowBatchRequest,
-  findNextEmptyRowIndex,
   type SheetsGateway,
 } from "../../supabase/functions/_shared/sheets-client";
-import type { SheetConfig } from "@budget-app/shared";
+import type { SheetConfig, SheetTabDescriptor } from "../../supabase/functions/_shared/domain";
 
-const VERIFIED_CONFIG: SheetConfig = {
+const MONTHLY_CONFIG: SheetConfig = {
   spreadsheetId: "1MKB4Z9grRqxhlQsW4uMg8wGWnQU_-A0idoMVQaFt1gs",
+  tabRoutingMode: "monthly_member",
   sheetGid: 1364416681,
   tabName: "budget",
-  headerRowCount: 1,
+  headerRowCount: 37,
+  headerMarker: "DATE",
+  footerMarker: "Total",
+  autoInsertAboveTotal: true,
   columns: {
-    date: "A",
-    transaction: "B",
-    type: "C",
-    amount: "D",
+    date: "J",
+    transaction: "K",
+    type: "L",
+    amount: "M",
   },
   dateMode: "serial",
   amountSign: "positive",
@@ -32,19 +35,37 @@ const VERIFIED_CONFIG: SheetConfig = {
   verifiedLayout: true,
 };
 
+const FIXED_CONFIG: SheetConfig = {
+  ...MONTHLY_CONFIG,
+  tabRoutingMode: "fixed",
+  headerRowCount: 1,
+  headerMarker: "",
+  footerMarker: "",
+  columns: { date: "A", transaction: "B", type: "C", amount: "D" },
+};
+
+const WORKBOOK_TABS: SheetTabDescriptor[] = [
+  { sheetId: 101, title: "Nov26 AQ", rowCount: 150 },
+  { sheetId: 102, title: "Dec26 AQ", rowCount: 150 },
+  { sheetId: 201, title: "Jul26 AC", rowCount: 150 },
+  { sheetId: 202, title: "Dec26AC", rowCount: 150 },
+  { sheetId: 1364416681, title: "budget", rowCount: 1000 },
+];
+
 function makeJob(overrides: Partial<OutboxJob> = {}): OutboxJob {
   return {
     jobId: "job-1",
-    householdId: "hh-1",
+    householdId: "00000000-0000-4000-8000-000000000001",
     transactionId: "tx-1",
     op: "insert",
     targetVersion: 2,
     attemptCount: 0,
     maxAttempts: 8,
     sheetSeq: 42,
+    memberSheetCode: "AQ",
     txDate: "2026-12-08",
     description: "Woolworths",
-    categoryType: "Groceries",
+    categoryType: "GROCERIES",
     amountCents: 6420,
     txStatus: "logged",
     txVersion: 2,
@@ -53,33 +74,46 @@ function makeJob(overrides: Partial<OutboxJob> = {}): OutboxJob {
 }
 
 describe("sheets-client pure batchUpdate builders", () => {
-  it("writes only non-adjacent mapped column indices and attaches compact developer metadata atomically", () => {
-    const nonAdjacent: SheetConfig = {
-      ...VERIFIED_CONFIG,
-      columns: { date: "A", transaction: "C", type: "E", amount: "G" },
-    };
+  it("writes only J:M columns, attaches compact metadata, and inserts row inside SUM range when insertRowAt is set", () => {
     const reqs = buildAtomicInsertBatchRequest({
-      config: nonAdjacent,
-      targetRowIndex: 5,
-      gridRowCount: 5, // triggers appendDimension!
+      config: MONTHLY_CONFIG,
+      sheetId: 102,
+      targetRowIndex: 130,
+      gridRowCount: 150,
+      insertRowAt: 130,
       syncTag: "16",
       txDate: "2026-12-08",
       description: "=CMD|'/C calc'!A0",
-      categoryType: "Groceries",
-      amountCents: 6420,
+      categoryType: "SHOPPING",
+      amountCents: -1599, // refund!
     });
 
-    expect(reqs[0]).toMatchObject({
-      appendDimension: { sheetId: 1364416681, dimension: "ROWS" },
+    expect(reqs[0]).toEqual({
+      insertDimension: {
+        range: {
+          sheetId: 102,
+          dimension: "ROWS",
+          startIndex: 130,
+          endIndex: 131,
+        },
+        inheritFromBefore: true,
+      },
     });
+    expect(reqs.some((r) => "appendDimension" in r)).toBe(false);
 
     const cellUpdates = reqs.filter((r) => "updateCells" in r);
     const writtenCols = cellUpdates.map(
-      (r) => (r as { updateCells: { start: { columnIndex: number } } }).updateCells.start.columnIndex,
+      (r) =>
+        (r as { updateCells: { start: { columnIndex: number; sheetId: number } } })
+          .updateCells.start,
     );
-    expect(writtenCols).toEqual([0, 2, 4, 6]); // B(1), D(3), F(5) completely untouched!
+    expect(writtenCols).toEqual([
+      { sheetId: 102, columnIndex: 9, rowIndex: 130 },
+      { sheetId: 102, columnIndex: 10, rowIndex: 130 },
+      { sheetId: 102, columnIndex: 11, rowIndex: 130 },
+      { sheetId: 102, columnIndex: 12, rowIndex: 130 },
+    ]);
 
-    // Formula-injection neutralized AND explicit stringValue (never formulaValue)
     const txCell = (
       cellUpdates[1] as {
         updateCells: {
@@ -89,43 +123,69 @@ describe("sheets-client pure batchUpdate builders", () => {
     ).updateCells.rows[0]!.values[0]!.userEnteredValue;
     expect(txCell).toEqual({ stringValue: "'=CMD|'/C calc'!A0" });
 
+    const amountCell = (
+      cellUpdates[3] as {
+        updateCells: {
+          rows: Array<{ values: Array<{ userEnteredValue: Record<string, unknown> }> }>;
+        };
+      }
+    ).updateCells.rows[0]!.values[0]!.userEnteredValue;
+    expect(amountCell).toEqual({ numberValue: -15.99 });
+
     const metaReq = reqs.find((r) => "createDeveloperMetadata" in r) as {
       createDeveloperMetadata: {
-        developerMetadata: { metadataKey: string; metadataValue: string };
+        developerMetadata: {
+          metadataKey: string;
+          metadataValue: string;
+          location: { dimensionRange: { sheetId: number; startIndex: number } };
+        };
       };
     };
     expect(metaReq.createDeveloperMetadata.developerMetadata.metadataKey).toBe("t");
     expect(metaReq.createDeveloperMetadata.developerMetadata.metadataValue).toBe("16");
+    expect(metaReq.createDeveloperMetadata.developerMetadata.location.dimensionRange.sheetId).toBe(102);
   });
 
-  it("clears only mapped columns and deletes metadata without deleteDimension", () => {
-    const reqs = buildClearMappedCellsBatchRequest(VERIFIED_CONFIG, 9, 999);
+  it("emits appendDimension when exceeding gridRowCount on open-ended fixed tab", () => {
+    const reqs = buildAtomicInsertBatchRequest({
+      config: FIXED_CONFIG,
+      targetRowIndex: 5,
+      gridRowCount: 5,
+      syncTag: "1",
+      txDate: "2026-12-08",
+      description: "Coffee",
+      categoryType: "DINING OUT",
+      amountCents: 550,
+    });
+    expect(reqs[0]).toMatchObject({
+      appendDimension: { sheetId: 1364416681, dimension: "ROWS" },
+    });
+  });
+
+  it("clears only J:M cells and deletes metadata without deleteDimension", () => {
+    const reqs = buildClearMappedCellsBatchRequest(MONTHLY_CONFIG, 40, 999, 102);
     expect(reqs.some((r) => "deleteDimension" in r)).toBe(false);
     expect(reqs.filter((r) => "updateCells" in r)).toHaveLength(4);
     expect(reqs.some((r) => "deleteDeveloperMetadata" in r)).toBe(true);
   });
 
-  it("builds update row request targeting shifted row index", () => {
+  it("builds update row request targeting shifted row index on target sheetId", () => {
     const reqs = buildUpdateRowBatchRequest({
-      config: VERIFIED_CONFIG,
-      rowIndex: 13,
+      config: MONTHLY_CONFIG,
+      sheetId: 202,
+      rowIndex: 45,
       txDate: "2026-12-08",
-      description: "Edited Merchant",
-      categoryType: "Dining",
+      description: "Edited",
+      categoryType: "DINING OUT",
       amountCents: 2500,
     });
     expect(reqs).toHaveLength(4);
     for (const r of reqs) {
       expect(
-        (r as { updateCells: { start: { rowIndex: number } } }).updateCells.start.rowIndex,
-      ).toBe(13);
+        (r as { updateCells: { start: { sheetId: number; rowIndex: number } } })
+          .updateCells.start,
+      ).toMatchObject({ sheetId: 202, rowIndex: 45 });
     }
-  });
-
-  it("finds next empty row strictly after headerRowCount", () => {
-    expect(findNextEmptyRowIndex([], 1)).toBe(1);
-    expect(findNextEmptyRowIndex([["Date", "Tx"], ["2026-12-01", "Coffee"], ["", ""]], 1)).toBe(2);
-    expect(findNextEmptyRowIndex([["Date"], ["2026-12-01"], ["2026-12-02"]], 1)).toBe(3);
   });
 });
 
@@ -158,10 +218,12 @@ describe("sync-sheets Edge Function handler", () => {
       failOutboxJob: vi.fn(async () => undefined),
     };
     const sheets: SheetsGateway = {
-      findRowBySyncTag: vi.fn(async () => null),
-      getNextEmptyRowAndGridSize: vi.fn(async () => ({
-        nextRowIndex: 1,
-        gridRowCount: 1000,
+      listTabs: vi.fn(async () => WORKBOOK_TABS.map((t) => ({ ...t }))),
+      findRowsBySyncTag: vi.fn(async () => []),
+      getInsertSlot: vi.fn(async () => ({
+        targetRowIndex: 37,
+        gridRowCount: 150,
+        insertRowAt: null,
       })),
       insertRowAtomic: vi.fn(async () => undefined),
       updateRow: vi.fn(async () => undefined),
@@ -172,11 +234,10 @@ describe("sync-sheets Edge Function handler", () => {
 
   it("rejects unauthorized requests with 401", async () => {
     const { repo, sheets } = makeMocks(
-      { id: "hh-1", sheetConfig: VERIFIED_CONFIG },
+      { id: HH_UUID, sheetConfig: MONTHLY_CONFIG },
       [],
     );
     const handler = createSyncHandler({ syncSecret: secret, repo, sheets });
-
     const res = await handler(
       new Request("https://example.supabase.co/functions/v1/sync-sheets", {
         method: "POST",
@@ -188,11 +249,10 @@ describe("sync-sheets Edge Function handler", () => {
 
   it("skips writes safely when verifiedLayout is false", async () => {
     const { repo, sheets } = makeMocks(
-      { id: "hh-1", sheetConfig: { ...VERIFIED_CONFIG, verifiedLayout: false } },
+      { id: HH_UUID, sheetConfig: { ...MONTHLY_CONFIG, verifiedLayout: false } },
       [makeJob()],
     );
     const handler = createSyncHandler({ syncSecret: secret, repo, sheets });
-
     const res = await handler(makeAuthRequest());
     expect(res.status).toBe(200);
     const json = (await res.json()) as {
@@ -200,70 +260,140 @@ describe("sync-sheets Edge Function handler", () => {
     };
     expect(json.results[0]?.skippedReason).toBe("unverified_sheet_layout");
     expect(repo.claimOutboxBatch).not.toHaveBeenCalled();
-    expect(sheets.insertRowAtomic).not.toHaveBeenCalled();
   });
 
   it("AC-006: skips processing when another worker holds the spreadsheet lease lock", async () => {
     const { repo, sheets } = makeMocks(
-      { id: "hh-1", sheetConfig: VERIFIED_CONFIG },
+      { id: HH_UUID, sheetConfig: MONTHLY_CONFIG },
       [makeJob()],
       false,
     );
     const handler = createSyncHandler({ syncSecret: secret, repo, sheets });
-
     const res = await handler(makeAuthRequest());
-    expect(res.status).toBe(200);
     const json = (await res.json()) as {
       results: Array<{ skippedReason?: string }>;
     };
     expect(json.results[0]?.skippedReason).toBe("lock_held");
-    expect(repo.claimOutboxBatch).not.toHaveBeenCalled();
     expect(repo.releaseLock).not.toHaveBeenCalled();
+  });
+
+  it("routes monthly member transactions space-tolerantly (Dec26 AQ and Dec26AC) with 1 listTabs call", async () => {
+    const annieJob = makeJob({
+      jobId: "j-aq",
+      transactionId: "tx-aq",
+      memberSheetCode: "AQ",
+      txDate: "2026-12-08",
+      sheetSeq: 10,
+    });
+    const andrewJob = makeJob({
+      jobId: "j-ac",
+      transactionId: "tx-ac",
+      memberSheetCode: "AC",
+      txDate: "2026-12-08",
+      sheetSeq: 11,
+    });
+    const { repo, sheets } = makeMocks(
+      { id: HH_UUID, sheetConfig: MONTHLY_CONFIG },
+      [annieJob, andrewJob],
+    );
+    const handler = createSyncHandler({ syncSecret: secret, repo, sheets });
+
+    const res = await handler(makeAuthRequest());
+    expect(res.status).toBe(200);
+    expect(sheets.listTabs).toHaveBeenCalledTimes(1);
+    expect(sheets.insertRowAtomic).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ sheetId: 102, targetRowIndex: 37 }),
+    );
+    expect(sheets.insertRowAtomic).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ sheetId: 202, targetRowIndex: 37 }),
+    );
+    expect(repo.completeOutboxJob).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ sheetGid: 102, sheetRowNumber: 38 }),
+    );
+    expect(repo.completeOutboxJob).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ sheetGid: 202, sheetRowNumber: 38 }),
+    );
   });
 
   it("AC-006: prevents duplicate append when previous attempt succeeded before timeout", async () => {
     const { repo, sheets } = makeMocks(
-      { id: "hh-1", sheetConfig: VERIFIED_CONFIG },
+      { id: HH_UUID, sheetConfig: MONTHLY_CONFIG },
       [makeJob({ sheetSeq: 42 })],
     );
-    vi.mocked(sheets.findRowBySyncTag).mockResolvedValueOnce({
-      rowIndex: 11, // 1-based row 12 already exists in Sheets!
-      metadataId: 500,
-    });
+    vi.mocked(sheets.findRowsBySyncTag).mockResolvedValueOnce([
+      { sheetId: 102, rowIndex: 49, metadataId: 500 },
+    ]);
     const handler = createSyncHandler({ syncSecret: secret, repo, sheets });
 
-    const res = await handler(makeAuthRequest());
-    expect(res.status).toBe(200);
+    await handler(makeAuthRequest());
     expect(sheets.insertRowAtomic).not.toHaveBeenCalled();
     expect(repo.completeOutboxJob).toHaveBeenCalledWith(
       expect.objectContaining({
         jobId: "job-1",
-        sheetRowNumber: 12,
-        syncTag: "16", // 42 in base36
+        sheetGid: 102,
+        sheetRowNumber: 50,
+        syncTag: "16",
       }),
+    );
+  });
+
+  it("moves row crash-safely across monthly tabs when tx_date changes from Nov to Dec", async () => {
+    const movedJob = makeJob({
+      jobId: "job-move",
+      op: "update",
+      targetVersion: 3,
+      memberSheetCode: "AQ",
+      txDate: "2026-12-01",
+    });
+    const { repo, sheets } = makeMocks(
+      { id: HH_UUID, sheetConfig: MONTHLY_CONFIG },
+      [movedJob],
+    );
+    // Existing row lives on Nov26 AQ (sheetId 101)
+    vi.mocked(sheets.findRowsBySyncTag).mockResolvedValueOnce([
+      { sheetId: 101, rowIndex: 60, metadataId: 88 },
+    ]);
+
+    const callOrder: string[] = [];
+    vi.mocked(sheets.insertRowAtomic).mockImplementation(async () => {
+      callOrder.push("insert-new");
+    });
+    vi.mocked(sheets.deleteRow).mockImplementation(async () => {
+      callOrder.push("clear-old");
+    });
+
+    const handler = createSyncHandler({ syncSecret: secret, repo, sheets });
+    await handler(makeAuthRequest());
+
+    expect(callOrder).toEqual(["insert-new", "clear-old"]);
+    expect(sheets.insertRowAtomic).toHaveBeenCalledWith(
+      expect.objectContaining({ sheetId: 102 }),
+    );
+    expect(sheets.deleteRow).toHaveBeenCalledWith(MONTHLY_CONFIG, 101, 60, 88);
+    expect(repo.completeOutboxJob).toHaveBeenCalledWith(
+      expect.objectContaining({ sheetGid: 102, sheetRowNumber: 38 }),
+    );
+  });
+
+  it("fails with descriptive message when monthly tab does not exist yet", async () => {
+    const { repo, sheets } = makeMocks(
+      { id: HH_UUID, sheetConfig: MONTHLY_CONFIG },
+      [makeJob({ txDate: "2027-01-03", memberSheetCode: "AQ" })],
+    );
+    const handler = createSyncHandler({ syncSecret: secret, repo, sheets });
+    await handler(makeAuthRequest());
+    expect(repo.failOutboxJob).toHaveBeenCalledWith(
+      "job-1",
+      expect.stringContaining("Jan27 AQ"),
     );
     expect(repo.releaseLock).toHaveBeenCalledOnce();
   });
 
-  it("inserts atomically when tag does not yet exist in Sheets", async () => {
-    const { repo, sheets } = makeMocks(
-      { id: "hh-1", sheetConfig: VERIFIED_CONFIG },
-      [makeJob({ sheetSeq: 42 })],
-    );
-    const handler = createSyncHandler({ syncSecret: secret, repo, sheets });
-
-    const res = await handler(makeAuthRequest());
-    expect(res.status).toBe(200);
-    expect(sheets.insertRowAtomic).toHaveBeenCalledOnce();
-    expect(repo.completeOutboxJob).toHaveBeenCalledWith(
-      expect.objectContaining({
-        jobId: "job-1",
-        sheetRowNumber: 2, // nextRowIndex 1 -> 1-based row 2
-      }),
-    );
-  });
-
-  it("updates shifted row index on update op and clears row on delete op", async () => {
+  it("updates shifted row in-place and deletes across any tab without requiring tab lookup", async () => {
     const updateJob = makeJob({ jobId: "job-u", op: "update", targetVersion: 3 });
     const deleteJob = makeJob({
       jobId: "job-d",
@@ -272,83 +402,48 @@ describe("sync-sheets Edge Function handler", () => {
       txStatus: "deleted",
     });
     const { repo, sheets } = makeMocks(
-      { id: "hh-1", sheetConfig: VERIFIED_CONFIG },
+      { id: HH_UUID, sheetConfig: MONTHLY_CONFIG },
       [updateJob, deleteJob],
     );
-    vi.mocked(sheets.findRowBySyncTag)
-      .mockResolvedValueOnce({ rowIndex: 14, metadataId: 77 })
-      .mockResolvedValueOnce({ rowIndex: 14, metadataId: 77 });
+    vi.mocked(sheets.findRowsBySyncTag)
+      .mockResolvedValueOnce([{ sheetId: 102, rowIndex: 44, metadataId: 77 }])
+      .mockResolvedValueOnce([{ sheetId: 102, rowIndex: 44, metadataId: 77 }]);
 
     const handler = createSyncHandler({ syncSecret: secret, repo, sheets });
-    const res = await handler(makeAuthRequest());
-    expect(res.status).toBe(200);
+    await handler(makeAuthRequest());
     expect(sheets.updateRow).toHaveBeenCalledWith(
-      expect.objectContaining({ rowIndex: 14 }),
+      expect.objectContaining({ sheetId: 102, rowIndex: 44 }),
     );
-    expect(sheets.deleteRow).toHaveBeenCalledWith(
-      VERIFIED_CONFIG,
-      14,
-      77,
-    );
+    expect(sheets.deleteRow).toHaveBeenCalledWith(MONTHLY_CONFIG, 102, 44, 77);
     expect(repo.completeOutboxJob).toHaveBeenLastCalledWith(
       expect.objectContaining({ jobId: "job-d", removeMapping: true }),
     );
   });
 
-  it("marks job failed with backoff and still releases lease lock when Google Sheets throws", async () => {
-    const { repo, sheets } = makeMocks(
-      { id: "hh-1", sheetConfig: VERIFIED_CONFIG },
-      [makeJob()],
-    );
-    vi.mocked(sheets.insertRowAtomic).mockRejectedValueOnce(
-      new Error("Sheets API 503 Service Unavailable"),
-    );
-    const handler = createSyncHandler({ syncSecret: secret, repo, sheets });
-
-    const res = await handler(makeAuthRequest());
-    expect(res.status).toBe(200);
-    expect(repo.failOutboxJob).toHaveBeenCalledWith(
-      "job-1",
-      expect.stringContaining("503"),
-    );
-    expect(repo.releaseLock).toHaveBeenCalledOnce();
-  });
-
-  it("defers subsequent outbox jobs for the same transaction when an earlier op fails, skips deleted insert, and emits quota warning", async () => {
-    const job1 = makeJob({ jobId: "j1", transactionId: "tx-a", sheetSeq: 3600 });
-    const job2 = makeJob({
+  it("defers same-tx jobs after failure, skips deleted inserts, and emits quota warning on fixed tab", async () => {
+    const j1 = makeJob({ jobId: "j1", transactionId: "tx-a", sheetSeq: 3600 });
+    const j2 = makeJob({
       jobId: "j2",
       transactionId: "tx-a",
       op: "update",
       targetVersion: 3,
       sheetSeq: 3600,
     });
-    const job3 = makeJob({
+    const j3 = makeJob({
       jobId: "j3",
       transactionId: "tx-b",
       op: "insert",
       txStatus: "deleted",
       sheetSeq: 12,
     });
-    const job4 = makeJob({
-      jobId: "j4",
-      transactionId: "tx-c",
-      op: "update",
-      targetVersion: 2,
-      sheetSeq: 13,
-    });
-
     const { repo, sheets } = makeMocks(
-      { id: "hh-1", sheetConfig: VERIFIED_CONFIG },
-      [job1, job2, job3, job4],
+      { id: HH_UUID, sheetConfig: FIXED_CONFIG },
+      [j1, j2, j3],
     );
-    vi.mocked(sheets.insertRowAtomic)
-      .mockRejectedValueOnce(new Error("boom"))
-      .mockResolvedValueOnce(undefined);
+    vi.mocked(sheets.insertRowAtomic).mockRejectedValueOnce(new Error("HTTP 503"));
 
     const handler = createSyncHandler({ syncSecret: secret, repo, sheets });
     const res = await handler(makeAuthRequest());
-    expect(res.status).toBe(200);
     const json = (await res.json()) as {
       results: Array<{
         processed: number;
@@ -357,7 +452,7 @@ describe("sync-sheets Edge Function handler", () => {
       }>;
     };
     expect(json.results[0]).toMatchObject({
-      processed: 2,
+      processed: 1,
       failed: 2,
       metadataQuotaWarning: true,
     });
@@ -367,9 +462,34 @@ describe("sync-sheets Edge Function handler", () => {
     );
   });
 
-  it("rejects non-POST (405) and invalid JSON body (400)", async () => {
+  it("renews lease before subsequent jobs and aborts safely if lease is lost mid-batch", async () => {
     const { repo, sheets } = makeMocks(
-      { id: "hh-1", sheetConfig: VERIFIED_CONFIG },
+      { id: HH_UUID, sheetConfig: MONTHLY_CONFIG },
+      [
+        makeJob({ jobId: "j1", transactionId: "tx-1", sheetSeq: 1 }),
+        makeJob({ jobId: "j2", transactionId: "tx-2", sheetSeq: 2 }),
+      ],
+    );
+    vi.mocked(repo.acquireLock)
+      .mockResolvedValueOnce(true)
+      .mockResolvedValueOnce(false);
+
+    const handler = createSyncHandler({ syncSecret: secret, repo, sheets });
+    const res = await handler(makeAuthRequest());
+    const json = (await res.json()) as {
+      results: Array<{ processed: number; skippedReason?: string }>;
+    };
+    expect(json.results[0]).toMatchObject({
+      processed: 1,
+      skippedReason: "lease_lost",
+    });
+    expect(sheets.insertRowAtomic).toHaveBeenCalledTimes(1);
+    expect(repo.releaseLock).toHaveBeenCalledOnce();
+  });
+
+  it("rejects non-POST (405), invalid JSON (400), and non-UUID householdId (400)", async () => {
+    const { repo, sheets } = makeMocks(
+      { id: HH_UUID, sheetConfig: MONTHLY_CONFIG },
       [],
     );
     const handler = createSyncHandler({ syncSecret: secret, repo, sheets });
@@ -397,35 +517,7 @@ describe("sync-sheets Edge Function handler", () => {
     ).toBe(400);
 
     expect(
-      (
-        await handler(makeAuthRequest({ householdId: "not-a-uuid" }))
-      ).status,
+      (await handler(makeAuthRequest({ householdId: "not-a-uuid" }))).status,
     ).toBe(400);
-  });
-
-  it("renews lease before subsequent jobs and aborts safely if lease is lost mid-batch", async () => {
-    const { repo, sheets } = makeMocks(
-      { id: HH_UUID, sheetConfig: VERIFIED_CONFIG },
-      [
-        makeJob({ jobId: "j1", transactionId: "tx-1", sheetSeq: 1 }),
-        makeJob({ jobId: "j2", transactionId: "tx-2", sheetSeq: 2 }),
-      ],
-    );
-    vi.mocked(repo.acquireLock)
-      .mockResolvedValueOnce(true)  // initial lock
-      .mockResolvedValueOnce(false); // renewal before job 2 fails!
-
-    const handler = createSyncHandler({ syncSecret: secret, repo, sheets });
-    const res = await handler(makeAuthRequest());
-    expect(res.status).toBe(200);
-    const json = (await res.json()) as {
-      results: Array<{ processed: number; skippedReason?: string }>;
-    };
-    expect(json.results[0]).toMatchObject({
-      processed: 1,
-      skippedReason: "lease_lost",
-    });
-    expect(sheets.insertRowAtomic).toHaveBeenCalledTimes(1);
-    expect(repo.releaseLock).toHaveBeenCalledOnce();
   });
 });

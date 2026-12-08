@@ -67,6 +67,9 @@ const repo: SyncRepository = {
       attemptCount: Number(row.attempt_count),
       maxAttempts: Number(row.max_attempts),
       sheetSeq: Number(row.sheet_seq),
+      memberSheetCode: row.member_sheet_code
+        ? String(row.member_sheet_code)
+        : null,
       txDate: String(row.tx_date),
       description: String(row.description),
       categoryType: row.category_type ? String(row.category_type) : null,

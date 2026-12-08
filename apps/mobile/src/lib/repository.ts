@@ -7,6 +7,7 @@ import {
   deleteTxSchema,
   dismissInboxTxSchema,
   editLoggedTxSchema,
+  setCategoryBudgetSchema,
   type ApproveInboxTxInput,
   type BudgetTransaction,
   type CreateManualTxInput,
@@ -15,6 +16,7 @@ import {
   type EditLoggedTxInput,
   type Household,
   type Member,
+  type SetCategoryBudgetInput,
   type SyncStatus,
 } from "@budget-app/shared";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -30,6 +32,7 @@ export interface BudgetRepository {
   dismissInboxTx(input: DismissInboxTxInput): Promise<BudgetTransaction>;
   editLoggedTx(input: EditLoggedTxInput): Promise<BudgetTransaction>;
   deleteTx(input: DeleteTxInput): Promise<BudgetTransaction>;
+  setCategoryBudget(input: SetCategoryBudgetInput): Promise<Member>;
   retrySync(transactionId: string): Promise<boolean>;
   subscribe(onChange: () => void): () => void;
   simulateApplePayTap?(memberId: string): Promise<BudgetTransaction>;
@@ -58,6 +61,32 @@ interface RpcRow {
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function normalizeBudgets(raw: unknown): Record<string, number> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const result: Record<string, number> = {};
+  for (const [key, val] of Object.entries(raw as Record<string, unknown>)) {
+    const num = Number(val);
+    if (Number.isSafeInteger(num) && num >= 0) {
+      result[key] = num;
+    }
+  }
+  return result;
+}
+
+function mapMemberRow(m: Record<string, unknown>): Member {
+  return {
+    id: String(m.id),
+    householdId: String(m.household_id),
+    authUserId: (m.auth_user_id as string | null) ?? null,
+    displayName: String(m.display_name),
+    sheetCode: typeof m.sheet_code === "string" ? m.sheet_code : "",
+    categoryBudgets: normalizeBudgets(m.category_budgets),
+    avatarColor: String(m.avatar_color),
+    isActive: Boolean(m.is_active),
+    createdAt: String(m.created_at),
+  };
+}
 
 function mapTransactionRow(row: RpcRow): BudgetTransaction {
   return {
@@ -133,7 +162,9 @@ export class SupabaseBudgetRepository implements BudgetRepository {
   async listMembers(): Promise<Member[]> {
     const { data, error } = await this.client
       .from("members_public")
-      .select("id, household_id, auth_user_id, display_name, avatar_color, is_active, created_at")
+      .select(
+        "id, household_id, auth_user_id, display_name, sheet_code, category_budgets, avatar_color, is_active, created_at",
+      )
       .eq("household_id", this.householdId)
       .eq("is_active", true)
       .order("created_at", { ascending: true });
@@ -141,15 +172,7 @@ export class SupabaseBudgetRepository implements BudgetRepository {
     if (error) {
       throw new Error(`Failed to load members: ${error.message}`);
     }
-    return (data ?? []).map((m) => ({
-      id: m.id as string,
-      householdId: m.household_id as string,
-      authUserId: (m.auth_user_id as string | null) ?? null,
-      displayName: m.display_name as string,
-      avatarColor: m.avatar_color as string,
-      isActive: Boolean(m.is_active),
-      createdAt: m.created_at as string,
-    }));
+    return ((data ?? []) as Array<Record<string, unknown>>).map(mapMemberRow);
   }
 
   async listTransactions(): Promise<BudgetTransaction[]> {
@@ -237,6 +260,19 @@ export class SupabaseBudgetRepository implements BudgetRepository {
     return handleVersionedRpcOutcome(data, "delete");
   }
 
+  async setCategoryBudget(input: SetCategoryBudgetInput): Promise<Member> {
+    const parsed = setCategoryBudgetSchema.parse(input);
+    const { data, error } = await this.client.rpc("set_member_category_budget", {
+      p_member_id: parsed.memberId,
+      p_category_type: parsed.categoryType,
+      p_budget_cents: parsed.budgetCents,
+    });
+    if (error || !data) {
+      throw new Error(error?.message ?? "Failed to update category budget");
+    }
+    return mapMemberRow(data as Record<string, unknown>);
+  }
+
   async retrySync(transactionId: string): Promise<boolean> {
     if (!UUID_REGEX.test(transactionId)) {
       throw new Error("Invalid transactionId (expected UUID)");
@@ -280,17 +316,16 @@ export class SupabaseBudgetRepository implements BudgetRepository {
 }
 
 const DEMO_SAMPLE_MERCHANTS = [
-  { merchant: "Campos Coffee", cents: 580, card: "Apple Pay · Everyday Visa" },
-  { merchant: "Woolworths Metro", cents: 3420, card: "Apple Pay · Shared Card" },
-  { merchant: "Opal Transport", cents: 472, card: "Apple Pay · Express Transit" },
-  { merchant: "Chemist Warehouse", cents: 2195, card: "Apple Pay · Everyday Visa" },
-  { merchant: "Guzman y Gomez", cents: 1890, card: "Apple Pay · Shared Card" },
+  { merchant: "Corner Coffee", cents: 550, card: "Apple Pay · Visa" },
+  { merchant: "Local Supermarket", cents: 3240, card: "Apple Pay · Everyday" },
+  { merchant: "Transit Tap", cents: 480, card: "Apple Pay · Express Transit" },
+  { merchant: "Fuel Station", cents: 5400, card: "Apple Pay · Visa" },
+  { merchant: "City Bakery", cents: 1450, card: "Apple Pay · Everyday" },
 ];
 
 /**
  * In-memory repository mirroring the exact idempotency + optimistic-concurrency
- * contract of the Postgres RPCs so the app works immediately in Expo Go before
- * Supabase secrets are provisioned.
+ * contract of the Postgres RPCs using neutral placeholder demo records.
  */
 export class DemoBudgetRepository implements BudgetRepository {
   readonly mode = "demo" as const;
@@ -304,12 +339,23 @@ export class DemoBudgetRepository implements BudgetRepository {
     createdAt: "2026-12-01T00:00:00Z",
   };
 
-  private readonly members: Member[] = [
+  private members: Member[] = [
     {
       id: "00000000-0000-4000-8000-000000000010",
       householdId: "00000000-0000-4000-8000-000000000001",
       authUserId: null,
-      displayName: "Andy",
+      displayName: "Annie",
+      sheetCode: "AQ",
+      categoryBudgets: {
+        SHOPPING: 20000,
+        GROCERIES: 30000,
+        "DINING OUT": 25000,
+        ENTERTAINMENT: 10000,
+        TRAVEL: 10000,
+        "PERSONAL CARE": 10000,
+        AUTO: 10000,
+        UNCATEGORISED: 10000,
+      },
       avatarColor: "#0F766E",
       isActive: true,
       createdAt: "2026-12-01T00:00:00Z",
@@ -318,7 +364,18 @@ export class DemoBudgetRepository implements BudgetRepository {
       id: "00000000-0000-4000-8000-000000000011",
       householdId: "00000000-0000-4000-8000-000000000001",
       authUserId: null,
-      displayName: "Partner",
+      displayName: "Andrew",
+      sheetCode: "AC",
+      categoryBudgets: {
+        SHOPPING: 10000,
+        GROCERIES: 30000,
+        "DINING OUT": 25000,
+        ENTERTAINMENT: 20000,
+        TRAVEL: 10000,
+        "PERSONAL CARE": 5000,
+        AUTO: 15000,
+        UNCATEGORISED: 5000,
+      },
       avatarColor: "#2563EB",
       isActive: true,
       createdAt: "2026-12-01T00:01:00Z",
@@ -347,11 +404,11 @@ export class DemoBudgetRepository implements BudgetRepository {
         status: "inbox",
         txDate: today,
         occurredAt: new Date().toISOString(),
-        merchantRaw: "WOOLWORTHS 1124 METRO",
-        description: "WOOLWORTHS 1124 METRO",
+        merchantRaw: "SAMPLE GROCER METRO",
+        description: "SAMPLE GROCER METRO",
         categoryType: null,
-        amountCents: 4680,
-        cardLabel: "Everyday Visa",
+        amountCents: 4250,
+        cardLabel: "Everyday Card",
         version: 1,
         syncStatus: "not_synced",
         syncError: null,
@@ -367,11 +424,11 @@ export class DemoBudgetRepository implements BudgetRepository {
         status: "inbox",
         txDate: today,
         occurredAt: new Date().toISOString(),
-        merchantRaw: "SINGLE O ROASTERS",
-        description: "SINGLE O ROASTERS",
+        merchantRaw: "SAMPLE COFFEE ROASTERS",
+        description: "SAMPLE COFFEE ROASTERS",
         categoryType: null,
-        amountCents: 1240,
-        cardLabel: "Shared Mastercard",
+        amountCents: 1120,
+        cardLabel: "Visa Debit",
         version: 1,
         syncStatus: "not_synced",
         syncError: null,
@@ -387,11 +444,11 @@ export class DemoBudgetRepository implements BudgetRepository {
         status: "logged",
         txDate: `${monthPrefix}-04`,
         occurredAt: `${monthPrefix}-04T08:15:00Z`,
-        merchantRaw: "COLES SUPERMARKET",
-        description: "Coles Weekly Shop",
-        categoryType: "Groceries",
-        amountCents: 13850,
-        cardLabel: "Shared Mastercard",
+        merchantRaw: "WEEKLY GROCERIES",
+        description: "Weekly Groceries",
+        categoryType: "GROCERIES",
+        amountCents: 12400,
+        cardLabel: "Everyday Card",
         version: 2,
         syncStatus: "synced",
         syncError: null,
@@ -402,21 +459,21 @@ export class DemoBudgetRepository implements BudgetRepository {
         id: "00000000-0000-4000-8000-000000001004",
         sheetSeq: 4,
         householdId: this.household.id,
-        memberId: this.members[1]!.id,
+        memberId: this.members[0]!.id,
         source: "manual",
         status: "logged",
-        txDate: `${monthPrefix}-02`,
-        occurredAt: `${monthPrefix}-02T12:00:00Z`,
+        txDate: `${monthPrefix}-03`,
+        occurredAt: `${monthPrefix}-03T12:00:00Z`,
         merchantRaw: null,
-        description: "AGL Electricity Bill",
-        categoryType: "Bills & Utilities",
-        amountCents: 19400,
+        description: "Store Return Credit",
+        categoryType: "SHOPPING",
+        amountCents: -1500,
         cardLabel: null,
         version: 1,
         syncStatus: "synced",
         syncError: null,
-        createdAt: `${monthPrefix}-02T12:00:00Z`,
-        updatedAt: `${monthPrefix}-02T12:00:00Z`,
+        createdAt: `${monthPrefix}-03T12:00:00Z`,
+        updatedAt: `${monthPrefix}-03T12:00:00Z`,
       },
       {
         id: "00000000-0000-4000-8000-000000001005",
@@ -427,14 +484,14 @@ export class DemoBudgetRepository implements BudgetRepository {
         status: "logged",
         txDate: `${monthPrefix}-05`,
         occurredAt: `${monthPrefix}-05T09:10:00Z`,
-        merchantRaw: "THAI POTHONG",
-        description: "Dinner at Thai Pothong",
-        categoryType: "Dining",
-        amountCents: 7850,
-        cardLabel: "Everyday Visa",
+        merchantRaw: "LOCAL BISTRO",
+        description: "Dinner Out",
+        categoryType: "DINING OUT",
+        amountCents: 6850,
+        cardLabel: "Visa Debit",
         version: 2,
         syncStatus: "failed",
-        syncError: "Demo error: simulated Sheets 503 — tap to retry",
+        syncError: "Demo error: simulated Sheets HTTP 503 — tap to retry",
         createdAt: `${monthPrefix}-05T09:10:00Z`,
         updatedAt: `${monthPrefix}-05T09:12:00Z`,
       },
@@ -447,14 +504,19 @@ export class DemoBudgetRepository implements BudgetRepository {
   }
 
   async listMembers(): Promise<Member[]> {
-    return this.members.map((m) => ({ ...m }));
+    return this.members.map((m) => ({
+      ...m,
+      categoryBudgets: { ...m.categoryBudgets },
+    }));
   }
 
   async listTransactions(): Promise<BudgetTransaction[]> {
     return Array.from(this.txs.values())
       .filter((t) => t.status === "inbox" || t.status === "logged")
-      .sort((a, b) =>
-        b.txDate.localeCompare(a.txDate) || b.createdAt.localeCompare(a.createdAt),
+      .sort(
+        (a, b) =>
+          b.txDate.localeCompare(a.txDate) ||
+          b.createdAt.localeCompare(a.createdAt),
       )
       .map((t) => ({ ...t }));
   }
@@ -625,6 +687,22 @@ export class DemoBudgetRepository implements BudgetRepository {
       action: "delete",
     });
     return { ...updated };
+  }
+
+  async setCategoryBudget(input: SetCategoryBudgetInput): Promise<Member> {
+    const parsed = setCategoryBudgetSchema.parse(input);
+    const idx = this.members.findIndex((m) => m.id === parsed.memberId);
+    if (idx === -1) throw new Error("Member not found");
+    const target = this.members[idx]!;
+    const next: Member = {
+      ...target,
+      categoryBudgets: {
+        ...target.categoryBudgets,
+        [parsed.categoryType]: parsed.budgetCents,
+      },
+    };
+    this.members = this.members.map((m, i) => (i === idx ? next : m));
+    return { ...next, categoryBudgets: { ...next.categoryBudgets } };
   }
 
   async retrySync(transactionId: string): Promise<boolean> {

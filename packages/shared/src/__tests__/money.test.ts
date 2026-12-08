@@ -27,15 +27,29 @@ describe("parseCurrencyToCents", () => {
     expect(parseCurrencyToCents(250)).toBe(25000);
   });
 
-  it("rejects zero, negative, malformed, or over-precision amounts", () => {
+  it("rejects zero, negative, malformed, or over-precision amounts by default", () => {
     expect(() => parseCurrencyToCents("0")).toThrow();
     expect(() => parseCurrencyToCents("$0.00")).toThrow();
     expect(() => parseCurrencyToCents("-14.50")).toThrow();
+    expect(() => parseCurrencyToCents("$-14.50")).toThrow();
+    expect(() => parseCurrencyToCents(-5)).toThrow();
     expect(() => parseCurrencyToCents("14.555")).toThrow();
     expect(() => parseCurrencyToCents("abc")).toThrow();
     expect(() => parseCurrencyToCents("")).toThrow();
     expect(() => parseCurrencyToCents(Number.NaN)).toThrow();
     expect(() => parseCurrencyToCents(Number.POSITIVE_INFINITY)).toThrow();
+  });
+
+  it("supports negative refund amounts only when allowNegative is true", () => {
+    expect(parseCurrencyToCents("-15.99", { allowNegative: true })).toBe(-1599);
+    expect(parseCurrencyToCents("-$15.99", { allowNegative: true })).toBe(-1599);
+    expect(parseCurrencyToCents("$-15.99", { allowNegative: true })).toBe(-1599);
+    expect(parseCurrencyToCents("-A$1,234.50", { allowNegative: true })).toBe(-123450);
+    expect(parseCurrencyToCents(-42.1, { allowNegative: true })).toBe(-4210);
+    expect(() => parseCurrencyToCents("-0.00", { allowNegative: true })).toThrow();
+    expect(() => parseCurrencyToCents("--15.99", { allowNegative: true })).toThrow();
+    expect(() => parseCurrencyToCents("-$ -5.00", { allowNegative: true })).toThrow();
+    expect(() => parseCurrencyToCents("15-99", { allowNegative: true })).toThrow();
   });
 
   it("rejects absurdly large amounts beyond safe minor-unit cap", () => {
@@ -44,14 +58,16 @@ describe("parseCurrencyToCents", () => {
 });
 
 describe("centsToDecimalNumber", () => {
-  it("converts integer minor units to exact two-decimal numbers", () => {
+  it("converts integer minor units to exact two-decimal numbers including refunds", () => {
     expect(centsToDecimalNumber(1999)).toBe(19.99);
+    expect(centsToDecimalNumber(-1599)).toBe(-15.99);
     expect(centsToDecimalNumber(5)).toBe(0.05);
     expect(centsToDecimalNumber(12000)).toBe(120);
   });
 
   it("supports negative sign convention when configured", () => {
     expect(centsToDecimalNumber(1450, "negative")).toBe(-14.5);
+    expect(centsToDecimalNumber(-1599, "negative")).toBe(15.99);
   });
 
   it("throws for non-integer cents", () => {
@@ -60,8 +76,9 @@ describe("centsToDecimalNumber", () => {
 });
 
 describe("formatCents", () => {
-  it("formats cents as readable currency string", () => {
+  it("formats positive expenses and negative refunds clearly", () => {
     expect(formatCents(1450, "AUD", "en-AU")).toContain("14.50");
+    expect(formatCents(-1599, "USD", "en-US")).toBe("-$15.99");
     expect(formatCents(123456, "USD", "en-US")).toBe("$1,234.56");
   });
 });

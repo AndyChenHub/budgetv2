@@ -3,12 +3,15 @@ import {
   centsToDecimalNumber,
   columnLetterToIndex,
   dateToSheetsSerial,
+  locateBoundedTableSlot,
   quoteSheetTabName,
   sanitizeSheetText,
   type SheetConfig,
+  type SheetTabDescriptor,
 } from "./domain.ts";
 
 export interface FoundSheetRow {
+  sheetId: number;
   rowIndex: number; // 0-based
   metadataId?: number;
 }
@@ -20,26 +23,46 @@ export interface RowWriteValues {
   amountCents: number;
 }
 
-export interface AtomicInsertParams extends RowWriteValues {
-  config: SheetConfig;
+export interface InsertSlotInfo {
   targetRowIndex: number;
   gridRowCount: number;
+  insertRowAt: number | null;
+}
+
+export interface AtomicInsertParams extends RowWriteValues {
+  config: SheetConfig;
+  sheetId?: number;
+  targetRowIndex: number;
+  gridRowCount: number;
+  insertRowAt?: number | null;
   syncTag: string;
 }
 
 export interface UpdateRowParams extends RowWriteValues {
   config: SheetConfig;
+  sheetId?: number;
   rowIndex: number;
 }
 
 export interface SheetsGateway {
-  findRowBySyncTag(config: SheetConfig, syncTag: string): Promise<FoundSheetRow | null>;
-  getNextEmptyRowAndGridSize(
+  listTabs(spreadsheetId: string): Promise<SheetTabDescriptor[]>;
+  findRowsBySyncTag(
     config: SheetConfig,
-  ): Promise<{ nextRowIndex: number; gridRowCount: number }>;
+    syncTag: string,
+    tabs?: ReadonlyArray<SheetTabDescriptor>,
+  ): Promise<FoundSheetRow[]>;
+  getInsertSlot(
+    config: SheetConfig,
+    target: SheetTabDescriptor,
+  ): Promise<InsertSlotInfo>;
   insertRowAtomic(params: AtomicInsertParams): Promise<void>;
   updateRow(params: UpdateRowParams): Promise<void>;
-  deleteRow(config: SheetConfig, rowIndex: number, metadataId?: number): Promise<void>;
+  deleteRow(
+    config: SheetConfig,
+    sheetId: number,
+    rowIndex: number,
+    metadataId?: number,
+  ): Promise<void>;
 }
 
 type ExtendedValue =
@@ -66,6 +89,7 @@ function singleCellUpdate(
 
 function buildMappedCellUpdates(
   config: SheetConfig,
+  sheetId: number,
   rowIndex: number,
   values: RowWriteValues,
 ): SheetsBatchRequest[] {
@@ -80,47 +104,66 @@ function buildMappedCellUpdates(
       : { stringValue: values.txDate };
 
   return [
-    singleCellUpdate(config.sheetGid, rowIndex, dateCol, dateValue),
-    singleCellUpdate(config.sheetGid, rowIndex, txCol, {
+    singleCellUpdate(sheetId, rowIndex, dateCol, dateValue),
+    singleCellUpdate(sheetId, rowIndex, txCol, {
       stringValue: sanitizeSheetText(values.description),
     }),
-    singleCellUpdate(config.sheetGid, rowIndex, typeCol, {
+    singleCellUpdate(sheetId, rowIndex, typeCol, {
       stringValue: sanitizeSheetText(values.categoryType),
     }),
-    singleCellUpdate(config.sheetGid, rowIndex, amountCol, {
+    singleCellUpdate(sheetId, rowIndex, amountCol, {
       numberValue: centsToDecimalNumber(values.amountCents, config.amountSign),
     }),
   ];
 }
 
 /**
- * Builds a single atomic `spreadsheets:batchUpdate` payload writing ONLY the
- * mapped columns (leaving adjacent/intermediate formulas untouched) AND
- * tagging the row with `syncTag` so crash retries cannot duplicate rows.
+ * Builds a single atomic `spreadsheets:batchUpdate` payload:
+ *  1. Inserts a row above `Total` (with `inheritFromBefore: true` so borders,
+ *     currency formatting, dropdown validation, and `SUM`/`SUMIF` ranges expand)
+ *     when writing into the last blank buffer slot or a full table; OR appends
+ *     sheet rows when exceeding `gridRowCount` on open-ended tables.
+ *  2. Writes ONLY the 4 mapped individual column cells (never touching formulas
+ *     or side notes outside `J:M`).
+ *  3. Tags the row with compact Developer Metadata (`"t" = <base36 syncTag>`)
+ *     or writes `trackingColumn` in the SAME atomic request.
  */
 export function buildAtomicInsertBatchRequest(
   params: AtomicInsertParams,
 ): SheetsBatchRequest[] {
   const { config, targetRowIndex, gridRowCount, syncTag } = params;
+  const sheetId = params.sheetId ?? config.sheetGid;
   const requests: SheetsBatchRequest[] = [];
 
-  if (targetRowIndex >= gridRowCount) {
+  if (params.insertRowAt !== undefined && params.insertRowAt !== null) {
+    requests.push({
+      insertDimension: {
+        range: {
+          sheetId,
+          dimension: "ROWS",
+          startIndex: params.insertRowAt,
+          endIndex: params.insertRowAt + 1,
+        },
+        inheritFromBefore: true,
+      },
+    });
+  } else if (targetRowIndex >= gridRowCount) {
     const needed = targetRowIndex - gridRowCount + 25;
     requests.push({
       appendDimension: {
-        sheetId: config.sheetGid,
+        sheetId,
         dimension: "ROWS",
         length: needed,
       },
     });
   }
 
-  requests.push(...buildMappedCellUpdates(config, targetRowIndex, params));
+  requests.push(...buildMappedCellUpdates(config, sheetId, targetRowIndex, params));
 
   if (config.trackingMode === "hidden_column" && config.trackingColumn) {
     requests.push(
       singleCellUpdate(
-        config.sheetGid,
+        sheetId,
         targetRowIndex,
         columnLetterToIndex(config.trackingColumn),
         { stringValue: syncTag },
@@ -135,7 +178,7 @@ export function buildAtomicInsertBatchRequest(
           visibility: "DOCUMENT",
           location: {
             dimensionRange: {
-              sheetId: config.sheetGid,
+              sheetId,
               dimension: "ROWS",
               startIndex: targetRowIndex,
               endIndex: targetRowIndex + 1,
@@ -152,14 +195,17 @@ export function buildAtomicInsertBatchRequest(
 export function buildUpdateRowBatchRequest(
   params: UpdateRowParams,
 ): SheetsBatchRequest[] {
-  return buildMappedCellUpdates(params.config, params.rowIndex, params);
+  const sheetId = params.sheetId ?? params.config.sheetGid;
+  return buildMappedCellUpdates(params.config, sheetId, params.rowIndex, params);
 }
 
 export function buildClearMappedCellsBatchRequest(
   config: SheetConfig,
   rowIndex: number,
   metadataId?: number,
+  sheetIdOverride?: number,
 ): SheetsBatchRequest[] {
+  const sheetId = sheetIdOverride ?? config.sheetGid;
   const cols = [
     columnLetterToIndex(config.columns.date),
     columnLetterToIndex(config.columns.transaction),
@@ -171,7 +217,7 @@ export function buildClearMappedCellsBatchRequest(
   }
 
   const requests: SheetsBatchRequest[] = cols.map((col) =>
-    singleCellUpdate(config.sheetGid, rowIndex, col, {}),
+    singleCellUpdate(sheetId, rowIndex, col, {}),
   );
 
   if (config.trackingMode === "developer_metadata" && metadataId !== undefined) {
@@ -190,12 +236,14 @@ export function buildClearMappedCellsBatchRequest(
 export function buildDeleteRowBatchRequest(
   config: SheetConfig,
   rowIndex: number,
+  sheetIdOverride?: number,
 ): SheetsBatchRequest[] {
+  const sheetId = sheetIdOverride ?? config.sheetGid;
   return [
     {
       deleteDimension: {
         range: {
-          sheetId: config.sheetGid,
+          sheetId,
           dimension: "ROWS",
           startIndex: rowIndex,
           endIndex: rowIndex + 1,
@@ -203,28 +251,6 @@ export function buildDeleteRowBatchRequest(
       },
     },
   ];
-}
-
-/** Returns the first 0-based row index `>= headerRowCount` where all inspected cells are blank. */
-export function findNextEmptyRowIndex(
-  rows: ReadonlyArray<ReadonlyArray<unknown>>,
-  headerRowCount: number,
-  relativeColOffsets?: ReadonlyArray<number>,
-): number {
-  let lastOccupied = headerRowCount - 1;
-  for (let i = headerRowCount; i < rows.length; i += 1) {
-    const row = rows[i] ?? [];
-    const cellsToCheck = relativeColOffsets
-      ? relativeColOffsets.map((offset) => row[offset])
-      : row;
-    const hasValue = cellsToCheck.some(
-      (cell) => cell !== undefined && cell !== null && String(cell).trim() !== "",
-    );
-    if (hasValue) {
-      lastOccupied = i;
-    }
-  }
-  return lastOccupied + 1;
 }
 
 export function createGoogleSheetsGateway(deps: {
@@ -253,25 +279,54 @@ export function createGoogleSheetsGateway(deps: {
   }
 
   return {
-    async findRowBySyncTag(config, syncTag) {
+    async listTabs(spreadsheetId) {
+      const id = encodeURIComponent(spreadsheetId);
+      const meta = await authedJson<{
+        sheets?: Array<{
+          properties?: {
+            sheetId?: number;
+            title?: string;
+            gridProperties?: { rowCount?: number };
+          };
+        }>;
+      }>(
+        `${base}/${id}?fields=sheets(properties(sheetId,title,gridProperties.rowCount))`,
+        { method: "GET" },
+      );
+
+      return (meta.sheets ?? []).map((s) => ({
+        sheetId: s.properties?.sheetId ?? 0,
+        title: s.properties?.title ?? "",
+        rowCount: s.properties?.gridProperties?.rowCount ?? 1000,
+      }));
+    },
+
+    async findRowsBySyncTag(config, syncTag, tabs) {
       if (config.trackingMode === "hidden_column" && config.trackingColumn) {
-        // Validate trackingColumn as an A1 column letter before interpolating into range.
         columnLetterToIndex(config.trackingColumn);
         const col = config.trackingColumn.trim().toUpperCase();
-        const range = encodeURIComponent(
-          `${quoteSheetTabName(config.tabName)}!${col}:${col}`,
-        );
-        const data = await authedJson<{ values?: string[][] }>(
-          `${base}/${encodeURIComponent(config.spreadsheetId)}/values/${range}`,
-          { method: "GET" },
-        );
-        const rows = data.values ?? [];
-        for (let i = config.headerRowCount; i < rows.length; i += 1) {
-          if (String(rows[i]?.[0] ?? "").trim() === syncTag) {
-            return { rowIndex: i };
+        const searchTabs =
+          config.tabRoutingMode === "monthly_member" && tabs && tabs.length > 0
+            ? tabs
+            : [{ sheetId: config.sheetGid, title: config.tabName, rowCount: 1000 }];
+
+        const found: FoundSheetRow[] = [];
+        for (const tab of searchTabs) {
+          const range = encodeURIComponent(
+            `${quoteSheetTabName(tab.title)}!${col}:${col}`,
+          );
+          const data = await authedJson<{ values?: string[][] }>(
+            `${base}/${encodeURIComponent(config.spreadsheetId)}/values/${range}`,
+            { method: "GET" },
+          );
+          const rows = data.values ?? [];
+          for (let i = 0; i < rows.length; i += 1) {
+            if (String(rows[i]?.[0] ?? "").trim() === syncTag) {
+              found.push({ sheetId: tab.sheetId, rowIndex: i });
+            }
           }
         }
-        return null;
+        return found;
       }
 
       const data = await authedJson<{
@@ -304,6 +359,7 @@ export function createGoogleSheetsGateway(deps: {
         },
       );
 
+      const matches: FoundSheetRow[] = [];
       for (const item of data.matchedDeveloperMetadata ?? []) {
         const meta = item.developerMetadata;
         const dim = meta?.location?.dimensionRange;
@@ -311,14 +367,22 @@ export function createGoogleSheetsGateway(deps: {
         // Proto3 JSON omits integer fields equal to 0 (e.g. default first tab gid=0, row 0).
         const resolvedSheetId = dim.sheetId ?? 0;
         const resolvedStartIndex = dim.startIndex ?? 0;
-        if (resolvedSheetId === config.sheetGid) {
-          return { rowIndex: resolvedStartIndex, metadataId: meta?.metadataId };
+        if (
+          config.tabRoutingMode === "fixed" &&
+          resolvedSheetId !== config.sheetGid
+        ) {
+          continue;
         }
+        matches.push({
+          sheetId: resolvedSheetId,
+          rowIndex: resolvedStartIndex,
+          metadataId: meta?.metadataId,
+        });
       }
-      return null;
+      return matches;
     },
 
-    async getNextEmptyRowAndGridSize(config) {
+    async getInsertSlot(config, target) {
       const colLetters = [
         config.columns.date,
         config.columns.transaction,
@@ -330,44 +394,33 @@ export function createGoogleSheetsGateway(deps: {
         .sort((a, b) => a.idx - b.idx);
       const min = sorted[0]!;
       const max = sorted[sorted.length - 1]!;
-      const offsets = sorted.map((c) => c.idx - min.idx);
+      const dataColOffsets = sorted.map((c) => c.idx - min.idx);
+      const dateColOffset = columnLetterToIndex(config.columns.date) - min.idx;
 
       const range = encodeURIComponent(
-        `${quoteSheetTabName(config.tabName)}!${min.letter}:${max.letter}`,
+        `${quoteSheetTabName(target.title)}!${min.letter}:${max.letter}`,
       );
       const id = encodeURIComponent(config.spreadsheetId);
 
-      const [meta, vals] = await Promise.all([
-        authedJson<{
-          sheets?: Array<{
-            properties?: {
-              sheetId?: number;
-              gridProperties?: { rowCount?: number };
-            };
-          }>;
-        }>(
-          `${base}/${id}?fields=sheets(properties(sheetId,gridProperties.rowCount))`,
-          { method: "GET" },
-        ),
-        authedJson<{ values?: unknown[][] }>(`${base}/${id}/values/${range}`, {
-          method: "GET",
-        }),
-      ]);
-
-      const sheetMeta = meta.sheets?.find(
-        (s) => (s.properties?.sheetId ?? 0) === config.sheetGid,
+      const vals = await authedJson<{ values?: unknown[][] }>(
+        `${base}/${id}/values/${range}`,
+        { method: "GET" },
       );
-      if (!sheetMeta) {
-        throw new Error(`Sheet gid=${config.sheetGid} not found in spreadsheet`);
-      }
 
-      const gridRowCount = sheetMeta.properties?.gridProperties?.rowCount ?? 1000;
-      const nextRowIndex = findNextEmptyRowIndex(
-        vals.values ?? [],
-        config.headerRowCount,
-        offsets,
-      );
-      return { nextRowIndex, gridRowCount };
+      const slot = locateBoundedTableSlot(vals.values ?? [], {
+        headerMarker: config.headerMarker,
+        footerMarker: config.footerMarker,
+        dateColOffset,
+        dataColOffsets,
+        fallbackHeaderRowCount: config.headerRowCount,
+        autoInsertAboveTotal: config.autoInsertAboveTotal,
+      });
+
+      return {
+        targetRowIndex: slot.targetRowIndex,
+        gridRowCount: target.rowCount,
+        insertRowAt: slot.insertRowAt,
+      };
     },
 
     async insertRowAtomic(params) {
@@ -386,11 +439,11 @@ export function createGoogleSheetsGateway(deps: {
       );
     },
 
-    async deleteRow(config, rowIndex, metadataId) {
+    async deleteRow(config, sheetId, rowIndex, metadataId) {
       const requests =
         config.deleteMode === "delete_row"
-          ? buildDeleteRowBatchRequest(config, rowIndex)
-          : buildClearMappedCellsBatchRequest(config, rowIndex, metadataId);
+          ? buildDeleteRowBatchRequest(config, rowIndex, sheetId)
+          : buildClearMappedCellsBatchRequest(config, rowIndex, metadataId, sheetId);
       await authedJson(
         `${base}/${encodeURIComponent(config.spreadsheetId)}:batchUpdate`,
         { method: "POST", body: JSON.stringify({ requests }) },

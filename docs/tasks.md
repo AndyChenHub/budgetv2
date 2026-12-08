@@ -4,7 +4,7 @@
 - [x] Initialize `git` repo on `main`, `.gitignore`, `.env.example`, `README.md`, `AGENTS.md`
 - [x] Write `docs/PRD.md`, `docs/architecture.md`, `docs/acceptance-criteria.md`, `docs/ios-shortcut-setup.md`
 - [x] Initialize `docs/adr/` (`README.md`, `template.md`, `0001-expo-supabase-outbox-sheets-sync.md`)
-- [ ] **Manual / Blocked:** Verify exact column letters, header row count, `Type` dropdown values, date format, and adjacent formulas on Google Sheet `1MKB4Z9grRqxhlQsW4uMg8wGWnQU_-A0idoMVQaFt1gs` tab `budget` (`gid=1364416681`) once `gsheets` CLI TLS issue is resolved or layout is pasted.
+- [x] Verify exact workbook layout from user CSV export: multi-tab per-member monthly routing (`{Mmm}{YY} AQ` for Annie, `{Mmm}{YY} AC`/`{Mmm}{YY}AC` for Andrew), columns `J=DATE, K=TRANSACTION, L=CATEGORY, M=ACTUAL`, header `DATE` (row 37) → footer `Total` (auto-insert above `Total`), 8 uppercase categories, `AUD`, positive expenses + negative refunds (`verifiedLayout: true`).
 
 ## Phase 1 — Shared Domain Package (TDD) & Postgres Schema
 - [x] Workspace root `package.json`, `pnpm-workspace.yaml`, `tsconfig.base.json`, `vitest.config.ts`

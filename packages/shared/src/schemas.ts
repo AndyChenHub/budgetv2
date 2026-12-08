@@ -18,25 +18,39 @@ const nonEmptyTrimmed = (label: string, max = 200) =>
     .transform((s) => s.trim())
     .pipe(z.string().min(1, `${label} is required`).max(max));
 
+const MAX_AMOUNT_CENTS = 99_999_999_99;
+
+const signedAmountCentsSchema = z
+  .number()
+  .int()
+  .refine(
+    (n) => n !== 0 && Math.abs(n) <= MAX_AMOUNT_CENTS,
+    "amountCents must be a non-zero integer within supported bounds",
+  );
+
 export const DEFAULT_CATEGORIES = [
-  "Groceries",
-  "Dining",
-  "Transport",
-  "Bills & Utilities",
-  "Shopping",
-  "Entertainment",
-  "Health",
-  "Travel",
-  "Home",
-  "Other",
+  "SHOPPING",
+  "GROCERIES",
+  "DINING OUT",
+  "ENTERTAINMENT",
+  "TRAVEL",
+  "PERSONAL CARE",
+  "AUTO",
+  "UNCATEGORISED",
 ] as const;
 
 export const sheetConfigSchema = z
   .object({
     spreadsheetId: nonEmptyTrimmed("spreadsheetId", 128),
+    tabRoutingMode: z
+      .enum(["monthly_member", "fixed"])
+      .default("monthly_member"),
     sheetGid: z.number().int().nonnegative(),
     tabName: nonEmptyTrimmed("tabName", 100),
-    headerRowCount: z.number().int().min(0).max(50).default(1),
+    headerRowCount: z.number().int().min(0).max(200).default(37),
+    headerMarker: z.string().trim().max(40).default("DATE"),
+    footerMarker: z.string().trim().max(40).default("Total"),
+    autoInsertAboveTotal: z.boolean().default(true),
     columns: z.object({
       date: columnLetterSchema,
       transaction: columnLetterSchema,
@@ -89,20 +103,24 @@ export type SheetConfig = z.infer<typeof sheetConfigSchema>;
 
 export const DEFAULT_SHEET_CONFIG: SheetConfig = {
   spreadsheetId: "1MKB4Z9grRqxhlQsW4uMg8wGWnQU_-A0idoMVQaFt1gs",
+  tabRoutingMode: "monthly_member",
   sheetGid: 1364416681,
   tabName: "budget",
-  headerRowCount: 1,
+  headerRowCount: 37,
+  headerMarker: "DATE",
+  footerMarker: "Total",
+  autoInsertAboveTotal: true,
   columns: {
-    date: "A",
-    transaction: "B",
-    type: "C",
-    amount: "D",
+    date: "J",
+    transaction: "K",
+    type: "L",
+    amount: "M",
   },
   dateMode: "serial",
   amountSign: "positive",
   trackingMode: "developer_metadata",
   deleteMode: "clear_mapped_cells",
-  verifiedLayout: false,
+  verifiedLayout: true,
 };
 
 export const applePayIngestSchema = z.object({
@@ -137,7 +155,7 @@ export const approveInboxTxSchema = z.object({
   txDate: isoDateSchema,
   description: nonEmptyTrimmed("description", 200),
   categoryType: nonEmptyTrimmed("categoryType", 80),
-  amountCents: z.number().int().positive().max(99_999_999_99),
+  amountCents: signedAmountCentsSchema,
   idempotencyKey: z.string().uuid(),
 });
 
@@ -163,7 +181,7 @@ export const createManualTxSchema = z
       .transform((s) => s.trim())
       .pipe(z.string().max(80))
       .nullable(),
-    amountCents: z.number().int().positive().max(99_999_999_99),
+    amountCents: signedAmountCentsSchema,
     cardLabel: z.string().trim().max(100).nullable().optional(),
     clientMutationId: z.string().uuid(),
   })
@@ -185,7 +203,7 @@ export const editLoggedTxSchema = z.object({
   txDate: isoDateSchema,
   description: nonEmptyTrimmed("description", 200),
   categoryType: nonEmptyTrimmed("categoryType", 80),
-  amountCents: z.number().int().positive().max(99_999_999_99),
+  amountCents: signedAmountCentsSchema,
   idempotencyKey: z.string().uuid(),
 });
 
@@ -198,3 +216,11 @@ export const deleteTxSchema = z.object({
 });
 
 export type DeleteTxInput = z.infer<typeof deleteTxSchema>;
+
+export const setCategoryBudgetSchema = z.object({
+  memberId: z.string().uuid(),
+  categoryType: nonEmptyTrimmed("categoryType", 80),
+  budgetCents: z.number().int().min(0).max(MAX_AMOUNT_CENTS),
+});
+
+export type SetCategoryBudgetInput = z.infer<typeof setCategoryBudgetSchema>;

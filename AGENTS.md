@@ -32,8 +32,10 @@ Household iOS budgeting app (2–10 users) built with **Expo / React Native (Typ
 7. **Secrets stay server-side:** Never commit `.env` or GCP private keys, and never bundle Google Service Account credentials or Supabase service-role keys into `apps/mobile/`.
 8. **Auth status:** User login UI is intentionally deferred in MVP v0, **but** `ingest-apple-pay` requires per-member SHA-256 hashed `X-Ingest-Token` headers. Require real auth + strict JWT RLS before any public distribution.
 
-## Spreadsheet Target (Verify Exact Columns Before Enabling Live Sync)
+## Spreadsheet Target (Verified Multi-Tab Workbook Structure)
 
-- Spreadsheet ID: `1MKB4Z9grRqxhlQsW4uMg8wGWnQU_-A0idoMVQaFt1gs`
-- Tab Name: `budget` (`gid=1364416681`)
-- Default column mapping (configurable in `households.sheet_config`): `A=Date`, `B=Transaction`, `C=Type`, `D=Amount`, `headerRowCount=1`. Verify exact letters, dropdown `Type` values, and formula columns before turning on live sync.
+- Spreadsheet ID: `1MKB4Z9grRqxhlQsW4uMg8wGWnQU_-A0idoMVQaFt1gs` (workbook `budget`)
+- Routing (`tabRoutingMode: "monthly_member"`): routes approved transactions automatically to each member's monthly tab using whitespace- and case-insensitive matching against `{Mmm}{YY} {sheetCode}` (e.g. `Dec26 AQ` for Annie, `Dec26AC` / `Jul26 AC` for Andrew).
+- Mapped table columns: `J=DATE`, `K=TRANSACTION`, `L=CATEGORY`, `M=ACTUAL` (header row ~37 matched dynamically via `headerMarker: "DATE"`, bounded strictly above `footerMarker: "Total"`, keeping a 1-row blank buffer inside `SUM` via atomic `insertDimension` with `inheritFromBefore: true`).
+- Exact uppercase categories (`SUMIF` match): `SHOPPING`, `GROCERIES`, `DINING OUT`, `ENTERTAINMENT`, `TRAVEL`, `PERSONAL CARE`, `AUTO`, `UNCATEGORISED`.
+- Signed integer minor units: positive `amount_cents` for expenses, negative `amount_cents` for refunds / credit vouchers (`<> 0`). Never commit personal financial figures from spreadsheet exports into git.

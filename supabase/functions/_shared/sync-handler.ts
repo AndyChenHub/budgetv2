@@ -2,15 +2,18 @@ import { timingSafeEqualText } from "./crypto.ts";
 import {
   DEVELOPER_METADATA_SAFE_ROW_WARN,
   encodeSyncTag,
+  formatCanonicalMonthTab,
   isValidUuid,
   parseSheetConfig,
   readBodyWithLimit,
+  resolveMonthlySheetTab,
   type SheetConfig,
+  type SheetTabDescriptor,
 } from "./domain.ts";
+import type { FoundSheetRow, SheetsGateway } from "./sheets-client.ts";
 
 const MAX_SYNC_SECRET_LEN = 256;
 const MAX_SYNC_BODY_BYTES = 4_096;
-import type { SheetsGateway } from "./sheets-client.ts";
 
 export interface SyncHouseholdRecord {
   id: string;
@@ -26,6 +29,7 @@ export interface OutboxJob {
   attemptCount: number;
   maxAttempts: number;
   sheetSeq: number;
+  memberSheetCode?: string | null;
   txDate: string;
   description: string;
   categoryType: string | null;
@@ -72,23 +76,63 @@ function jsonResponse(body: unknown, status: number): Response {
   });
 }
 
+function resolveJobTargetTab(
+  config: SheetConfig,
+  job: OutboxJob,
+  tabs: ReadonlyArray<SheetTabDescriptor>,
+): SheetTabDescriptor {
+  if (config.tabRoutingMode === "fixed") {
+    const matched = tabs.find((t) => t.sheetId === config.sheetGid);
+    if (!matched) {
+      throw new Error(`Sheet gid=${config.sheetGid} not found in spreadsheet`);
+    }
+    return matched;
+  }
+
+  const code = job.memberSheetCode?.trim() ?? "";
+  if (code.length === 0) {
+    throw new Error("Member sheet_code is missing for monthly tab routing");
+  }
+  const resolved = resolveMonthlySheetTab(tabs, job.txDate, code);
+  if (!resolved) {
+    const expected = formatCanonicalMonthTab(job.txDate, code);
+    throw new Error(
+      `Monthly tab "${expected}" not found in spreadsheet — create it from your template tab first`,
+    );
+  }
+  return resolved;
+}
+
+async function cleanupStaleRows(
+  config: SheetConfig,
+  sheets: SheetsGateway,
+  rows: ReadonlyArray<FoundSheetRow>,
+): Promise<void> {
+  // Delete in descending row order per sheet in case deleteMode === "delete_row".
+  const ordered = [...rows].sort((a, b) => b.rowIndex - a.rowIndex);
+  for (const row of ordered) {
+    await sheets.deleteRow(config, row.sheetId, row.rowIndex, row.metadataId);
+  }
+}
+
 async function processSingleJob(
   job: OutboxJob,
   config: SheetConfig,
+  tabs: SheetTabDescriptor[],
   sheets: SheetsGateway,
   repo: SyncRepository,
 ): Promise<void> {
   const syncTag = encodeSyncTag(job.sheetSeq);
-  const existing = await sheets.findRowBySyncTag(config, syncTag);
+  const matches = await sheets.findRowsBySyncTag(config, syncTag, tabs);
 
   if (job.op === "delete") {
-    if (existing) {
-      await sheets.deleteRow(config, existing.rowIndex, existing.metadataId);
+    if (matches.length > 0) {
+      await cleanupStaleRows(config, sheets, matches);
     }
     await repo.completeOutboxJob({
       jobId: job.jobId,
       spreadsheetId: config.spreadsheetId,
-      sheetGid: config.sheetGid,
+      sheetGid: matches[0]?.sheetId ?? config.sheetGid,
       syncTag,
       sheetRowNumber: null,
       syncedVersion: job.targetVersion,
@@ -102,92 +146,117 @@ async function processSingleJob(
     await repo.completeOutboxJob({
       jobId: job.jobId,
       spreadsheetId: config.spreadsheetId,
-      sheetGid: config.sheetGid,
+      sheetGid: matches[0]?.sheetId ?? config.sheetGid,
       syncTag,
-      sheetRowNumber: existing ? existing.rowIndex + 1 : null,
+      sheetRowNumber: matches[0] ? matches[0].rowIndex + 1 : null,
       syncedVersion: job.targetVersion,
     });
     return;
   }
 
-  const categoryType = job.categoryType?.trim() || "Uncategorized";
+  const target = resolveJobTargetTab(config, job, tabs);
+  const onTarget = matches.find((m) => m.sheetId === target.sheetId) ?? null;
+  const staleElsewhere = matches.filter((m) => m !== onTarget);
+  const categoryType = job.categoryType?.trim() || "UNCATEGORISED";
 
   if (job.op === "insert") {
-    if (existing) {
+    if (onTarget) {
       // Previous attempt succeeded inside Google Sheets right before timeout — reconcile only!
+      if (staleElsewhere.length > 0) {
+        await cleanupStaleRows(config, sheets, staleElsewhere);
+      }
       await repo.completeOutboxJob({
         jobId: job.jobId,
         spreadsheetId: config.spreadsheetId,
-        sheetGid: config.sheetGid,
+        sheetGid: target.sheetId,
         syncTag,
-        sheetRowNumber: existing.rowIndex + 1,
+        sheetRowNumber: onTarget.rowIndex + 1,
         syncedVersion: job.targetVersion,
       });
       return;
     }
 
-    const { nextRowIndex, gridRowCount } =
-      await sheets.getNextEmptyRowAndGridSize(config);
+    const slot = await sheets.getInsertSlot(config, target);
     await sheets.insertRowAtomic({
       config,
-      targetRowIndex: nextRowIndex,
-      gridRowCount,
+      sheetId: target.sheetId,
+      targetRowIndex: slot.targetRowIndex,
+      gridRowCount: slot.gridRowCount,
+      insertRowAt: slot.insertRowAt,
       syncTag,
       txDate: job.txDate,
       description: job.description,
       categoryType,
       amountCents: job.amountCents,
     });
+    if (slot.insertRowAt !== null) {
+      target.rowCount += 1;
+    }
+    if (staleElsewhere.length > 0) {
+      await cleanupStaleRows(config, sheets, staleElsewhere);
+    }
     await repo.completeOutboxJob({
       jobId: job.jobId,
       spreadsheetId: config.spreadsheetId,
-      sheetGid: config.sheetGid,
+      sheetGid: target.sheetId,
       syncTag,
-      sheetRowNumber: nextRowIndex + 1,
+      sheetRowNumber: slot.targetRowIndex + 1,
       syncedVersion: job.targetVersion,
     });
     return;
   }
 
-  // job.op === "update"
-  if (existing) {
+  // job.op === "update" (handles both in-place edit and crash-safe cross-month tab moves)
+  if (onTarget) {
     await sheets.updateRow({
       config,
-      rowIndex: existing.rowIndex,
+      sheetId: target.sheetId,
+      rowIndex: onTarget.rowIndex,
       txDate: job.txDate,
       description: job.description,
       categoryType,
       amountCents: job.amountCents,
     });
+    if (staleElsewhere.length > 0) {
+      await cleanupStaleRows(config, sheets, staleElsewhere);
+    }
     await repo.completeOutboxJob({
       jobId: job.jobId,
       spreadsheetId: config.spreadsheetId,
-      sheetGid: config.sheetGid,
+      sheetGid: target.sheetId,
       syncTag,
-      sheetRowNumber: existing.rowIndex + 1,
+      sheetRowNumber: onTarget.rowIndex + 1,
       syncedVersion: job.targetVersion,
     });
     return;
   }
 
-  const { nextRowIndex, gridRowCount } =
-    await sheets.getNextEmptyRowAndGridSize(config);
+  // Insert into destination monthly tab FIRST, then remove stale row from previous tab.
+  const slot = await sheets.getInsertSlot(config, target);
   await sheets.insertRowAtomic({
     config,
-    targetRowIndex: nextRowIndex,
-    gridRowCount,
+    sheetId: target.sheetId,
+    targetRowIndex: slot.targetRowIndex,
+    gridRowCount: slot.gridRowCount,
+    insertRowAt: slot.insertRowAt,
     syncTag,
     txDate: job.txDate,
     description: job.description,
     categoryType,
     amountCents: job.amountCents,
   });
+  if (slot.insertRowAt !== null) {
+    target.rowCount += 1;
+  }
+  if (staleElsewhere.length > 0) {
+    await cleanupStaleRows(config, sheets, staleElsewhere);
+  }
   await repo.completeOutboxJob({
     jobId: job.jobId,
     spreadsheetId: config.spreadsheetId,
-    sheetGid: config.sheetGid,
+    sheetGid: target.sheetId,
     syncTag,
-    sheetRowNumber: nextRowIndex + 1,
+    sheetRowNumber: slot.targetRowIndex + 1,
     syncedVersion: job.targetVersion,
   });
 }
@@ -298,10 +367,10 @@ export function createSyncHandler(deps: {
 
       try {
         const jobs = await deps.repo.claimOutboxBatch(hh.id, batchLimit);
+        let cachedTabs: SheetTabDescriptor[] | null = null;
+
         for (let idx = 0; idx < jobs.length; idx += 1) {
           const job = jobs[idx]!;
-          // Renew single-writer lease before each subsequent job so long batches
-          // never outlive TTL and overlap with a second worker.
           if (idx > 0) {
             const renewed = await deps.repo.acquireLock(
               cfg.spreadsheetId,
@@ -314,7 +383,6 @@ export function createSyncHandler(deps: {
             }
           }
 
-          // Preserve per-transaction ordering when an earlier op failed in this batch.
           if (failedTxIds.has(job.transactionId)) {
             await deps.repo.failOutboxJob(
               job.jobId,
@@ -325,6 +393,7 @@ export function createSyncHandler(deps: {
           }
 
           if (
+            cfg.tabRoutingMode === "fixed" &&
             cfg.trackingMode === "developer_metadata" &&
             job.sheetSeq >= DEVELOPER_METADATA_SAFE_ROW_WARN
           ) {
@@ -332,7 +401,10 @@ export function createSyncHandler(deps: {
           }
 
           try {
-            await processSingleJob(job, cfg, deps.sheets, deps.repo);
+            if (cachedTabs === null) {
+              cachedTabs = await deps.sheets.listTabs(cfg.spreadsheetId);
+            }
+            await processSingleJob(job, cfg, cachedTabs, deps.sheets, deps.repo);
             processed += 1;
           } catch (err) {
             failedTxIds.add(job.transactionId);

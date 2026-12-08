@@ -2,32 +2,60 @@ const MAX_AMOUNT_CENTS = 99_999_999_99; // $999,999,999.99 safety cap
 
 const DECIMAL_PATTERN = /^(\d+)(?:\.(\d{1,2}))?$/;
 
+export interface ParseCurrencyOptions {
+  /** Permit negative amounts (e.g. refunds / credit vouchers like "-$15.99"). */
+  allowNegative?: boolean;
+}
+
 /**
- * Parses localized currency strings (e.g. "$14.50", "A$1,234.56", "AUD 42.90")
- * or finite positive numbers into exact integer minor units (cents) without
- * binary floating-point rounding drift.
+ * Parses localized currency strings (e.g. "$14.50", "A$1,234.56", "AUD 42.90",
+ * or "-$15.99" when `allowNegative` is true) or finite numbers into exact
+ * integer minor units (cents) without binary floating-point rounding drift.
  */
-export function parseCurrencyToCents(input: string | number): number {
+export function parseCurrencyToCents(
+  input: string | number,
+  options: ParseCurrencyOptions = {},
+): number {
+  const allowNegative = options.allowNegative === true;
+  let isNegative = false;
   let normalized: string;
 
   if (typeof input === "number") {
-    if (!Number.isFinite(input) || input <= 0) {
-      throw new Error("Amount must be a finite positive number");
+    if (!Number.isFinite(input) || input === 0) {
+      throw new Error("Amount must be a finite non-zero number");
     }
-    normalized = String(input);
+    if (input < 0) {
+      if (!allowNegative) {
+        throw new Error("Amount must be a finite positive number");
+      }
+      isNegative = true;
+      normalized = String(Math.abs(input));
+    } else {
+      normalized = String(input);
+    }
   } else if (typeof input === "string") {
-    const trimmed = input.trim();
-    if (trimmed.length === 0) {
+    let working = input.trim();
+    if (working.length === 0) {
       throw new Error("Amount cannot be empty");
     }
-    if (trimmed.includes("-")) {
-      throw new Error("Amount must be positive");
+    // Accept leading "-" before currency symbol ("-$15.99", "-A$15.99") or immediately after ("$-15.99").
+    if (working.startsWith("-")) {
+      if (!allowNegative) throw new Error("Amount must be positive");
+      isNegative = true;
+      working = working.slice(1).trim();
     }
-    // Strip leading currency codes / symbols (e.g. "AUD", "US$", "A$", "$", "£", "€") and grouping commas/spaces.
-    normalized = trimmed
-      .replace(/^(?:[A-Za-z]{1,3}\s*)?[$£€¥]?\s*/, "")
-      .replace(/,/g, "")
-      .trim();
+    // Strip leading currency codes / symbols (e.g. "AUD", "US$", "A$", "$", "£", "€") and grouping commas.
+    working = working.replace(/^(?:[A-Za-z]{1,3}\s*)?[$£€¥]?\s*/, "").trim();
+    if (working.startsWith("-")) {
+      if (isNegative) throw new Error("Invalid currency amount");
+      if (!allowNegative) throw new Error("Amount must be positive");
+      isNegative = true;
+      working = working.slice(1).trim();
+    }
+    if (working.includes("-")) {
+      throw new Error("Invalid currency amount");
+    }
+    normalized = working.replace(/,/g, "").trim();
   } else {
     throw new Error("Unsupported amount type");
   }
@@ -42,16 +70,16 @@ export function parseCurrencyToCents(input: string | number): number {
 
   const whole = Number(wholeStr);
   const frac = Number(fracStr);
-  const cents = whole * 100 + frac;
+  const absCents = whole * 100 + frac;
 
-  if (!Number.isSafeInteger(cents) || cents <= 0) {
+  if (!Number.isSafeInteger(absCents) || absCents <= 0) {
     throw new Error("Amount must be greater than zero");
   }
-  if (cents > MAX_AMOUNT_CENTS) {
+  if (absCents > MAX_AMOUNT_CENTS) {
     throw new Error("Amount exceeds maximum supported limit");
   }
 
-  return cents;
+  return isNegative ? -absCents : absCents;
 }
 
 export type AmountSignConvention = "positive" | "negative";

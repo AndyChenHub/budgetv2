@@ -100,3 +100,170 @@ export function quoteSheetTabName(tabName: string): string {
   const escaped = tabName.replace(/'/g, "''");
   return `'${escaped}'`;
 }
+
+const SHORT_MONTHS = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+] as const;
+
+export interface SheetTabDescriptor {
+  sheetId: number;
+  title: string;
+  rowCount: number;
+}
+
+/** Normalizes a spreadsheet tab title by removing all whitespace and lowercasing. */
+export function normalizeTabTitle(title: string): string {
+  return title.replace(/\s+/g, "").toLowerCase();
+}
+
+/** Formats canonical monthly member tab name, e.g. `("2026-12-08", "AQ") -> "Dec26 AQ"`. */
+export function formatCanonicalMonthTab(
+  txDate: string,
+  memberSheetCode: string,
+): string {
+  if (!isValidIsoDate(txDate)) {
+    throw new Error(`Invalid ISO calendar date: "${txDate}"`);
+  }
+  const code = memberSheetCode.trim();
+  if (code.length === 0) {
+    throw new Error("memberSheetCode is required for monthly tab routing");
+  }
+  const match = ISO_DATE_PATTERN.exec(txDate)!;
+  const yy = match[1]!.slice(-2);
+  const monthIdx = Number(match[2]) - 1;
+  return `${SHORT_MONTHS[monthIdx]!}${yy} ${code}`;
+}
+
+/**
+ * Resolves a member's monthly tab with whitespace- and case-insensitive matching
+ * so both `"Jul26 AC"` and `"Dec26AC"` match `"AC"` automatically.
+ */
+export function resolveMonthlySheetTab(
+  tabs: ReadonlyArray<SheetTabDescriptor>,
+  txDate: string,
+  memberSheetCode: string,
+): SheetTabDescriptor | null {
+  const canonical = formatCanonicalMonthTab(txDate, memberSheetCode);
+  const targetNorm = normalizeTabTitle(canonical);
+  return tabs.find((t) => normalizeTabTitle(t.title) === targetNorm) ?? null;
+}
+
+export interface BoundedTableOptions {
+  headerMarker?: string;
+  footerMarker?: string;
+  /** Column index of Date inside each sliced row (default 0). */
+  dateColOffset?: number;
+  /** Column indices inspected to determine whether a row is occupied. */
+  dataColOffsets?: ReadonlyArray<number>;
+  /** Fallback 1-based header row count when headerMarker is omitted. */
+  fallbackHeaderRowCount?: number;
+  /** Keep a 1-row blank buffer above footerMarker so SUM ranges expand safely. */
+  autoInsertAboveTotal?: boolean;
+}
+
+export interface BoundedTableSlot {
+  headerRowIndex: number;
+  totalRowIndex: number | null;
+  targetRowIndex: number;
+  /** 0-based row index where `insertDimension` (length 1) should run before writing, or null. */
+  insertRowAt: number | null;
+}
+
+/**
+ * Dynamically locates the transaction table header (`DATE`) and optional footer
+ * (`Total`) inside a monthly sheet's column slice (`J:M`), returning the next
+ * append row strictly above `Total` and whether a row should be inserted inside
+ * the `SUM` range first.
+ */
+export function locateBoundedTableSlot(
+  rows: ReadonlyArray<ReadonlyArray<unknown>>,
+  options: BoundedTableOptions = {},
+): BoundedTableSlot {
+  const dateOffset = options.dateColOffset ?? 0;
+  const headerMarker = options.headerMarker?.trim().toLowerCase() ?? "";
+  const footerMarker = options.footerMarker?.trim().toLowerCase() ?? "";
+  const autoInsert = options.autoInsertAboveTotal !== false;
+
+  let headerRowIndex = (options.fallbackHeaderRowCount ?? 1) - 1;
+  if (headerMarker.length > 0) {
+    let foundHeader = -1;
+    for (let i = 0; i < rows.length; i += 1) {
+      const cell = String(rows[i]?.[dateOffset] ?? "").trim().toLowerCase();
+      if (cell === headerMarker) {
+        foundHeader = i;
+        break;
+      }
+    }
+    if (foundHeader === -1) {
+      throw new Error(
+        `Header marker "${options.headerMarker}" not found in mapped Date column`,
+      );
+    }
+    headerRowIndex = foundHeader;
+  }
+
+  let totalRowIndex: number | null = null;
+  if (footerMarker.length > 0) {
+    for (let i = headerRowIndex + 1; i < rows.length; i += 1) {
+      const cell = String(rows[i]?.[dateOffset] ?? "").trim().toLowerCase();
+      if (cell === footerMarker) {
+        totalRowIndex = i;
+        break;
+      }
+    }
+  }
+
+  const scanEnd = totalRowIndex !== null ? totalRowIndex : rows.length;
+  let lastOccupied = headerRowIndex;
+  for (let i = headerRowIndex + 1; i < scanEnd; i += 1) {
+    const row = rows[i] ?? [];
+    const cells = options.dataColOffsets
+      ? options.dataColOffsets.map((offset) => row[offset])
+      : row;
+    const hasValue = cells.some(
+      (cell) => cell !== undefined && cell !== null && String(cell).trim() !== "",
+    );
+    if (hasValue) {
+      lastOccupied = i;
+    }
+  }
+
+  const targetRowIndex = lastOccupied + 1;
+  let insertRowAt: number | null = null;
+
+  if (totalRowIndex !== null) {
+    if (targetRowIndex >= totalRowIndex) {
+      if (!autoInsert) {
+        throw new Error(
+          `Transaction table above "${options.footerMarker}" row is full`,
+        );
+      }
+      insertRowAt = totalRowIndex;
+    } else if (
+      autoInsert &&
+      targetRowIndex === totalRowIndex - 1 &&
+      totalRowIndex - headerRowIndex >= 3
+    ) {
+      // Keep a 1-row blank buffer inside SUM(...) range so Google Sheets always expands formulas.
+      insertRowAt = targetRowIndex;
+    }
+  }
+
+  return {
+    headerRowIndex,
+    totalRowIndex,
+    targetRowIndex,
+    insertRowAt,
+  };
+}

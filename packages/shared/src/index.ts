@@ -3,6 +3,7 @@ export {
   formatCents,
   parseCurrencyToCents,
   type AmountSignConvention,
+  type ParseCurrencyOptions,
 } from "./money";
 
 export {
@@ -12,9 +13,16 @@ export {
   dateToSheetsSerial,
   decodeSyncTag,
   encodeSyncTag,
+  formatCanonicalMonthTab,
   isValidIsoDate,
+  locateBoundedTableSlot,
+  normalizeTabTitle,
   quoteSheetTabName,
+  resolveMonthlySheetTab,
   sanitizeSheetText,
+  type BoundedTableOptions,
+  type BoundedTableSlot,
+  type SheetTabDescriptor,
 } from "./sheets";
 
 export {
@@ -33,6 +41,7 @@ export {
   deleteTxSchema,
   dismissInboxTxSchema,
   editLoggedTxSchema,
+  setCategoryBudgetSchema,
   sheetConfigSchema,
   type ApplePayIngestPayload,
   type ApproveInboxTxInput,
@@ -40,6 +49,7 @@ export {
   type DeleteTxInput,
   type DismissInboxTxInput,
   type EditLoggedTxInput,
+  type SetCategoryBudgetInput,
   type SheetConfig,
 } from "./schemas";
 

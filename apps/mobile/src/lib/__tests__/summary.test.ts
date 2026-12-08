@@ -8,7 +8,9 @@ const MEMBERS: Member[] = [
     id: "m1",
     householdId: "h1",
     authUserId: null,
-    displayName: "Andy",
+    displayName: "Annie",
+    sheetCode: "AQ",
+    categoryBudgets: { GROCERIES: 40000, SHOPPING: 20000, "DINING OUT": 1000 },
     avatarColor: "#0F766E",
     isActive: true,
     createdAt: "2026-12-01T00:00:00Z",
@@ -17,7 +19,9 @@ const MEMBERS: Member[] = [
     id: "m2",
     householdId: "h1",
     authUserId: null,
-    displayName: "Partner",
+    displayName: "Andrew",
+    sheetCode: "AC",
+    categoryBudgets: { GROCERIES: 40000, SHOPPING: 0, "DINING OUT": 2000 },
     avatarColor: "#2563EB",
     isActive: true,
     createdAt: "2026-12-01T00:00:00Z",
@@ -36,7 +40,7 @@ function tx(partial: Partial<BudgetTransaction>): BudgetTransaction {
     occurredAt: "2026-12-08T01:00:00Z",
     merchantRaw: "Shop",
     description: "Shop",
-    categoryType: "Groceries",
+    categoryType: "GROCERIES",
     amountCents: 1000,
     cardLabel: "Visa",
     version: 2,
@@ -62,37 +66,64 @@ describe("summary helpers", () => {
     expect(months).toEqual(["2026-12", "2026-11"]);
   });
 
-  it("computes exact integer cent totals grouped by category and member", () => {
+  it("computes net integer cent totals with refunds, category budgets, and left-to-spend", () => {
     const summary = computeMonthlySummary(
       [
-        tx({ id: "1", memberId: "m1", categoryType: "Groceries", amountCents: 6000 }),
-        tx({ id: "2", memberId: "m2", categoryType: "Groceries", amountCents: 1500 }),
-        tx({ id: "3", memberId: "m2", categoryType: "Dining", amountCents: 2500 }),
-        tx({ id: "4", memberId: "m1", status: "inbox", amountCents: 9999 }),
-        tx({ id: "5", memberId: "m1", txDate: "2026-11-20", amountCents: 5000 }),
+        tx({ id: "1", memberId: "m1", categoryType: "GROCERIES", amountCents: 6000 }),
+        tx({ id: "2", memberId: "m2", categoryType: "GROCERIES", amountCents: 1500 }),
+        tx({ id: "3", memberId: "m2", categoryType: "DINING OUT", amountCents: 4000 }),
+        tx({ id: "4", memberId: "m1", categoryType: "SHOPPING", amountCents: -1500 }),
+        tx({ id: "5", memberId: "m1", status: "inbox", amountCents: 9999 }),
+        tx({ id: "6", memberId: "m1", txDate: "2026-11-20", amountCents: 5000 }),
       ],
       MEMBERS,
       "2026-12",
+      { categories: ["SHOPPING", "GROCERIES", "DINING OUT", "TRAVEL"] },
     );
 
     expect(summary.totalCents).toBe(10000);
-    expect(summary.transactionCount).toBe(3);
-    expect(summary.byCategory[0]).toEqual({
-      category: "Groceries",
-      totalCents: 7500,
-      count: 2,
-      percent: 75,
-    });
-    expect(summary.byCategory[1]).toEqual({
-      category: "Dining",
-      totalCents: 2500,
-      count: 1,
-      percent: 25,
-    });
-    expect(summary.byMember[0]?.displayName).toBe("Andy");
-    expect(summary.byMember[0]?.totalCents).toBe(6000);
-    expect(summary.byMember[1]?.displayName).toBe("Partner");
-    expect(summary.byMember[1]?.totalCents).toBe(4000);
+    expect(summary.refundTotalCents).toBe(-1500);
+    expect(summary.totalBudgetCents).toBe(103000);
+    expect(summary.leftToSpendCents).toBe(93000);
+    expect(summary.transactionCount).toBe(4);
+
+    const shopping = summary.byCategory.find((c) => c.category === "SHOPPING")!;
+    expect(shopping.totalCents).toBe(-1500);
+    expect(shopping.leftToSpendCents).toBe(21500);
+
+    const dining = summary.byCategory.find((c) => c.category === "DINING OUT")!;
+    expect(dining.budgetCents).toBe(3000);
+    expect(dining.isOverBudget).toBe(true);
+    expect(dining.leftToSpendCents).toBe(-1000);
+
+    const travel = summary.byCategory.find((c) => c.category === "TRAVEL")!;
+    expect(travel.totalCents).toBe(0);
+    expect(travel.budgetPercent).toBeNull();
+  });
+
+  it("filters cleanly to a single member scope", () => {
+    const annieOnly = computeMonthlySummary(
+      [
+        tx({ id: "1", memberId: "m1", categoryType: "GROCERIES", amountCents: 5000 }),
+        tx({ id: "2", memberId: "m2", categoryType: "GROCERIES", amountCents: 9000 }),
+      ],
+      MEMBERS,
+      "2026-12",
+      { memberId: "m1" },
+    );
+    expect(annieOnly.totalCents).toBe(5000);
+    expect(annieOnly.totalBudgetCents).toBe(61000);
+
+    // Uncapped category (budgetCents === 0) must NOT be flagged over budget just because another category has a cap.
+    const uncappedSpend = computeMonthlySummary(
+      [tx({ id: "u1", memberId: "m1", categoryType: "TRAVEL", amountCents: 1200 })],
+      MEMBERS,
+      "2026-12",
+      { memberId: "m1", categories: ["GROCERIES", "TRAVEL"] },
+    );
+    const travel = uncappedSpend.byCategory.find((c) => c.category === "TRAVEL")!;
+    expect(travel.budgetCents).toBe(0);
+    expect(travel.isOverBudget).toBe(false);
   });
 
   it("formats readable month labels and returns YYYY-MM for current month", () => {

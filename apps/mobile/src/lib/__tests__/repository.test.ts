@@ -118,6 +118,14 @@ describe("DemoBudgetRepository (AC-004, AC-005)", () => {
   it("edits logged tx with version check, retries failed sync, and simulates Apple Pay tap", async () => {
     const repo = new DemoBudgetRepository();
     const members = await repo.listMembers();
+    expect(members.map((m) => m.sheetCode)).toEqual(["AQ", "AC"]);
+    const updatedBudgetMember = await repo.setCategoryBudget({
+      memberId: members[0]!.id,
+      categoryType: "TRAVEL",
+      budgetCents: 25000,
+    });
+    expect(updatedBudgetMember.categoryBudgets.TRAVEL).toBe(25000);
+
     const tapped = await repo.simulateApplePayTap(members[0]!.id);
     expect(tapped.status).toBe("inbox");
     expect(tapped.source).toBe("apple_pay_shortcut");
@@ -165,6 +173,26 @@ describe("DemoBudgetRepository (AC-004, AC-005)", () => {
     ).rejects.toBeInstanceOf(OptimisticConcurrencyError);
 
     expect(typeof repo.subscribe()).toBe("function");
+
+    const updatedMember = await repo.setCategoryBudget({
+      memberId: members[0]!.id,
+      categoryType: "GROCERIES",
+      budgetCents: 45000,
+    });
+    expect(updatedMember.categoryBudgets.GROCERIES).toBe(45000);
+
+    // Negative refund creation works cleanly
+    const refund = await repo.createManualTx({
+      householdId: (await repo.getHousehold()).id,
+      memberId: members[0]!.id,
+      status: "logged",
+      txDate: "2026-12-08",
+      description: "Credit Voucher",
+      categoryType: "SHOPPING",
+      amountCents: -1599,
+      clientMutationId: "00000000-0000-4000-8000-000000009099",
+    });
+    expect(refund.amountCents).toBe(-1599);
   });
 });
 
@@ -217,6 +245,20 @@ describe("SupabaseBudgetRepository contract & env detection", () => {
       })
       .mockResolvedValueOnce({
         data: { outcome: "ok", transaction: { ...SAMPLE_RPC_ROW, status: "deleted" } },
+        error: null,
+      })
+      .mockResolvedValueOnce({
+        data: {
+          id: "00000000-0000-4000-8000-000000000010",
+          household_id: "00000000-0000-4000-8000-000000000001",
+          auth_user_id: null,
+          display_name: "Annie",
+          sheet_code: "AQ",
+          category_budgets: { GROCERIES: 45000 },
+          avatar_color: "#0F766E",
+          is_active: true,
+          created_at: "2026-12-01T00:00:00Z",
+        },
         error: null,
       })
       .mockResolvedValueOnce({ data: true, error: null });
@@ -359,6 +401,13 @@ describe("SupabaseBudgetRepository contract & env detection", () => {
       idempotencyKey: "00000000-0000-4000-8000-000000009105",
     });
     expect(del.status).toBe("deleted");
+    const budgeted = await repo.setCategoryBudget({
+      memberId: "00000000-0000-4000-8000-000000000010",
+      categoryType: "GROCERIES",
+      budgetCents: 45000,
+    });
+    expect(budgeted.sheetCode).toBe("AQ");
+    expect(budgeted.categoryBudgets.GROCERIES).toBe(45000);
     expect(await repo.retrySync(SAMPLE_RPC_ROW.id)).toBe(true);
     await expect(repo.retrySync("not-a-uuid")).rejects.toThrow("UUID");
 
