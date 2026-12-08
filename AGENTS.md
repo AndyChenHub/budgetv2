@@ -30,7 +30,7 @@ Household iOS budgeting app (2–10 users) built with **Expo / React Native (Typ
 5. **Formula injection defense:** Sanitize leading `=`, `+`, `-`, `@`, `\t`, `\r` in merchant/description strings written to Sheets.
 6. **Compact Developer Metadata:** Google Sheets enforces a 30,000-character per-sheet limit on Developer Metadata; use key `"t"` + short base36 `sync_tag` (or switch `trackingMode` to `'hidden_column'` for >3,000 rows on one tab).
 7. **Secrets stay server-side:** Never commit `.env` or GCP private keys, and never bundle Google Service Account credentials or Supabase service-role keys into `apps/mobile/`.
-8. **Auth status:** User login UI is intentionally deferred in MVP v0, **but** `ingest-apple-pay` requires per-member SHA-256 hashed `X-Ingest-Token` headers. Require real auth + strict JWT RLS before any public distribution.
+8. **Auth status:** Live Supabase mode requires email/password **Supabase Auth** sign-in (`AuthScreen`) bound strictly to `members.auth_user_id` (`auth.uid()`); Demo Mode keeps the local profile switcher. `ingest-apple-pay` requires per-member SHA-256 hashed `X-Ingest-Token` headers. Apply `supabase/hardening/enable_auth_rls.sql` after linking `members.auth_user_id` to enforce strict server-side JWT RLS.
 
 ## Spreadsheet Target (Verified Multi-Tab Workbook Structure)
 

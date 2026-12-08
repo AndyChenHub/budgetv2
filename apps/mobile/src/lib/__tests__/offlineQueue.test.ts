@@ -150,6 +150,29 @@ describe("OfflineMutationQueue (AC-008)", () => {
     ]);
   });
 
+  it("loads persisted mutations before flushing so an early flush cannot wipe storage", async () => {
+    const storage = makeMemoryStorage();
+    const writer = new OfflineMutationQueue(storage);
+    await writer.enqueue({
+      kind: "dismiss_inbox",
+      payload: {
+        transactionId: "00000000-0000-4000-8000-000000000120",
+        expectedVersion: 1,
+        idempotencyKey: "00000000-0000-4000-8000-000000000501",
+      },
+    });
+
+    const freshQueue = new OfflineMutationQueue(storage);
+    const seen: string[] = [];
+    const summary = await freshQueue.flush(async (item) => {
+      seen.push(item.idempotencyKey);
+    });
+
+    expect(seen).toEqual(["00000000-0000-4000-8000-000000000501"]);
+    expect(summary.succeeded).toBe(1);
+    expect(freshQueue.getItems()).toHaveLength(0);
+  });
+
   it("applies optimistic overlay for queued approve, edit, create, and dismiss commands", () => {
     const overlaid = applyQueuedMutationsOverlay(
       [

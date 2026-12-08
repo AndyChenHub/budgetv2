@@ -5,6 +5,8 @@ import * as Linking from "expo-linking";
 import { useState } from "react";
 import {
   ActivityIndicator,
+  Alert,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -47,6 +49,8 @@ const FLARESTORE_SOURCE_URL = getFlareStoreSourceUrl(GITHUB_REPO);
 export default function SettingsScreen() {
   const {
     mode,
+    authUser,
+    signOut,
     ingestWebhookUrl,
     household,
     members,
@@ -58,8 +62,45 @@ export default function SettingsScreen() {
 
   const [copiedField, setCopiedField] = useState<string | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
   const [updateResult, setUpdateResult] =
     useState<AppUpdateCheckResult | null>(null);
+
+  async function executeSignOut() {
+    setSigningOut(true);
+    try {
+      await signOut();
+    } finally {
+      setSigningOut(false);
+    }
+  }
+
+  function handleSignOutPress() {
+    if (queuedMutations.length === 0) {
+      void executeSignOut();
+      return;
+    }
+    const msg = `You have ${queuedMutations.length} offline change(s) queued. They stay safely saved for your account on this device and will sync next time you sign back in.`;
+    if (Platform.OS === "web") {
+      const ok =
+        typeof (globalThis as { confirm?: (m: string) => boolean }).confirm ===
+        "function"
+          ? (globalThis as { confirm: (m: string) => boolean }).confirm(
+              `Sign out now?\n\n${msg}`,
+            )
+          : true;
+      if (ok) void executeSignOut();
+      return;
+    }
+    Alert.alert("Sign out now?", msg, [
+      { text: "Cancel", style: "cancel" },
+      {
+        text: "Sign Out",
+        style: "destructive",
+        onPress: () => void executeSignOut(),
+      },
+    ]);
+  }
 
   async function copy(label: string, value: string) {
     await Clipboard.setStringAsync(value);
@@ -105,50 +146,114 @@ export default function SettingsScreen() {
           <Text style={styles.title}>Settings</Text>
         </View>
 
-        <View style={styles.card}>
-          <Text style={styles.cardTitle}>Your Profile (Auth Deferred)</Text>
-          <Text style={styles.cardSub}>
-            Choose who is using this iPhone. Transactions only shows your own
-            entries; Summary combines everyone in the household. Full login UI
-            will replace this selector when auth is enabled.
-          </Text>
-          <View style={styles.memberList}>
-            {members.map((m) => {
-              const selected = activeMember?.id === m.id;
-              return (
-                <Pressable
-                  key={m.id}
-                  onPress={() => void setActiveMemberId(m.id)}
-                  style={[styles.memberRow, selected && styles.memberRowActive]}
-                  accessibilityRole="radio"
-                  aria-checked={selected}
-                  accessibilityState={{ selected }}
-                >
-                  <View style={styles.memberLeft}>
-                    <View
-                      style={[styles.avatar, { backgroundColor: m.avatarColor }]}
-                    >
-                      <Text style={styles.avatarText}>
-                        {m.displayName.slice(0, 1).toUpperCase()}
-                      </Text>
-                    </View>
-                    <Text style={styles.memberName}>
-                      {m.displayName}
-                      {m.sheetCode ? ` (${m.sheetCode})` : ""}
+        {mode === "supabase" ? (
+          <View style={styles.card}>
+            <View style={styles.updateHeaderRow}>
+              <Text style={styles.cardTitle}>Your Account</Text>
+              <Text style={styles.authPill}>Signed in</Text>
+            </View>
+            {activeMember ? (
+              <View style={[styles.memberRow, styles.memberRowActive]}>
+                <View style={styles.memberLeft}>
+                  <View
+                    style={[
+                      styles.avatar,
+                      { backgroundColor: activeMember.avatarColor },
+                    ]}
+                  >
+                    <Text style={styles.avatarText}>
+                      {activeMember.displayName.slice(0, 1).toUpperCase()}
                     </Text>
                   </View>
-                  {selected ? (
-                    <Ionicons
-                      name="checkmark-circle"
-                      size={22}
-                      color={COLORS.primary}
-                    />
-                  ) : null}
-                </Pressable>
-              );
-            })}
+                  <View style={styles.accountMeta}>
+                    <Text style={styles.memberName}>
+                      {activeMember.displayName}
+                      {activeMember.sheetCode
+                        ? ` (${activeMember.sheetCode})`
+                        : ""}
+                    </Text>
+                    {authUser?.email ? (
+                      <Text style={styles.accountEmail} numberOfLines={1}>
+                        {authUser.email}
+                      </Text>
+                    ) : null}
+                  </View>
+                </View>
+                <Ionicons
+                  name="shield-checkmark"
+                  size={20}
+                  color={COLORS.primary}
+                />
+              </View>
+            ) : null}
+            <Text style={styles.cardSub}>
+              Transactions only shows your own entries; Summary combines
+              everyone in the household.
+            </Text>
+            <Pressable
+              onPress={handleSignOutPress}
+              disabled={signingOut}
+              style={[
+                styles.signOutBtn,
+                signingOut && styles.actionBtnDisabled,
+              ]}
+              accessibilityRole="button"
+            >
+              <Ionicons
+                name="log-out-outline"
+                size={16}
+                color={COLORS.danger}
+              />
+              <Text style={styles.signOutBtnText}>
+                {signingOut ? "Signing out…" : "Sign Out"}
+              </Text>
+            </Pressable>
           </View>
-        </View>
+        ) : (
+          <View style={styles.card}>
+            <Text style={styles.cardTitle}>Your Profile (Demo Mode)</Text>
+            <Text style={styles.cardSub}>
+              Switch profiles to test personal isolation locally. Live Supabase
+              builds require signing in with your email and password.
+            </Text>
+            <View style={styles.memberList} accessibilityRole="radiogroup">
+              {members.map((m) => {
+                const selected = activeMember?.id === m.id;
+                return (
+                  <Pressable
+                    key={m.id}
+                    onPress={() => void setActiveMemberId(m.id)}
+                    style={[styles.memberRow, selected && styles.memberRowActive]}
+                    accessibilityRole="radio"
+                    aria-checked={selected}
+                    accessibilityState={{ selected }}
+                  >
+                    <View style={styles.memberLeft}>
+                      <View
+                        style={[styles.avatar, { backgroundColor: m.avatarColor }]}
+                      >
+                        <Text style={styles.avatarText}>
+                          {m.displayName.slice(0, 1).toUpperCase()}
+                        </Text>
+                      </View>
+                      <Text style={styles.memberName}>
+                        {m.displayName}
+                        {m.sheetCode ? ` (${m.sheetCode})` : ""}
+                      </Text>
+                    </View>
+                    {selected ? (
+                      <Ionicons
+                        name="checkmark-circle"
+                        size={22}
+                        color={COLORS.primary}
+                      />
+                    ) : null}
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+        )}
 
         <View style={styles.card}>
           <View style={styles.updateHeaderRow}>
@@ -556,7 +661,32 @@ const styles = StyleSheet.create({
     borderColor: COLORS.primary,
     backgroundColor: COLORS.primarySoft,
   },
-  memberLeft: { flexDirection: "row", alignItems: "center", gap: SPACING.md },
+  memberLeft: { flexDirection: "row", alignItems: "center", gap: SPACING.md, flex: 1 },
+  accountMeta: { flex: 1, gap: 2 },
+  accountEmail: { fontSize: 12, color: COLORS.inkSecondary },
+  authPill: {
+    fontSize: 11,
+    fontWeight: "700",
+    color: COLORS.success,
+    backgroundColor: COLORS.successSoft,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: RADIUS.pill,
+    overflow: "hidden",
+  },
+  signOutBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    borderWidth: 1,
+    borderColor: COLORS.dangerSoft,
+    backgroundColor: COLORS.dangerSoft,
+    borderRadius: RADIUS.md,
+    paddingVertical: 10,
+    marginTop: SPACING.xs,
+  },
+  signOutBtnText: { color: COLORS.danger, fontSize: 14, fontWeight: "700" },
   avatar: {
     width: 34,
     height: 34,

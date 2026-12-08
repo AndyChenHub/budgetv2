@@ -24,7 +24,7 @@ import { generateUuid, getLocalTodayIso } from "./id";
 
 export interface BudgetRepository {
   readonly mode: "demo" | "supabase";
-  getHousehold(): Promise<Household>;
+  getHousehold(): Promise<Household | null>;
   listMembers(): Promise<Member[]>;
   listTransactions(): Promise<BudgetTransaction[]>;
   createManualTx(input: CreateManualTxInput): Promise<BudgetTransaction>;
@@ -143,15 +143,18 @@ export class SupabaseBudgetRepository implements BudgetRepository {
     private readonly pageSize = DEFAULT_TRANSACTION_PAGE_SIZE,
   ) {}
 
-  async getHousehold(): Promise<Household> {
+  async getHousehold(): Promise<Household | null> {
     const { data, error } = await this.client
       .from("households")
       .select("id, name, currency_code, categories, sheet_config, created_at")
       .eq("id", this.householdId)
-      .single();
+      .maybeSingle();
 
-    if (error || !data) {
-      throw new Error(`Failed to load household: ${error?.message ?? "not found"}`);
+    if (error) {
+      throw new Error(`Failed to load household: ${error.message}`);
+    }
+    if (!data) {
+      return null;
     }
     return {
       id: data.id as string,

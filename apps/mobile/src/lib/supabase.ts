@@ -2,6 +2,12 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 
 export const DEFAULT_HOUSEHOLD_ID = "00000000-0000-4000-8000-000000000001";
 
+export interface SupabaseAuthStorage {
+  getItem(key: string): Promise<string | null>;
+  setItem(key: string, value: string): Promise<void>;
+  removeItem(key: string): Promise<void>;
+}
+
 export function getAppEnv() {
   const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL?.trim() ?? "";
   const supabaseAnonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY?.trim() ?? "";
@@ -31,16 +37,26 @@ export function getAppEnv() {
 
 let cachedClient: SupabaseClient | null = null;
 
-export function getSupabaseClient(): SupabaseClient {
+/**
+ * Returns the singleton Supabase client. Pass `AsyncStorage` from the React
+ * Native / Expo layer to enable persisted sessions and automatic token refresh
+ * across iOS launches while keeping this module Node-testable under Vitest.
+ */
+export function getSupabaseClient(
+  storage?: SupabaseAuthStorage,
+): SupabaseClient {
   if (cachedClient) return cachedClient;
   const env = getAppEnv();
   if (env.demoMode) {
     throw new Error("Supabase client requested while running in demo mode");
   }
+  const hasStorage = Boolean(storage);
   cachedClient = createClient(env.supabaseUrl, env.supabaseAnonKey, {
     auth: {
-      persistSession: false,
-      autoRefreshToken: false,
+      ...(storage ? { storage } : {}),
+      persistSession: hasStorage,
+      autoRefreshToken: hasStorage,
+      detectSessionInUrl: false,
     },
   });
   return cachedClient;

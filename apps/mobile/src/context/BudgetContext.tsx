@@ -7,6 +7,7 @@ import {
   type Household,
   type Member,
 } from "@budget-app/shared";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   createContext,
   useCallback,
@@ -17,6 +18,13 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { AppState, Platform } from "react-native";
+import {
+  formatAuthError,
+  resolveSignedInMember,
+  validateSignInCredentials,
+  type AuthUserInfo,
+} from "../lib/auth";
 import { generateUuid } from "../lib/id";
 import {
   OfflineMutationQueue,
@@ -34,6 +42,10 @@ import { getAppEnv, getSupabaseClient } from "../lib/supabase";
 import { countUnsortedForMember } from "../lib/transactions";
 
 const ACTIVE_MEMBER_STORAGE_KEY = "budget_app_active_member_id_v1";
+const DEMO_QUEUE_STORAGE_KEY = "budget_app_offline_queue_v1";
+
+export type AuthStatus = "demo" | "loading" | "signed_out" | "signed_in";
+export type MemberLinkStatus = "loading" | "linked" | "unlinked";
 
 interface SaveValues {
   txDate: string;
@@ -44,6 +56,11 @@ interface SaveValues {
 
 interface BudgetContextValue {
   mode: "demo" | "supabase";
+  authStatus: AuthStatus;
+  authUser: AuthUserInfo | null;
+  memberLinkStatus: MemberLinkStatus;
+  signInWithPassword: (email: string, password: string) => Promise<void>;
+  signOut: () => Promise<void>;
   ingestWebhookUrl: string;
   loading: boolean;
   refreshing: boolean;
@@ -88,16 +105,25 @@ const FALLBACK_HOUSEHOLD: Household = {
 
 const BudgetContext = createContext<BudgetContextValue | null>(null);
 
-function createRepository(): { repo: BudgetRepository; ingestWebhookUrl: string } {
+interface RepoBundle {
+  repo: BudgetRepository;
+  supabase: SupabaseClient | null;
+  ingestWebhookUrl: string;
+}
+
+function createRepositoryBundle(): RepoBundle {
   const env = getAppEnv();
   if (env.demoMode) {
     return {
       repo: new DemoBudgetRepository(),
+      supabase: null,
       ingestWebhookUrl: env.ingestWebhookUrl,
     };
   }
+  const supabase = getSupabaseClient(AsyncStorage);
   return {
-    repo: new SupabaseBudgetRepository(getSupabaseClient(), env.householdId),
+    repo: new SupabaseBudgetRepository(supabase, env.householdId),
+    supabase,
     ingestWebhookUrl: env.ingestWebhookUrl,
   };
 }
@@ -114,41 +140,133 @@ function isLikelyNetworkError(err: unknown): boolean {
 }
 
 export function BudgetProvider({ children }: { children: ReactNode }) {
-  const repoBundleRef = useRef<{
-    repo: BudgetRepository;
-    ingestWebhookUrl: string;
-  } | null>(null);
+  const repoBundleRef = useRef<RepoBundle | null>(null);
   if (!repoBundleRef.current) {
-    repoBundleRef.current = createRepository();
+    repoBundleRef.current = createRepositoryBundle();
   }
-  const { repo, ingestWebhookUrl } = repoBundleRef.current;
+  const { repo, supabase, ingestWebhookUrl } = repoBundleRef.current;
+  const isDemo = repo.mode === "demo";
 
-  const queueRef = useRef<OfflineMutationQueue | null>(null);
-  if (!queueRef.current) {
-    queueRef.current = new OfflineMutationQueue(AsyncStorage);
-  }
-  const queue = queueRef.current;
-
+  const [authStatus, setAuthStatus] = useState<AuthStatus>(
+    isDemo ? "demo" : "loading",
+  );
+  const [authUser, setAuthUser] = useState<AuthUserInfo | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [conflictNotice, setConflictNotice] = useState<string | null>(null);
   const [household, setHousehold] = useState<Household>(FALLBACK_HOUSEHOLD);
   const [members, setMembers] = useState<Member[]>([]);
-  const [activeMemberId, setActiveMemberIdState] = useState<string | null>(null);
+  const [demoMemberId, setDemoMemberId] = useState<string | null>(null);
   const [serverTransactions, setServerTransactions] = useState<
     BudgetTransaction[]
   >([]);
   const [queuedMutations, setQueuedMutations] = useState<QueuedMutation[]>([]);
   const fetchSeqRef = useRef(0);
+  const prevAuthUidRef = useRef<string | null>(null);
+
+  // Scope persisted offline queue per authenticated Supabase user so queued
+  // edits never cross profiles on a shared device.
+  const queueKey = isDemo
+    ? DEMO_QUEUE_STORAGE_KEY
+    : authUser
+      ? `${DEMO_QUEUE_STORAGE_KEY}:${authUser.id}`
+      : null;
+
+  const queue = useMemo(
+    () => (queueKey ? new OfflineMutationQueue(AsyncStorage, queueKey) : null),
+    [queueKey],
+  );
+
+  // Restore & listen to Supabase Auth sessions in live mode.
+  useEffect(() => {
+    if (!supabase) return;
+    let active = true;
+
+    const applySession = (user: { id: string; email?: string | null } | null) => {
+      if (!active) return;
+      if (user) {
+        const nextEmail = user.email ?? null;
+        if (prevAuthUidRef.current !== user.id) {
+          prevAuthUidRef.current = user.id;
+          fetchSeqRef.current += 1;
+          setLoading(true);
+          setRefreshing(false);
+          setHousehold(FALLBACK_HOUSEHOLD);
+          setMembers([]);
+          setServerTransactions([]);
+          setQueuedMutations([]);
+          setError(null);
+          setConflictNotice(null);
+        }
+        setAuthUser((prev) =>
+          prev?.id === user.id && prev?.email === nextEmail
+            ? prev
+            : { id: user.id, email: nextEmail },
+        );
+        setAuthStatus("signed_in");
+      } else {
+        prevAuthUidRef.current = null;
+        fetchSeqRef.current += 1;
+        setAuthUser(null);
+        setAuthStatus("signed_out");
+        setHousehold(FALLBACK_HOUSEHOLD);
+        setMembers([]);
+        setServerTransactions([]);
+        setQueuedMutations([]);
+        setError(null);
+        setConflictNotice(null);
+        setLoading(false);
+        setRefreshing(false);
+      }
+    };
+
+    void supabase.auth
+      .getSession()
+      .then(({ data }) => {
+        applySession(data.session?.user ?? null);
+      })
+      .catch(() => {
+        applySession(null);
+      });
+
+    const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
+      applySession(session?.user ?? null);
+    });
+
+    // Keep JWT auto-refresh running only while iOS/Android app is foregrounded.
+    if (Platform.OS !== "web" && AppState.currentState === "active") {
+      void supabase.auth.startAutoRefresh();
+    }
+    const appStateSub =
+      Platform.OS !== "web"
+        ? AppState.addEventListener("change", (nextState) => {
+            if (nextState === "active") {
+              void supabase.auth.startAutoRefresh();
+            } else {
+              void supabase.auth.stopAutoRefresh();
+            }
+          })
+        : null;
+
+    return () => {
+      active = false;
+      sub.subscription.unsubscribe();
+      appStateSub?.remove();
+      if (Platform.OS !== "web") {
+        void supabase.auth.stopAutoRefresh();
+      }
+    };
+  }, [supabase]);
 
   const fetchLatestTransactions = useCallback(async () => {
+    if (!isDemo && authStatus !== "signed_in") return;
     const seq = ++fetchSeqRef.current;
     const txs = await repo.listTransactions();
     if (seq === fetchSeqRef.current) {
       setServerTransactions(txs);
     }
-  }, [repo]);
+  }, [isDemo, authStatus, repo]);
 
   const executeCommand = useCallback(
     async (command: MutationCommand): Promise<BudgetTransaction> => {
@@ -170,39 +288,70 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
 
   const loadAll = useCallback(
     async (isRefresh = false) => {
-      if (isRefresh) setRefreshing(true);
+      if (!isDemo && authStatus !== "signed_in") {
+        setLoading(false);
+        setRefreshing(false);
+        return;
+      }
+      if (isRefresh) {
+        setRefreshing(true);
+      } else {
+        setLoading(true);
+      }
+      const seq = ++fetchSeqRef.current;
       try {
-        const seq = ++fetchSeqRef.current;
         const [hh, mems, txs, savedMemberId, qItems] = await Promise.all([
           repo.getHousehold(),
           repo.listMembers(),
           repo.listTransactions(),
-          AsyncStorage.getItem(ACTIVE_MEMBER_STORAGE_KEY),
-          queue.load(),
+          isDemo ? AsyncStorage.getItem(ACTIVE_MEMBER_STORAGE_KEY) : Promise.resolve(null),
+          queue ? queue.load() : Promise.resolve([]),
         ]);
+        if (seq !== fetchSeqRef.current) return;
+        if (!hh) {
+          if (
+            isDemo ||
+            resolveSignedInMember(mems, authUser?.id).status === "linked"
+          ) {
+            throw new Error("Failed to load household: not found");
+          }
+          // Under strict RLS (`enable_auth_rls.sql`), an authenticated but
+          // unlinked user receives 0 rows from `households` and `members_public`.
+          // Surface the unlinked profile helper cleanly instead of a load error.
+          setHousehold(FALLBACK_HOUSEHOLD);
+          setMembers(mems);
+          setServerTransactions([]);
+          setQueuedMutations(qItems);
+          setError(null);
+          return;
+        }
         setHousehold(hh);
         setMembers(mems);
-        if (seq === fetchSeqRef.current) {
-          setServerTransactions(txs);
-        }
+        setServerTransactions(txs);
         setQueuedMutations(qItems);
         setError(null);
 
-        const validSaved = mems.find((m) => m.id === savedMemberId);
-        setActiveMemberIdState((prev) => {
-          if (prev && mems.some((m) => m.id === prev)) return prev;
-          return validSaved?.id ?? mems[0]?.id ?? null;
-        });
+        if (isDemo) {
+          const validSaved = mems.find((m) => m.id === savedMemberId);
+          setDemoMemberId((prev) => {
+            if (prev && mems.some((m) => m.id === prev)) return prev;
+            return validSaved?.id ?? mems[0]?.id ?? null;
+          });
+        }
       } catch (err) {
-        setError(
-          err instanceof Error ? err.message : "Failed to load budget data",
-        );
+        if (seq === fetchSeqRef.current) {
+          setError(
+            err instanceof Error ? err.message : "Failed to load budget data",
+          );
+        }
       } finally {
-        setLoading(false);
-        setRefreshing(false);
+        if (seq === fetchSeqRef.current) {
+          setLoading(false);
+          setRefreshing(false);
+        }
       }
     },
-    [repo, queue],
+    [isDemo, authStatus, authUser?.id, repo, queue],
   );
 
   const handleConflicts = useCallback((conflicts: ConflictReport[]) => {
@@ -214,9 +363,12 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const flushOfflineQueue = useCallback(async () => {
+    if (!queue) return;
+    const seq = fetchSeqRef.current;
     const summary = await queue.flush(async (item) => {
       await executeCommand(item.command);
     });
+    if (seq !== fetchSeqRef.current) return;
     setQueuedMutations(queue.getItems());
     handleConflicts(summary.conflicts);
     if (summary.succeeded > 0 || summary.conflicts.length > 0) {
@@ -224,7 +376,11 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
     }
   }, [queue, executeCommand, handleConflicts, fetchLatestTransactions]);
 
+  // Only load data & open Realtime subscription in Demo Mode or after sign-in.
   useEffect(() => {
+    if (authStatus !== "demo" && authStatus !== "signed_in") {
+      return;
+    }
     void loadAll(false);
     let timer: ReturnType<typeof setTimeout> | null = null;
     const unsub = repo.subscribe(() => {
@@ -237,12 +393,46 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
       if (timer) clearTimeout(timer);
       unsub();
     };
-  }, [loadAll, repo, fetchLatestTransactions]);
+  }, [authStatus, authUser?.id, loadAll, repo, fetchLatestTransactions]);
 
-  const setActiveMemberId = useCallback(async (id: string) => {
-    setActiveMemberIdState(id);
-    await AsyncStorage.setItem(ACTIVE_MEMBER_STORAGE_KEY, id);
-  }, []);
+  const signInWithPassword = useCallback(
+    async (rawEmail: string, password: string) => {
+      if (!supabase) return;
+      const check = validateSignInCredentials(rawEmail, password);
+      if (!check.ok) {
+        throw new Error(check.message);
+      }
+      const { error: authErr } = await supabase.auth.signInWithPassword({
+        email: check.email,
+        password: check.password,
+      });
+      if (authErr) {
+        throw new Error(formatAuthError(authErr));
+      }
+    },
+    [supabase],
+  );
+
+  const signOut = useCallback(async () => {
+    if (!supabase) return;
+    try {
+      const { error: signOutErr } = await supabase.auth.signOut();
+      if (signOutErr) {
+        await supabase.auth.signOut({ scope: "local" }).catch(() => undefined);
+      }
+    } catch {
+      await supabase.auth.signOut({ scope: "local" }).catch(() => undefined);
+    }
+  }, [supabase]);
+
+  const setActiveMemberId = useCallback(
+    async (id: string) => {
+      if (!isDemo) return;
+      setDemoMemberId(id);
+      await AsyncStorage.setItem(ACTIVE_MEMBER_STORAGE_KEY, id);
+    },
+    [isDemo],
+  );
 
   const runResilientMutation = useCallback(
     async (command: MutationCommand) => {
@@ -255,7 +445,7 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
           await fetchLatestTransactions();
           throw err;
         }
-        if (isLikelyNetworkError(err)) {
+        if (queue && isLikelyNetworkError(err)) {
           await queue.enqueue(command);
           setQueuedMutations(queue.getItems());
           return;
@@ -266,15 +456,36 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
     [executeCommand, queue, fetchLatestTransactions],
   );
 
-  const activeMember = useMemo(
-    () => members.find((m) => m.id === activeMemberId) ?? members[0] ?? null,
-    [members, activeMemberId],
-  );
+  // In live mode, bind strictly to `auth.uid()` — NEVER fall back to `members[0]`.
+  const { activeMember, memberLinkStatus } = useMemo<{
+    activeMember: Member | null;
+    memberLinkStatus: MemberLinkStatus;
+  }>(() => {
+    if (isDemo) {
+      const m = members.find((x) => x.id === demoMemberId) ?? members[0] ?? null;
+      return {
+        activeMember: m,
+        memberLinkStatus: loading ? "loading" : m ? "linked" : "unlinked",
+      };
+    }
+    if (authStatus !== "signed_in" || loading) {
+      return { activeMember: null, memberLinkStatus: "loading" };
+    }
+    const resolved = resolveSignedInMember(members, authUser?.id);
+    if (resolved.status === "linked") {
+      return { activeMember: resolved.member, memberLinkStatus: "linked" };
+    }
+    return { activeMember: null, memberLinkStatus: "unlinked" };
+  }, [isDemo, members, demoMemberId, authStatus, loading, authUser?.id]);
 
   const createManual = useCallback(
     async (values: SaveValues) => {
       if (!activeMember) {
-        throw new Error("Select an active household member in Settings first.");
+        throw new Error(
+          isDemo
+            ? "Select an active household member in Settings first."
+            : "Your account is not linked to an active household profile.",
+        );
       }
       await runResilientMutation({
         kind: "create_manual",
@@ -290,7 +501,7 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
         },
       });
     },
-    [activeMember, household.id, runResilientMutation],
+    [activeMember, isDemo, household.id, runResilientMutation],
   );
 
   const assertOwnedByActiveMember = useCallback(
@@ -439,6 +650,11 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
   const value = useMemo<BudgetContextValue>(
     () => ({
       mode: repo.mode,
+      authStatus,
+      authUser,
+      memberLinkStatus,
+      signInWithPassword,
+      signOut,
       ingestWebhookUrl,
       loading,
       refreshing,
@@ -454,7 +670,9 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
       myUnsortedCount,
       queuedMutations,
       refresh: async () => {
-        await flushOfflineQueue();
+        if (activeMember) {
+          await flushOfflineQueue();
+        }
         await loadAll(true);
       },
       flushOfflineQueue,
@@ -469,6 +687,11 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
     }),
     [
       repo.mode,
+      authStatus,
+      authUser,
+      memberLinkStatus,
+      signInWithPassword,
+      signOut,
       ingestWebhookUrl,
       loading,
       refreshing,

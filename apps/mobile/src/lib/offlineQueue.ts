@@ -220,6 +220,9 @@ export class OfflineMutationQueue {
   private async runFlush(
     executor: (item: QueuedMutation) => Promise<void>,
   ): Promise<FlushSummary> {
+    if (!this.loaded) {
+      await this.load();
+    }
     // Capture immutable pre-loop snapshot so items enqueued while awaiting
     // executor() are never misclassified as processed and dropped.
     const snapshot = await this.runStorageOp(async () => [...this.items]);

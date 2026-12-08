@@ -273,7 +273,7 @@ describe("SupabaseBudgetRepository contract & env detection", () => {
         return {
           select: () => ({
             eq: () => ({
-              single: async () => ({
+              maybeSingle: async () => ({
                 data: {
                   id: "00000000-0000-4000-8000-000000000001",
                   name: "Home",
@@ -341,7 +341,7 @@ describe("SupabaseBudgetRepository contract & env detection", () => {
       "00000000-0000-4000-8000-000000000001",
     );
 
-    expect((await repo.getHousehold()).name).toBe("Home");
+    expect((await repo.getHousehold())?.name).toBe("Home");
     expect((await repo.listMembers())[0]?.displayName).toBe("Andy");
     expect((await repo.listTransactions())[0]?.amountCents).toBe(1450);
 
@@ -416,6 +416,24 @@ describe("SupabaseBudgetRepository contract & env detection", () => {
     const unsub = repo.subscribe(() => undefined);
     unsub();
     expect(removeChannel).toHaveBeenCalledOnce();
+  });
+
+  it("returns null from getHousehold when RLS yields zero rows", async () => {
+    const client = {
+      from: vi.fn(() => ({
+        select: () => ({
+          eq: () => ({
+            maybeSingle: async () => ({ data: null, error: null }),
+          }),
+        }),
+      })),
+    } as unknown as SupabaseClient;
+
+    const repo = new SupabaseBudgetRepository(
+      client,
+      "00000000-0000-4000-8000-000000000001",
+    );
+    expect(await repo.getHousehold()).toBeNull();
   });
 
   it("paginates transactions beyond a single page and deduplicates overlapping offsets", async () => {

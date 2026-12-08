@@ -1,0 +1,491 @@
+import { Ionicons } from "@expo/vector-icons";
+import * as Clipboard from "expo-clipboard";
+import { useRef, useState, type ComponentRef } from "react";
+import {
+  ActivityIndicator,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
+import { useBudget } from "../context/BudgetContext";
+import { formatHouseholdLoadError } from "../lib/auth";
+import { COLORS, RADIUS, SPACING } from "../theme";
+
+interface AuthScreenProps {
+  variant: "loading" | "sign_in" | "unlinked" | "load_error";
+}
+
+export function AuthScreen({ variant }: AuthScreenProps) {
+  const { authUser, error, refreshing, signInWithPassword, signOut, refresh } =
+    useBudget();
+
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [copiedId, setCopiedId] = useState(false);
+  const passwordRef = useRef<ComponentRef<typeof TextInput> | null>(null);
+
+  async function handleSignIn() {
+    if (submitting) return;
+    setFormError(null);
+    setSubmitting(true);
+    try {
+      await signInWithPassword(email, password);
+      setPassword("");
+    } catch (err) {
+      setFormError(
+        err instanceof Error ? err.message : "Could not sign in. Try again.",
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleCopyUid() {
+    if (!authUser?.id) return;
+    await Clipboard.setStringAsync(authUser.id);
+    setCopiedId(true);
+    setTimeout(() => setCopiedId(false), 2000);
+  }
+
+  if (variant === "loading") {
+    return (
+      <SafeAreaView style={styles.safe}>
+        <View style={styles.center}>
+          <View style={styles.logoMark}>
+            <Ionicons name="wallet-outline" size={30} color={COLORS.white} />
+          </View>
+          <ActivityIndicator
+            size="large"
+            color={COLORS.primary}
+            style={styles.spinner}
+          />
+          <Text style={styles.loadingText}>Loading your household…</Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  if (variant === "load_error") {
+    return (
+      <SafeAreaView style={styles.safe}>
+        <ScrollView contentContainerStyle={styles.scrollContent}>
+          <View style={styles.card}>
+            <View style={[styles.badgeIcon, styles.badgeIconWarn]}>
+              <Ionicons
+                name="cloud-offline-outline"
+                size={26}
+                color={COLORS.warning}
+              />
+            </View>
+            <Text style={styles.cardTitle}>Couldn&apos;t load household</Text>
+            <Text style={styles.cardBody}>
+              {formatHouseholdLoadError(error)}
+            </Text>
+            <Pressable
+              onPress={() => void refresh()}
+              disabled={refreshing}
+              style={[styles.primaryBtn, refreshing && styles.btnDisabled]}
+              accessibilityRole="button"
+            >
+              <Text style={styles.primaryBtnText}>
+                {refreshing ? "Retrying…" : "Retry"}
+              </Text>
+            </Pressable>
+            <Pressable
+              onPress={() => void signOut()}
+              style={styles.secondaryBtn}
+              accessibilityRole="button"
+            >
+              <Text style={styles.secondaryBtnText}>Sign Out</Text>
+            </Pressable>
+          </View>
+        </ScrollView>
+      </SafeAreaView>
+    );
+  }
+
+  if (variant === "unlinked") {
+    const uid = authUser?.id ?? "<YOUR_AUTH_USER_ID>";
+    return (
+      <SafeAreaView style={styles.safe}>
+        <ScrollView contentContainerStyle={styles.scrollContent}>
+          <View style={styles.card}>
+            <View style={[styles.badgeIcon, styles.badgeIconInfo]}>
+              <Ionicons name="link-outline" size={26} color={COLORS.primary} />
+            </View>
+            <Text style={styles.cardTitle}>Link Your Household Profile</Text>
+            <Text style={styles.cardBody}>
+              Signed in as{" "}
+              <Text style={styles.bold}>{authUser?.email ?? "your account"}</Text>
+              , but this login is not linked to an active member row (
+              <Text style={styles.bold}>Annie</Text> or{" "}
+              <Text style={styles.bold}>Andrew</Text>) yet.
+            </Text>
+
+            <Pressable
+              onPress={() => void handleCopyUid()}
+              style={styles.copyBox}
+              accessibilityRole="button"
+              accessibilityLabel="Copy Supabase auth user ID"
+            >
+              <Text style={styles.copyLabel}>
+                {copiedId
+                  ? "Copied User ID"
+                  : "Your Supabase Auth User ID (tap to copy)"}
+              </Text>
+              <Text style={styles.mono} selectable>
+                {uid}
+              </Text>
+            </Pressable>
+
+            <Text style={styles.hintText}>
+              Run once in Supabase SQL Editor (use <Text style={styles.monoInline}>&apos;AQ&apos;</Text> for Annie or{" "}
+              <Text style={styles.monoInline}>&apos;AC&apos;</Text> for Andrew):{"\n"}
+              <Text style={styles.monoInline}>
+                update public.members set auth_user_id = &apos;{uid}&apos; where sheet_code = &apos;AC&apos;;
+              </Text>
+            </Text>
+
+            <Pressable
+              onPress={() => void refresh()}
+              disabled={refreshing}
+              style={[styles.primaryBtn, refreshing && styles.btnDisabled]}
+              accessibilityRole="button"
+            >
+              <Text style={styles.primaryBtnText}>
+                {refreshing ? "Checking…" : "Check Again"}
+              </Text>
+            </Pressable>
+
+            <Pressable
+              onPress={() => void signOut()}
+              style={styles.secondaryBtn}
+              accessibilityRole="button"
+            >
+              <Text style={styles.secondaryBtnText}>Sign Out</Text>
+            </Pressable>
+          </View>
+        </ScrollView>
+      </SafeAreaView>
+    );
+  }
+
+  return (
+    <SafeAreaView style={styles.safe}>
+      <KeyboardAvoidingView
+        style={styles.flex}
+        behavior={Platform.OS === "ios" ? "padding" : undefined}
+      >
+        <ScrollView
+          contentContainerStyle={styles.scrollContent}
+          keyboardShouldPersistTaps="handled"
+        >
+          <View style={styles.brandBlock}>
+            <View style={styles.logoMark}>
+              <Ionicons name="wallet-outline" size={32} color={COLORS.white} />
+            </View>
+            <Text style={styles.brandTitle}>Budget App</Text>
+            <Text style={styles.brandSub}>
+              Sign in to access your personal transactions and household summary.
+            </Text>
+          </View>
+
+          <View style={styles.card}>
+            {formError ? (
+              <View style={styles.errorBox} accessibilityRole="alert">
+                <Ionicons
+                  name="alert-circle"
+                  size={18}
+                  color={COLORS.danger}
+                />
+                <Text style={styles.errorText}>{formError}</Text>
+              </View>
+            ) : null}
+
+            <View style={styles.field}>
+              <Text style={styles.label}>Email</Text>
+              <TextInput
+                value={email}
+                onChangeText={setEmail}
+                placeholder="you@example.com"
+                placeholderTextColor={COLORS.inkMuted}
+                keyboardType="email-address"
+                autoCapitalize="none"
+                autoCorrect={false}
+                autoComplete="email"
+                textContentType="emailAddress"
+                returnKeyType="next"
+                onSubmitEditing={() => passwordRef.current?.focus()}
+                style={styles.input}
+                editable={!submitting}
+                accessibilityLabel="Email address"
+              />
+            </View>
+
+            <View style={styles.field}>
+              <Text style={styles.label}>Password</Text>
+              <View style={styles.passwordWrap}>
+                <TextInput
+                  ref={passwordRef}
+                  value={password}
+                  onChangeText={setPassword}
+                  placeholder="Enter your password"
+                  placeholderTextColor={COLORS.inkMuted}
+                  secureTextEntry={!showPassword}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  autoComplete="password"
+                  textContentType="password"
+                  returnKeyType="go"
+                  onSubmitEditing={() => void handleSignIn()}
+                  style={styles.passwordInput}
+                  editable={!submitting}
+                  accessibilityLabel="Password"
+                />
+                <Pressable
+                  onPress={() => setShowPassword((prev) => !prev)}
+                  hitSlop={10}
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    showPassword ? "Hide password" : "Show password"
+                  }
+                >
+                  <Ionicons
+                    name={showPassword ? "eye-off-outline" : "eye-outline"}
+                    size={20}
+                    color={COLORS.inkMuted}
+                  />
+                </Pressable>
+              </View>
+            </View>
+
+            <Pressable
+              onPress={() => void handleSignIn()}
+              disabled={submitting}
+              style={[styles.primaryBtn, submitting && styles.btnDisabled]}
+              accessibilityRole="button"
+              accessibilityLabel="Sign in"
+            >
+              {submitting ? (
+                <View style={styles.btnInner}>
+                  <ActivityIndicator size="small" color={COLORS.white} />
+                  <Text style={styles.primaryBtnText}>Signing in…</Text>
+                </View>
+              ) : (
+                <Text style={styles.primaryBtnText}>Sign In</Text>
+              )}
+            </Pressable>
+
+            <Text style={styles.footnote}>
+              Private household app. Accounts are created inside Supabase
+              Authentication by your household admin.
+            </Text>
+          </View>
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  safe: { flex: 1, backgroundColor: COLORS.bg },
+  flex: { flex: 1 },
+  center: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    padding: SPACING.xl,
+    gap: SPACING.md,
+  },
+  spinner: { marginTop: SPACING.sm },
+  loadingText: {
+    fontSize: 14,
+    fontWeight: "600",
+    color: COLORS.inkSecondary,
+  },
+  scrollContent: {
+    flexGrow: 1,
+    justifyContent: "center",
+    padding: SPACING.xl,
+    maxWidth: 440,
+    width: "100%",
+    alignSelf: "center",
+    gap: SPACING.xl,
+  },
+  brandBlock: {
+    alignItems: "center",
+    gap: SPACING.sm,
+  },
+  logoMark: {
+    width: 64,
+    height: 64,
+    borderRadius: 18,
+    backgroundColor: COLORS.primary,
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: SPACING.xs,
+  },
+  brandTitle: {
+    fontSize: 28,
+    fontWeight: "800",
+    color: COLORS.ink,
+    letterSpacing: -0.5,
+  },
+  brandSub: {
+    fontSize: 14,
+    color: COLORS.inkSecondary,
+    textAlign: "center",
+    lineHeight: 20,
+    maxWidth: 320,
+  },
+  card: {
+    backgroundColor: COLORS.surface,
+    borderRadius: RADIUS.lg,
+    padding: SPACING.xl,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    gap: SPACING.md,
+  },
+  badgeIcon: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    alignItems: "center",
+    justifyContent: "center",
+    alignSelf: "center",
+  },
+  badgeIconInfo: { backgroundColor: COLORS.primarySoft },
+  badgeIconWarn: { backgroundColor: COLORS.warningSoft },
+  cardTitle: {
+    fontSize: 20,
+    fontWeight: "800",
+    color: COLORS.ink,
+    textAlign: "center",
+  },
+  cardBody: {
+    fontSize: 14,
+    color: COLORS.inkSecondary,
+    textAlign: "center",
+    lineHeight: 20,
+  },
+  bold: { fontWeight: "700", color: COLORS.ink },
+  errorBox: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: SPACING.sm,
+    backgroundColor: COLORS.dangerSoft,
+    padding: SPACING.md,
+    borderRadius: RADIUS.md,
+  },
+  errorText: {
+    flex: 1,
+    color: COLORS.danger,
+    fontSize: 13,
+    fontWeight: "600",
+    lineHeight: 18,
+  },
+  field: { gap: 6 },
+  label: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: COLORS.inkSecondary,
+    textTransform: "uppercase",
+    letterSpacing: 0.4,
+  },
+  input: {
+    backgroundColor: COLORS.bg,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: RADIUS.md,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    fontSize: 16,
+    color: COLORS.ink,
+    minHeight: 48,
+  },
+  passwordWrap: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: COLORS.bg,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: RADIUS.md,
+    paddingHorizontal: 14,
+    minHeight: 48,
+    gap: SPACING.sm,
+  },
+  passwordInput: {
+    flex: 1,
+    fontSize: 16,
+    color: COLORS.ink,
+    paddingVertical: 12,
+  },
+  primaryBtn: {
+    backgroundColor: COLORS.primary,
+    borderRadius: RADIUS.md,
+    minHeight: 50,
+    alignItems: "center",
+    justifyContent: "center",
+    marginTop: SPACING.xs,
+  },
+  btnDisabled: { opacity: 0.65 },
+  btnInner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: SPACING.sm,
+  },
+  primaryBtnText: {
+    color: COLORS.white,
+    fontSize: 16,
+    fontWeight: "700",
+  },
+  secondaryBtn: {
+    minHeight: 42,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  secondaryBtnText: {
+    color: COLORS.inkSecondary,
+    fontSize: 14,
+    fontWeight: "600",
+  },
+  copyBox: {
+    backgroundColor: COLORS.surfaceSubtle,
+    borderRadius: RADIUS.md,
+    padding: SPACING.md,
+    gap: 4,
+  },
+  copyLabel: {
+    fontSize: 11,
+    fontWeight: "700",
+    color: COLORS.primaryText,
+    textTransform: "uppercase",
+    letterSpacing: 0.4,
+  },
+  mono: { fontSize: 12, color: COLORS.ink, fontVariant: ["tabular-nums"] },
+  monoInline: {
+    fontSize: 11,
+    color: COLORS.ink,
+    fontWeight: "600",
+  },
+  hintText: {
+    fontSize: 12,
+    color: COLORS.inkSecondary,
+    lineHeight: 18,
+  },
+  footnote: {
+    fontSize: 12,
+    color: COLORS.inkMuted,
+    textAlign: "center",
+    lineHeight: 17,
+  },
+});
