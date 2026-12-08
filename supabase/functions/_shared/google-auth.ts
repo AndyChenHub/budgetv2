@@ -10,6 +10,39 @@ export interface GoogleServiceAccountCredentials {
   privateKeyPem: string;
 }
 
+const PEM_BEGIN = "-----BEGIN PRIVATE KEY-----";
+const PEM_END = "-----END PRIVATE KEY-----";
+
+/**
+ * Normalizes a PKCS#8 private key copied from a Google Service Account JSON
+ * file (handles outer quotes, trailing comma, escaped `\n` / `\\n`, CRLF, and
+ * stray whitespace inside the base64 body).
+ */
+export function normalizePrivateKeyPem(raw: string): string {
+  let key = raw.trim();
+  if (key.endsWith(",")) {
+    key = key.slice(0, -1).trim();
+  }
+  if (
+    (key.startsWith('"') && key.endsWith('"')) ||
+    (key.startsWith("'") && key.endsWith("'"))
+  ) {
+    key = key.slice(1, -1).trim();
+  }
+  key = key.replace(/\\+[rn]/g, "\n").replace(/\r/g, "").trim();
+
+  const beginIdx = key.indexOf(PEM_BEGIN);
+  const endIdx = key.indexOf(PEM_END);
+  if (beginIdx !== -1 && endIdx !== -1 && endIdx > beginIdx) {
+    const body = key
+      .slice(beginIdx + PEM_BEGIN.length, endIdx)
+      .replace(/\s+/g, "");
+    const wrapped = body.match(/.{1,64}/g)?.join("\n") ?? body;
+    return `${PEM_BEGIN}\n${wrapped}\n${PEM_END}\n`;
+  }
+  return key;
+}
+
 export async function getGoogleAccessToken(
   creds: GoogleServiceAccountCredentials,
   fetchImpl: typeof fetch = fetch,
@@ -19,7 +52,7 @@ export async function getGoogleAccessToken(
     return cachedToken.token;
   }
 
-  const normalizedKey = creds.privateKeyPem.replace(/\\n/g, "\n");
+  const normalizedKey = normalizePrivateKeyPem(creds.privateKeyPem);
   const privateKey = await importPKCS8(normalizedKey, "RS256");
 
   const assertion = await new SignJWT({ scope: SHEETS_SCOPE })

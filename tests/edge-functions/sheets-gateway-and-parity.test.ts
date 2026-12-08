@@ -3,6 +3,13 @@ import * as shared from "@budget-app/shared";
 import * as edge from "../../supabase/functions/_shared/domain";
 import { createGoogleSheetsGateway } from "../../supabase/functions/_shared/sheets-client";
 
+vi.mock("jose", () => ({
+  importPKCS8: vi.fn(),
+  SignJWT: vi.fn(),
+}));
+
+import { normalizePrivateKeyPem } from "../../supabase/functions/_shared/google-auth";
+
 const BASE_CONFIG: edge.SheetConfig = {
   spreadsheetId: "sheet-123",
   tabRoutingMode: "monthly_member",
@@ -276,5 +283,24 @@ describe("createGoogleSheetsGateway HTTP contract", () => {
     expect(hidden.dateMode).toBe("iso_string");
     expect(hidden.amountSign).toBe("negative");
     expect(hidden.deleteMode).toBe("delete_row");
+  });
+
+  it("normalizes GCP PKCS#8 private keys across quoted, JSON-line, escaped, and wrapped forms", () => {
+    const body = "A".repeat(70) + "==";
+    const expected = `-----BEGIN PRIVATE KEY-----\n${"A".repeat(64)}\n${"A".repeat(6)}==\n-----END PRIVATE KEY-----\n`;
+
+    expect(
+      normalizePrivateKeyPem(
+        `"-----BEGIN PRIVATE KEY-----\\n${body.slice(0, 32)}\\n${body.slice(32)}\\n-----END PRIVATE KEY-----\\n",`,
+      ),
+    ).toBe(expected);
+
+    expect(
+      normalizePrivateKeyPem(
+        `  "private_key": "-----BEGIN PRIVATE KEY-----\\\\n${body.slice(0, 40)}   ${body.slice(40)}\\\\r\\\\n-----END PRIVATE KEY-----\\\\n", `,
+      ),
+    ).toBe(expected);
+
+    expect(normalizePrivateKeyPem("not-a-pem")).toBe("not-a-pem");
   });
 });
