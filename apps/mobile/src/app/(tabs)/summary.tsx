@@ -51,6 +51,7 @@ export default function SummaryScreen() {
     refresh,
     pullingSheets,
     pullFromSheets,
+    reopenTriageDeck,
     setCategoryBudget,
   } = useBudget();
 
@@ -240,11 +241,7 @@ export default function SummaryScreen() {
         Math.round((summary.totalCents / summary.totalBudgetCents) * 100),
       )
     : 0;
-  const overallFillColor = overallOver
-    ? COLORS.heroNegative
-    : overallPct >= 85
-      ? "#FBBF24"
-      : COLORS.primaryBright;
+  const overallFillColor = overallOver ? COLORS.heroNegative : COLORS.coral;
 
   return (
     <SafeAreaView style={styles.safe} edges={["top"]}>
@@ -367,21 +364,24 @@ export default function SummaryScreen() {
 
         {myUnsortedCount > 0 ? (
           <Pressable
-            onPress={() => router.push("/(tabs)")}
+            onPress={() => {
+              reopenTriageDeck();
+              router.push("/(tabs)");
+            }}
             style={styles.pendingBanner}
             accessibilityRole="button"
           >
             <View style={styles.pendingLeft}>
               <View style={styles.pendingDot} />
               <Text style={styles.pendingText}>
-                {myUnsortedCount} pending tap
-                {myUnsortedCount === 1 ? "" : "s"} waiting to classify on Home
+                {myUnsortedCount} pending card
+                {myUnsortedCount === 1 ? "" : "s"} waiting to classify
               </Text>
             </View>
             <Ionicons
               name="arrow-forward"
               size={15}
-              color={COLORS.primaryText}
+              color={COLORS.coral}
             />
           </Pressable>
         ) : null}
@@ -925,9 +925,9 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    backgroundColor: COLORS.primarySoft,
+    backgroundColor: COLORS.coralSoft,
     borderWidth: 1,
-    borderColor: COLORS.primaryBorder,
+    borderColor: COLORS.coralBorder,
     paddingHorizontal: 14,
     paddingVertical: 11,
     borderRadius: RADIUS.md,
@@ -943,12 +943,12 @@ const styles = StyleSheet.create({
     width: 7,
     height: 7,
     borderRadius: 3.5,
-    backgroundColor: COLORS.primary,
+    backgroundColor: COLORS.coral,
   },
   pendingText: {
     fontSize: 13,
     fontWeight: "700",
-    color: COLORS.primaryText,
+    color: COLORS.coralDark,
     flex: 1,
   },
   heroCard: {

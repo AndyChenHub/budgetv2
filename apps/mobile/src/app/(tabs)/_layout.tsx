@@ -44,10 +44,10 @@ export default function TabsLayout() {
           title: "Home",
           tabBarBadge: myUnsortedCount > 0 ? myUnsortedCount : undefined,
           tabBarBadgeStyle: {
-            backgroundColor: COLORS.primary,
+            backgroundColor: COLORS.coral,
             color: COLORS.white,
-            fontSize: 11,
-            fontWeight: "700",
+            fontSize: 10,
+            fontWeight: "800",
           },
           tabBarIcon: ({ color, size, focused }) => (
             <Ionicons

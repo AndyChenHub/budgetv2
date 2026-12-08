@@ -1,22 +1,28 @@
 import { Ionicons } from "@expo/vector-icons";
-import { formatCents, type BudgetTransaction } from "@budget-app/shared";
+import {
+  centsToDecimalNumber,
+  formatCents,
+  parseCurrencyToCents,
+  type BudgetTransaction,
+} from "@budget-app/shared";
 import * as Haptics from "expo-haptics";
 import { useRouter } from "expo-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  Modal,
   Pressable,
   RefreshControl,
   ScrollView,
-  SectionList,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { DonutChart } from "../../components/DonutChart";
 import { MonthStrip } from "../../components/MonthStrip";
-import { QuickTriageCard } from "../../components/QuickTriageCard";
+import { SyncBadge } from "../../components/SyncBadge";
 import {
   TransactionEditorModal,
   type EditorMode,
@@ -25,17 +31,23 @@ import { TransactionRow } from "../../components/TransactionRow";
 import { useBudget } from "../../context/BudgetContext";
 import { formatCategoryLabel, getCategoryVisual } from "../../lib/categories";
 import { getCurrentMonthKey, getLocalTodayIso } from "../../lib/id";
-import { computeMonthlySummary, formatMonthLabel } from "../../lib/summary";
+import { computeSavingsGoalProgress } from "../../lib/savingsGoal";
 import {
-  filterMemberTransactions,
+  computeMonthOverMonthDelta,
+  computeMonthlySummary,
+  formatCompactCents,
+  formatMonthLabel,
+  formatMonthShortLabel,
+  getAvailableMonths,
+} from "../../lib/summary";
+import {
   getMemberAvailableMonths,
   getMemberMonthTabLabel,
   groupTransactionsByDate,
-  type DateTransactionSection,
 } from "../../lib/transactions";
 import { COLORS, RADIUS, SHADOWS, SPACING } from "../../theme";
 
-export default function HomeScreen() {
+export default function FinanceDashboardScreen() {
   const router = useRouter();
   const {
     mode,
@@ -47,7 +59,9 @@ export default function HomeScreen() {
     household,
     members,
     activeMember,
+    transactions,
     myTransactions,
+    myUnsortedCount,
     queuedMutations,
     refresh,
     createManual,
@@ -58,28 +72,44 @@ export default function HomeScreen() {
     retrySync,
     pullingSheets,
     pullFromSheets,
+    reopenTriageDeck,
+    savingsGoal,
+    updateSavingsGoal,
     simulateApplePayTap,
   } = useBudget();
 
   const todayIso = getLocalTodayIso();
   const currentMonth = getCurrentMonthKey();
+  const [scope, setScope] = useState<"me" | "all">("me");
+
   const months = useMemo(
     () =>
-      getMemberAvailableMonths(
-        myTransactions,
-        activeMember?.id ?? null,
-        currentMonth,
-      ),
-    [myTransactions, activeMember?.id, currentMonth],
+      scope === "all"
+        ? getAvailableMonths(transactions, currentMonth)
+        : getMemberAvailableMonths(
+            myTransactions,
+            activeMember?.id ?? null,
+            currentMonth,
+          ),
+    [scope, transactions, myTransactions, activeMember?.id, currentMonth],
   );
 
-  const [selectedMonth, setSelectedMonth] = useState<string>(currentMonth);
-  const [filtersOpen, setFiltersOpen] = useState(false);
-  const [selectedCategory, setSelectedCategory] = useState<string>("All");
-  const [query, setQuery] = useState("");
+  const [selectedMonth, setSelectedMonth] = useState(currentMonth);
+  const [drawerCategory, setDrawerCategory] = useState<string | null>(null); // "ALL" or category key
+  const [drawerQuery, setDrawerQuery] = useState("");
   const [editorVisible, setEditorVisible] = useState(false);
-  const [editorMode, setEditorMode] = useState<EditorMode>("approve");
+  const [editorMode, setEditorMode] = useState<EditorMode>("create");
   const [selectedTx, setSelectedTx] = useState<BudgetTransaction | null>(null);
+
+  // Savings goal editor state
+  const [goalModalOpen, setGoalModalOpen] = useState(false);
+  const [goalNameInput, setGoalNameInput] = useState("");
+  const [goalTargetInput, setGoalTargetInput] = useState("");
+  const [goalAutoTrack, setGoalAutoTrack] = useState(true);
+  const [goalSavedInput, setGoalSavedInput] = useState("");
+  const [goalError, setGoalError] = useState<string | null>(null);
+  const [savingGoal, setSavingGoal] = useState(false);
+
   const [toast, setToast] = useState<{ text: string; tone: "ok" | "err" } | null>(
     null,
   );
@@ -88,6 +118,7 @@ export default function HomeScreen() {
   useEffect(() => {
     setEditorVisible(false);
     setSelectedTx(null);
+    setDrawerCategory(null);
   }, [activeMember?.id]);
 
   useEffect(() => {
@@ -99,12 +130,14 @@ export default function HomeScreen() {
   function showToast(text: string, tone: "ok" | "err" = "ok") {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     setToast({ text, tone });
-    toastTimerRef.current = setTimeout(() => setToast(null), 3200);
+    toastTimerRef.current = setTimeout(() => setToast(null), 3000);
   }
 
   const effectiveMonth = months.includes(selectedMonth)
     ? selectedMonth
     : currentMonth;
+  const monthIdx = Math.max(0, months.indexOf(effectiveMonth));
+  const prevMonthKey = months[monthIdx + 1] ?? null;
 
   const targetTabLabel = useMemo(
     () =>
@@ -116,59 +149,142 @@ export default function HomeScreen() {
     [household.sheetConfig, effectiveMonth, activeMember?.sheetCode],
   );
 
-  // Pending unsorted items across ALL months (so month rollovers never hide taps).
-  const pendingItems = useMemo(
-    () => myTransactions.filter((t) => t.status === "inbox"),
-    [myTransactions],
-  );
-
-  const loggedView = useMemo(
+  const summary = useMemo(
     () =>
-      filterMemberTransactions(myTransactions, {
-        memberId: activeMember?.id ?? null,
-        monthKey: effectiveMonth,
-        statusFilter: "logged",
-        category: selectedCategory,
-        query,
-      }),
-    [myTransactions, activeMember?.id, effectiveMonth, selectedCategory, query],
+      computeMonthlySummary(
+        scope === "all" ? transactions : myTransactions,
+        members,
+        effectiveMonth,
+        {
+          categories: household.categories,
+          memberId: scope === "all" ? null : (activeMember?.id ?? null),
+        },
+      ),
+    [
+      scope,
+      transactions,
+      myTransactions,
+      members,
+      effectiveMonth,
+      household.categories,
+      activeMember?.id,
+    ],
   );
 
-  const daySections = useMemo(
-    () => groupTransactionsByDate(loggedView.logged, todayIso),
-    [loggedView.logged, todayIso],
-  );
-
-  const myMonthSummary = useMemo(
+  const prevSummary = useMemo(
     () =>
-      computeMonthlySummary(myTransactions, members, effectiveMonth, {
-        categories: household.categories,
-        memberId: activeMember?.id ?? null,
-      }),
-    [myTransactions, members, effectiveMonth, household.categories, activeMember?.id],
+      prevMonthKey
+        ? computeMonthlySummary(
+            scope === "all" ? transactions : myTransactions,
+            members,
+            prevMonthKey,
+            {
+              categories: household.categories,
+              memberId: scope === "all" ? null : (activeMember?.id ?? null),
+            },
+          )
+        : null,
+    [
+      scope,
+      transactions,
+      myTransactions,
+      members,
+      prevMonthKey,
+      household.categories,
+      activeMember?.id,
+    ],
   );
 
-  const hasActiveFilters =
-    query.trim().length > 0 || selectedCategory !== "All";
-  const hasBudget = myMonthSummary.totalBudgetCents > 0;
-  const isOverBudget = hasBudget && myMonthSummary.leftToSpendCents < 0;
-  const budgetPct = hasBudget
-    ? Math.max(
-        0,
-        Math.round(
-          (myMonthSummary.totalCents / myMonthSummary.totalBudgetCents) * 100,
-        ),
-      )
-    : 0;
-  const budgetFillColor = isOverBudget
-    ? COLORS.heroNegative
-    : budgetPct >= 85
-      ? "#FBBF24"
-      : COLORS.primaryBright;
+  const momDelta = useMemo(
+    () =>
+      prevSummary
+        ? computeMonthOverMonthDelta(summary.totalCents, prevSummary.totalCents)
+        : null,
+    [summary.totalCents, prevSummary],
+  );
 
-  function openSort(tx: BudgetTransaction) {
-    setSelectedTx(tx);
-    setEditorMode("approve");
+  const donutSlices = useMemo(
+    () =>
+      summary.byCategory
+        .filter((r) => r.totalCents > 0)
+        .sort((a, b) => b.totalCents - a.totalCents)
+        .map((row) => {
+          const vis = getCategoryVisual(row.category);
+          return {
+            key: row.category,
+            label: vis.label,
+            valueCents: row.totalCents,
+            percent: row.percent,
+            color: vis.color,
+          };
+        }),
+    [summary.byCategory],
+  );
+
+  const topLegend = donutSlices.slice(0, 4);
+  const extraSliceCount = Math.max(0, donutSlices.length - topLegend.length);
+
+  const goalProgress = useMemo(
+    () =>
+      computeSavingsGoalProgress(
+        savingsGoal,
+        summary.totalBudgetCents,
+        summary.totalCents,
+      ),
+    [savingsGoal, summary.totalBudgetCents, summary.totalCents],
+  );
+
+  // Ordered categories: active spend first (descending), then zero-spend in configured order.
+  const orderedCategories = useMemo(() => {
+    const active = summary.byCategory
+      .filter((r) => r.totalCents !== 0 || r.count > 0)
+      .sort((a, b) => b.totalCents - a.totalCents);
+    const inactive = summary.byCategory.filter(
+      (r) => r.totalCents === 0 && r.count === 0,
+    );
+    return [...active, ...inactive];
+  }, [summary.byCategory]);
+
+  // Personal logged transactions for the selected month (strictly scoped to activeMember).
+  const myMonthLogged = useMemo(
+    () =>
+      myTransactions.filter(
+        (t) => t.status === "logged" && t.txDate.startsWith(effectiveMonth),
+      ),
+    [myTransactions, effectiveMonth],
+  );
+
+  const myFailedMonthRows = useMemo(
+    () => myMonthLogged.filter((t) => t.syncStatus === "failed"),
+    [myMonthLogged],
+  );
+
+  const drawerItems = useMemo(() => {
+    if (!drawerCategory) return [];
+    const q = drawerQuery.trim().toLowerCase();
+    return myMonthLogged.filter((tx) => {
+      if (drawerCategory !== "ALL") {
+        const cat = tx.categoryType?.trim() || "UNCATEGORISED";
+        if (cat !== drawerCategory) return false;
+      }
+      if (q.length > 0) {
+        return (
+          tx.description.toLowerCase().includes(q) ||
+          (tx.categoryType ?? "").toLowerCase().includes(q)
+        );
+      }
+      return true;
+    });
+  }, [drawerCategory, drawerQuery, myMonthLogged]);
+
+  const drawerDayGroups = useMemo(
+    () => groupTransactionsByDate(drawerItems, todayIso),
+    [drawerItems, todayIso],
+  );
+
+  function openQuickAdd() {
+    setSelectedTx(null);
+    setEditorMode("create");
     setEditorVisible(true);
   }
 
@@ -178,41 +294,66 @@ export default function HomeScreen() {
     setEditorVisible(true);
   }
 
-  function openQuickAdd() {
-    setSelectedTx(null);
-    setEditorMode("create");
-    setEditorVisible(true);
-  }
-
-  function resetFilters() {
-    setQuery("");
-    setSelectedCategory("All");
-  }
-
-  async function handleQuickApprove(tx: BudgetTransaction, category: string) {
-    await approveInbox(tx, {
-      txDate: tx.txDate,
-      description: tx.description,
-      categoryType: category,
-      amountCents: tx.amountCents,
-    });
-    await Haptics.notificationAsync(
-      Haptics.NotificationFeedbackType.Success,
-    ).catch(() => undefined);
-    const tab = getMemberMonthTabLabel(
-      household.sheetConfig,
-      tx.txDate.slice(0, 7),
-      activeMember?.sheetCode,
+  function openGoalEditor() {
+    setGoalNameInput(savingsGoal.name);
+    setGoalTargetInput(
+      centsToDecimalNumber(savingsGoal.targetCents).toFixed(2),
     );
-    showToast(`Logged to ${formatCategoryLabel(category)} · ${tab}`);
+    setGoalAutoTrack(savingsGoal.savedOverrideCents === null);
+    setGoalSavedInput(
+      savingsGoal.savedOverrideCents !== null
+        ? centsToDecimalNumber(savingsGoal.savedOverrideCents).toFixed(2)
+        : centsToDecimalNumber(goalProgress.savedCents).toFixed(2),
+    );
+    setGoalError(null);
+    setGoalModalOpen(true);
   }
 
-  async function handleQuickDismiss(tx: BudgetTransaction) {
-    await dismissInbox(tx);
-    await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(
-      () => undefined,
-    );
-    showToast(`Ignored "${tx.description}"`);
+  async function saveGoal() {
+    if (savingGoal) return;
+    setGoalError(null);
+    let targetCents: number;
+    try {
+      targetCents = parseCurrencyToCents(goalTargetInput);
+    } catch {
+      setGoalError("Enter a valid positive target amount.");
+      return;
+    }
+    if (targetCents < 100) {
+      setGoalError("Target amount must be at least $1.00.");
+      return;
+    }
+
+    let savedOverrideCents: number | null = null;
+    if (!goalAutoTrack) {
+      const trimmed = goalSavedInput.trim();
+      const normalized = trimmed.replace(/[$,\s]/g, "");
+      if (normalized === "" || /^0+(?:\.0+)?$/.test(normalized)) {
+        savedOverrideCents = 0;
+      } else {
+        try {
+          savedOverrideCents = parseCurrencyToCents(trimmed);
+        } catch {
+          setGoalError("Enter 0 or a valid positive saved amount.");
+          return;
+        }
+      }
+    }
+
+    setSavingGoal(true);
+    try {
+      await updateSavingsGoal({
+        name: goalNameInput.trim() || "Monthly Savings Goal",
+        targetCents,
+        savedOverrideCents,
+      });
+      setGoalModalOpen(false);
+      showToast("Savings goal updated");
+    } catch {
+      setGoalError("Could not save goal. Please try again.");
+    } finally {
+      setSavingGoal(false);
+    }
   }
 
   async function handlePullSheets() {
@@ -225,329 +366,42 @@ export default function HomeScreen() {
       const changed = res.inserted + res.restored + res.removed;
       showToast(
         changed > 0
-          ? `Sheets synced · ${res.inserted + res.restored} imported, ${res.months.length} month(s)`
-          : `Sheets up to date · ${res.tabsScanned} tab(s) checked`,
+          ? `Synced ${res.months.length} month(s) · +${res.inserted + res.restored} imported`
+          : `All ${res.tabsScanned} Sheet tab(s) up to date`,
       );
     } catch (err) {
       showToast(
-        err instanceof Error ? err.message : "Could not pull from Google Sheets.",
+        err instanceof Error
+          ? err.message
+          : "Could not pull from Google Sheets.",
         "err",
       );
     }
   }
 
-  async function handleSimulateTap() {
+  async function handleSimulateCard() {
     if (!simulateApplePayTap) return;
     await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(
       () => undefined,
     );
     await simulateApplePayTap();
+    reopenTriageDeck();
   }
 
+  const hasBudget = summary.totalBudgetCents > 0;
+  const isOver = hasBudget && summary.leftToSpendCents < 0;
+  const balanceDisplay = hasBudget
+    ? isOver
+      ? `−${formatCents(Math.abs(summary.leftToSpendCents), household.currencyCode)}`
+      : formatCents(summary.leftToSpendCents, household.currencyCode)
+    : formatCents(summary.totalCents, household.currencyCode);
   const avatarInitial = (activeMember?.displayName ?? "B")
     .slice(0, 1)
     .toUpperCase();
 
-  const headerContent = (
-    <View style={styles.feedHeader}>
-      {conflictNotice ? (
-        <Pressable
-          onPress={clearConflictNotice}
-          style={styles.conflictBanner}
-          accessibilityRole="button"
-        >
-          <Ionicons name="alert-circle" size={17} color={COLORS.warning} />
-          <Text style={styles.conflictText}>{conflictNotice}</Text>
-          <Ionicons name="close" size={16} color={COLORS.warning} />
-        </Pressable>
-      ) : null}
-
-      {queuedMutations.length > 0 ? (
-        <View style={styles.queueBanner}>
-          <Ionicons name="cloud-offline-outline" size={15} color={COLORS.info} />
-          <Text style={styles.queueText}>
-            {queuedMutations.length} offline edit
-            {queuedMutations.length === 1 ? "" : "s"} queued — pull to sync
-          </Text>
-        </View>
-      ) : null}
-
-      {error ? (
-        <View style={styles.errorBanner} accessibilityRole="alert">
-          <Text style={styles.errorText}>{error}</Text>
-        </View>
-      ) : null}
-
-      {/* STEP 1: Classify Pending Transactions First */}
-      {pendingItems.length > 0 ? (
-        <QuickTriageCard
-          pendingItems={pendingItems}
-          categories={household.categories}
-          currencyCode={household.currencyCode}
-          todayIso={todayIso}
-          onQuickApprove={handleQuickApprove}
-          onDismiss={handleQuickDismiss}
-          onEditDetails={openSort}
-        />
-      ) : (
-        <View style={styles.caughtUpBar}>
-          <View style={styles.caughtUpLeft}>
-            <Ionicons
-              name="checkmark-circle"
-              size={18}
-              color={COLORS.success}
-            />
-            <Text style={styles.caughtUpText}>
-              All caught up · No pending taps
-            </Text>
-          </View>
-          {simulateApplePayTap ? (
-            <Pressable
-              onPress={() => void handleSimulateTap()}
-              hitSlop={8}
-              style={styles.simMiniBtn}
-              accessibilityRole="button"
-            >
-              <Text style={styles.simMiniText}>+ Test tap</Text>
-            </Pressable>
-          ) : null}
-        </View>
-      )}
-
-      {/* STEP 2: Monthly Spend & Budget At-a-Glance -> Summary */}
-      <View style={styles.heroCard}>
-        <View style={styles.heroTop}>
-          <Text style={styles.heroEyebrow}>
-            {formatMonthLabel(effectiveMonth)} · Your Spend
-          </Text>
-          <View style={styles.tabTag}>
-            <Text style={styles.tabTagText}>{targetTabLabel}</Text>
-          </View>
-        </View>
-
-        <Text style={styles.heroAmount}>
-          {formatCents(myMonthSummary.totalCents, household.currencyCode)}
-        </Text>
-
-        <Text style={styles.heroSub}>
-          {myMonthSummary.transactionCount} logged
-          {myMonthSummary.refundTotalCents < 0
-            ? ` · incl. ${formatCents(Math.abs(myMonthSummary.refundTotalCents), household.currencyCode)} refunds`
-            : ""}
-          {pendingItems.length > 0
-            ? ` · ${pendingItems.length} pending above`
-            : ""}
-        </Text>
-
-        {hasBudget ? (
-          <View style={styles.heroBudgetBlock}>
-            <View style={styles.heroTrack}>
-              <View
-                style={[
-                  styles.heroFill,
-                  {
-                    width: `${Math.min(
-                      Math.max(budgetPct, myMonthSummary.totalCents > 0 ? 2 : 0),
-                      100,
-                    )}%`,
-                    backgroundColor: budgetFillColor,
-                  },
-                ]}
-              />
-            </View>
-            <View style={styles.heroBudgetRow}>
-              <Text style={styles.heroBudgetMuted}>
-                {budgetPct}% of{" "}
-                {formatCents(
-                  myMonthSummary.totalBudgetCents,
-                  household.currencyCode,
-                )}{" "}
-                budget
-              </Text>
-              <Text
-                style={[
-                  styles.heroBudgetRight,
-                  isOverBudget ? styles.heroOver : styles.heroUnder,
-                ]}
-              >
-                {isOverBudget
-                  ? `Over ${formatCents(Math.abs(myMonthSummary.leftToSpendCents), household.currencyCode)}`
-                  : `${formatCents(myMonthSummary.leftToSpendCents, household.currencyCode)} left`}
-              </Text>
-            </View>
-          </View>
-        ) : null}
-
-        <Pressable
-          onPress={() =>
-            router.push({
-              pathname: "/(tabs)/summary",
-              params: { month: effectiveMonth },
-            })
-          }
-          style={({ pressed }) => [
-            styles.heroAction,
-            pressed && styles.heroActionPressed,
-          ]}
-          accessibilityRole="button"
-          accessibilityLabel="Open full monthly summary and trends"
-        >
-          <Text style={styles.heroActionText}>
-            View household summary &amp; trends
-          </Text>
-          <Ionicons name="arrow-forward" size={15} color={COLORS.white} />
-        </Pressable>
-      </View>
-
-      {simulateApplePayTap && pendingItems.length > 0 ? (
-        <Pressable
-          onPress={() => void handleSimulateTap()}
-          style={styles.simPill}
-          accessibilityRole="button"
-        >
-          <Ionicons name="wallet-outline" size={15} color={COLORS.primaryText} />
-          <Text style={styles.simPillText}>Simulate Apple Pay NFC Tap</Text>
-          <Ionicons name="add-circle-outline" size={15} color={COLORS.primaryText} />
-        </Pressable>
-      ) : null}
-
-      {/* STEP 3: 1-Tap Historical Month Switcher */}
-      <View style={styles.monthStripWrap}>
-        <MonthStrip
-          months={months}
-          selectedMonth={effectiveMonth}
-          onSelect={setSelectedMonth}
-          horizontalPadding={0}
-        />
-      </View>
-
-      {/* STEP 4: Activity Header + Collapsible Search/Category Filters */}
-      <View style={styles.activityHead}>
-        <Text style={styles.activityTitle}>
-          Activity · {loggedView.logged.length}
-        </Text>
-        <View style={styles.activityActions}>
-          {hasActiveFilters ? (
-            <Pressable
-              onPress={resetFilters}
-              style={styles.clearFilterBtn}
-              accessibilityRole="button"
-            >
-              <Text style={styles.clearFilterText}>Reset</Text>
-            </Pressable>
-          ) : null}
-          <Pressable
-            onPress={() => setFiltersOpen((prev) => !prev)}
-            style={[
-              styles.filterToggle,
-              (filtersOpen || hasActiveFilters) && styles.filterToggleActive,
-            ]}
-            accessibilityRole="button"
-            aria-pressed={filtersOpen}
-            accessibilityLabel="Toggle search and category filters"
-          >
-            <Ionicons
-              name={filtersOpen ? "close" : "options-outline"}
-              size={14}
-              color={
-                filtersOpen || hasActiveFilters
-                  ? COLORS.primaryText
-                  : COLORS.inkSecondary
-              }
-            />
-            <Text
-              style={[
-                styles.filterToggleText,
-                (filtersOpen || hasActiveFilters) &&
-                  styles.filterToggleTextActive,
-              ]}
-            >
-              {filtersOpen ? "Done" : hasActiveFilters ? "Filtered" : "Filter"}
-            </Text>
-          </Pressable>
-        </View>
-      </View>
-
-      {filtersOpen || hasActiveFilters ? (
-        <View style={styles.filterPanel}>
-          <View style={styles.searchWrap}>
-            <Ionicons name="search-outline" size={17} color={COLORS.inkMuted} />
-            <TextInput
-              value={query}
-              onChangeText={setQuery}
-              placeholder="Search merchant or category…"
-              placeholderTextColor={COLORS.inkSubtle}
-              style={styles.searchInput}
-              accessibilityLabel="Search transactions"
-            />
-            {query.length > 0 ? (
-              <Pressable
-                onPress={() => setQuery("")}
-                hitSlop={8}
-                accessibilityRole="button"
-                accessibilityLabel="Clear search"
-              >
-                <Ionicons
-                  name="close-circle"
-                  size={17}
-                  color={COLORS.inkMuted}
-                />
-              </Pressable>
-            ) : null}
-          </View>
-
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.chipsRow}
-          >
-            {["All", ...household.categories].map((cat) => {
-              const active = selectedCategory === cat;
-              const vis = cat === "All" ? null : getCategoryVisual(cat);
-              return (
-                <Pressable
-                  key={cat}
-                  onPress={() => setSelectedCategory(cat)}
-                  style={[
-                    styles.chip,
-                    active && {
-                      backgroundColor: vis ? vis.bg : COLORS.primarySoft,
-                      borderColor: vis ? vis.color : COLORS.primary,
-                    },
-                  ]}
-                  accessibilityRole="button"
-                  aria-pressed={active}
-                  accessibilityState={{ selected: active }}
-                >
-                  {vis ? (
-                    <Ionicons
-                      name={vis.icon}
-                      size={13}
-                      color={active ? vis.color : COLORS.inkMuted}
-                    />
-                  ) : null}
-                  <Text
-                    style={[
-                      styles.chipText,
-                      active && {
-                        color: vis ? vis.color : COLORS.primaryText,
-                        fontWeight: "700",
-                      },
-                    ]}
-                  >
-                    {vis ? vis.label : "All"}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </ScrollView>
-        </View>
-      ) : null}
-    </View>
-  );
-
   return (
     <SafeAreaView style={styles.safe} edges={["top"]}>
+      {/* Compact Top Navigation Header */}
       <View style={styles.topHeader}>
         <View style={styles.identity}>
           <View
@@ -564,12 +418,27 @@ export default function HomeScreen() {
               {mode === "demo" ? " · Demo" : ""}
             </Text>
             <Text style={styles.title} numberOfLines={1}>
-              {activeMember?.displayName ?? "Overview"}
+              {activeMember?.displayName ?? "Dashboard"}
             </Text>
           </View>
         </View>
 
         <View style={styles.headerActions}>
+          {myUnsortedCount > 0 ? (
+            <Pressable
+              onPress={reopenTriageDeck}
+              style={({ pressed }) => [
+                styles.triageChip,
+                pressed && styles.pressedOpacity,
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel={`Classify ${myUnsortedCount} pending transaction cards`}
+            >
+              <Ionicons name="layers-outline" size={14} color={COLORS.white} />
+              <Text style={styles.triageChipText}>{myUnsortedCount}</Text>
+            </Pressable>
+          ) : null}
+
           <Pressable
             onPress={() => void handlePullSheets()}
             disabled={pullingSheets}
@@ -585,21 +454,22 @@ export default function HomeScreen() {
             ) : (
               <Ionicons
                 name="cloud-download-outline"
-                size={19}
-                color={COLORS.ink}
+                size={18}
+                color={COLORS.primary}
               />
             )}
           </Pressable>
+
           <Pressable
             onPress={openQuickAdd}
             style={({ pressed }) => [
               styles.addBtn,
-              pressed && styles.addBtnPressed,
+              pressed && styles.pressedOpacity,
             ]}
             accessibilityRole="button"
             accessibilityLabel="Add transaction"
           >
-            <Ionicons name="add" size={18} color={COLORS.white} />
+            <Ionicons name="add" size={17} color={COLORS.white} />
             <Text style={styles.addBtnText}>Add</Text>
           </Pressable>
         </View>
@@ -615,7 +485,7 @@ export default function HomeScreen() {
         >
           <Ionicons
             name={toast.tone === "err" ? "alert-circle" : "checkmark-circle"}
-            size={15}
+            size={14}
             color={toast.tone === "err" ? COLORS.danger : COLORS.primary}
           />
           <Text
@@ -623,7 +493,7 @@ export default function HomeScreen() {
               styles.toastText,
               toast.tone === "err" ? styles.toastTextErr : styles.toastTextOk,
             ]}
-            numberOfLines={2}
+            numberOfLines={1}
           >
             {toast.text}
           </Text>
@@ -635,12 +505,9 @@ export default function HomeScreen() {
           <ActivityIndicator size="large" color={COLORS.primary} />
         </View>
       ) : (
-        <SectionList<BudgetTransaction, DateTransactionSection>
-          sections={daySections}
-          keyExtractor={(item) => item.id}
-          stickySectionHeadersEnabled={false}
-          contentContainerStyle={styles.listContent}
-          ListHeaderComponent={headerContent}
+        <ScrollView
+          contentContainerStyle={styles.content}
+          showsVerticalScrollIndicator={false}
           refreshControl={
             <RefreshControl
               refreshing={refreshing}
@@ -648,88 +515,805 @@ export default function HomeScreen() {
               tintColor={COLORS.primary}
             />
           }
-          renderSectionHeader={({ section }) => (
-            <View style={styles.dayHeader}>
-              <Text style={styles.dayTitle}>{section.title}</Text>
-              <Text
-                style={[
-                  styles.dayTotal,
-                  section.totalCents < 0 && styles.dayTotalRefund,
-                ]}
-              >
-                {section.totalCents < 0
-                  ? `+${formatCents(Math.abs(section.totalCents), household.currencyCode)}`
-                  : formatCents(section.totalCents, household.currencyCode)}
+        >
+          {conflictNotice ? (
+            <Pressable
+              onPress={clearConflictNotice}
+              style={styles.warnBanner}
+              accessibilityRole="button"
+            >
+              <Ionicons name="alert-circle" size={15} color={COLORS.warning} />
+              <Text style={styles.warnText}>{conflictNotice}</Text>
+              <Ionicons name="close" size={14} color={COLORS.warning} />
+            </Pressable>
+          ) : null}
+
+          {queuedMutations.length > 0 ? (
+            <View style={styles.infoBanner}>
+              <Ionicons
+                name="cloud-offline-outline"
+                size={14}
+                color={COLORS.info}
+              />
+              <Text style={styles.infoText}>
+                {queuedMutations.length} offline edit
+                {queuedMutations.length === 1 ? "" : "s"} queued — pull to sync
               </Text>
             </View>
-          )}
-          renderItem={({ item, index, section }) => (
-            <TransactionRow
-              item={item}
-              currencyCode={household.currencyCode}
-              onSort={openSort}
-              onEdit={openEdit}
-              onRetrySync={(id) => void retrySync(id)}
-              grouped
-              isFirst={index === 0}
-              isLast={index === section.data.length - 1}
-            />
-          )}
-          ListEmptyComponent={
-            <View style={styles.emptyCard}>
-              <View style={styles.emptyIcon}>
-                <Ionicons
-                  name={
-                    hasActiveFilters
-                      ? "search-outline"
-                      : "document-text-outline"
-                  }
-                  size={24}
-                  color={COLORS.primary}
-                />
-              </View>
-              <Text style={styles.emptyTitle}>
-                {hasActiveFilters
-                  ? "No matching entries"
-                  : `No entries in ${formatMonthLabel(effectiveMonth)}`}
+          ) : null}
+
+          {error ? (
+            <View style={styles.errBanner} accessibilityRole="alert">
+              <Text style={styles.errText}>{error}</Text>
+            </View>
+          ) : null}
+
+          {/* Historical Month Selector Strip */}
+          <MonthStrip
+            months={months}
+            selectedMonth={effectiveMonth}
+            onSelect={setSelectedMonth}
+            horizontalPadding={0}
+          />
+
+          {/* 1. COMPACT TOTAL BALANCE CARD (Deep Teal) */}
+          <View style={styles.balanceCard}>
+            <View pointerEvents="none" style={styles.balanceArcLg} />
+            <View pointerEvents="none" style={styles.balanceArcSm} />
+
+            <View style={styles.balanceTopRow}>
+              <Text style={styles.balanceEyebrow}>
+                {hasBudget
+                  ? isOver
+                    ? "OVER MONTHLY BUDGET"
+                    : "TOTAL BALANCE"
+                  : "MONTHLY SPEND"}
               </Text>
-              <Text style={styles.emptyBody}>
-                {hasActiveFilters
-                  ? "Try clearing your search or choosing another category."
-                  : `Classify pending taps above, add an entry, or pull past months directly from Google Sheets.`}
-              </Text>
-              {hasActiveFilters ? (
+              <View style={styles.scopeToggle} accessibilityRole="tablist">
                 <Pressable
-                  onPress={resetFilters}
-                  style={styles.emptyBtn}
-                  accessibilityRole="button"
+                  onPress={() => setScope("me")}
+                  style={[
+                    styles.scopeBtn,
+                    scope === "me" && styles.scopeBtnActive,
+                  ]}
+                  accessibilityRole="tab"
+                  aria-selected={scope === "me"}
+                  accessibilityState={{ selected: scope === "me" }}
                 >
-                  <Text style={styles.emptyBtnText}>Reset filters</Text>
-                </Pressable>
-              ) : (
-                <Pressable
-                  onPress={() => void handlePullSheets()}
-                  disabled={pullingSheets}
-                  style={styles.emptyBtn}
-                  accessibilityRole="button"
-                >
-                  <Ionicons
-                    name="cloud-download-outline"
-                    size={15}
-                    color={COLORS.primaryText}
-                  />
-                  <Text style={styles.emptyBtnText}>
-                    {pullingSheets
-                      ? "Pulling from Sheets…"
-                      : "Pull from Google Sheets"}
+                  <Text
+                    style={[
+                      styles.scopeText,
+                      scope === "me" && styles.scopeTextActive,
+                    ]}
+                  >
+                    You
                   </Text>
                 </Pressable>
-              )}
+                <Pressable
+                  onPress={() => setScope("all")}
+                  style={[
+                    styles.scopeBtn,
+                    scope === "all" && styles.scopeBtnActive,
+                  ]}
+                  accessibilityRole="tab"
+                  aria-selected={scope === "all"}
+                  accessibilityState={{ selected: scope === "all" }}
+                >
+                  <Text
+                    style={[
+                      styles.scopeText,
+                      scope === "all" && styles.scopeTextActive,
+                    ]}
+                  >
+                    All
+                  </Text>
+                </Pressable>
+              </View>
             </View>
-          }
-        />
+
+            <View style={styles.balanceValueRow}>
+              <Text
+                style={[styles.balanceValue, isOver && styles.balanceOverValue]}
+              >
+                {balanceDisplay}
+              </Text>
+              {momDelta && prevMonthKey ? (
+                <View style={styles.momPill}>
+                  <Ionicons
+                    name={
+                      momDelta.direction === "down"
+                        ? "trending-down"
+                        : momDelta.direction === "up"
+                          ? "trending-up"
+                          : "remove"
+                    }
+                    size={11}
+                    color={
+                      momDelta.direction === "down"
+                        ? COLORS.heroPositive
+                        : momDelta.direction === "up"
+                          ? COLORS.heroNegative
+                          : COLORS.heroSub
+                    }
+                  />
+                  <Text
+                    style={[
+                      styles.momText,
+                      momDelta.direction === "down"
+                        ? styles.momDown
+                        : momDelta.direction === "up"
+                          ? styles.momUp
+                          : styles.momFlat,
+                    ]}
+                  >
+                    {momDelta.direction === "flat"
+                      ? `0%`
+                      : `${momDelta.percentChange}% vs ${formatMonthShortLabel(prevMonthKey)}`}
+                  </Text>
+                </View>
+              ) : null}
+            </View>
+
+            <View style={styles.balanceMetrics}>
+              <View style={styles.metricItem}>
+                <Text style={styles.metricLabel}>Budget</Text>
+                <Text style={styles.metricVal}>
+                  {formatCents(
+                    summary.totalBudgetCents,
+                    household.currencyCode,
+                  )}
+                </Text>
+              </View>
+              <View style={styles.metricDivider} />
+              <View style={styles.metricItem}>
+                <Text style={styles.metricLabel}>Spent</Text>
+                <Text style={styles.metricVal}>
+                  {formatCents(summary.totalCents, household.currencyCode)}
+                </Text>
+              </View>
+              <View style={styles.metricDivider} />
+              <View style={styles.metricItem}>
+                <Text style={styles.metricLabel}>Sheet</Text>
+                <Text style={styles.metricVal} numberOfLines={1}>
+                  {scope === "all"
+                    ? formatMonthShortLabel(effectiveMonth, {
+                        includeYear: true,
+                      })
+                    : targetTabLabel}
+                </Text>
+              </View>
+            </View>
+          </View>
+
+          {/* Compact pending-cards prompt if user skipped the Tinder deck */}
+          {myUnsortedCount > 0 ? (
+            <Pressable
+              onPress={reopenTriageDeck}
+              style={({ pressed }) => [
+                styles.pendingStrip,
+                pressed && styles.pressedOpacity,
+              ]}
+              accessibilityRole="button"
+            >
+              <View style={styles.pendingStripLeft}>
+                <View style={styles.pendingCoralDot} />
+                <Text style={styles.pendingStripText}>
+                  {myUnsortedCount} unclassified card
+                  {myUnsortedCount === 1 ? "" : "s"} ready to swipe
+                </Text>
+              </View>
+              <Text style={styles.pendingStripCta}>Classify →</Text>
+            </Pressable>
+          ) : null}
+
+          {/* 2. COMPACT MONTHLY SPENDING BREAKDOWN WITH DONUT CHART */}
+          <View style={styles.card}>
+            <View style={styles.cardHeader}>
+              <View>
+                <Text style={styles.cardTitle}>Monthly Spending</Text>
+                <Text style={styles.cardSub}>
+                  {formatMonthLabel(effectiveMonth)} ·{" "}
+                  {summary.transactionCount} transaction
+                  {summary.transactionCount === 1 ? "" : "s"}
+                </Text>
+              </View>
+              <Pressable
+                onPress={() =>
+                  router.push({
+                    pathname: "/(tabs)/summary",
+                    params: { month: effectiveMonth },
+                  })
+                }
+                style={styles.coralLink}
+                accessibilityRole="button"
+                accessibilityLabel="View historical spending trends"
+              >
+                <Text style={styles.coralLinkText}>Trends</Text>
+                <Ionicons name="arrow-forward" size={12} color={COLORS.coral} />
+              </Pressable>
+            </View>
+
+            <View style={styles.donutBody}>
+              <DonutChart
+                slices={donutSlices}
+                size={112}
+                strokeWidth={17}
+                centerValue={formatCompactCents(summary.totalCents)}
+                centerLabel="spent"
+              />
+
+              <View style={styles.legendCol}>
+                {topLegend.length === 0 ? (
+                  <View style={styles.legendEmpty}>
+                    <Text style={styles.legendEmptyText}>
+                      No logged spend in{" "}
+                      {formatMonthShortLabel(effectiveMonth, {
+                        includeYear: true,
+                      })}
+                      .
+                    </Text>
+                    <Pressable
+                      onPress={() => void handlePullSheets()}
+                      disabled={pullingSheets}
+                      style={styles.pullMiniBtn}
+                      accessibilityRole="button"
+                    >
+                      <Text style={styles.pullMiniText}>
+                        {pullingSheets ? "Syncing…" : "Pull from Sheets"}
+                      </Text>
+                    </Pressable>
+                  </View>
+                ) : (
+                  <>
+                    {topLegend.map((item) => (
+                      <Pressable
+                        key={item.key}
+                        onPress={() => {
+                          setDrawerQuery("");
+                          setDrawerCategory(item.key);
+                        }}
+                        style={styles.legendRow}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Inspect ${item.label} transactions`}
+                      >
+                        <View
+                          style={[
+                            styles.legendDot,
+                            { backgroundColor: item.color },
+                          ]}
+                        />
+                        <Text style={styles.legendName} numberOfLines={1}>
+                          {item.label}
+                        </Text>
+                        <Text style={styles.legendPct}>{item.percent}%</Text>
+                        <Text style={styles.legendAmt}>
+                          {formatCompactCents(item.valueCents)}
+                        </Text>
+                      </Pressable>
+                    ))}
+                    {extraSliceCount > 0 ? (
+                      <Text style={styles.legendMore}>
+                        +{extraSliceCount} more categor
+                        {extraSliceCount === 1 ? "y" : "ies"}
+                      </Text>
+                    ) : null}
+                  </>
+                )}
+              </View>
+            </View>
+          </View>
+
+          {/* 3. SAVINGS GOAL PROGRESS BAR BELOW THE CHART */}
+          <Pressable
+            onPress={openGoalEditor}
+            style={({ pressed }) => [
+              styles.card,
+              styles.goalCard,
+              pressed && styles.cardPressed,
+            ]}
+            accessibilityRole="button"
+            accessibilityLabel={`Edit ${goalProgress.name}: ${goalProgress.percent}% complete`}
+          >
+            <View style={styles.goalTop}>
+              <View style={styles.goalTitleRow}>
+                <View style={styles.goalIconWrap}>
+                  <Ionicons
+                    name={
+                      goalProgress.isComplete
+                        ? "checkmark-circle-outline"
+                        : "flag-outline"
+                    }
+                    size={16}
+                    color={
+                      goalProgress.isComplete ? COLORS.primary : COLORS.coral
+                    }
+                  />
+                </View>
+                <View style={styles.goalTitleText}>
+                  <Text style={styles.cardTitle} numberOfLines={1}>
+                    {goalProgress.name}
+                  </Text>
+                  <Text style={styles.goalHint} numberOfLines={1}>
+                    {goalProgress.isAutoFromBudget
+                      ? "Tracking unspent budget · tap to edit"
+                      : "Custom progress · tap to edit"}
+                  </Text>
+                </View>
+              </View>
+
+              <View
+                style={[
+                  styles.goalPctPill,
+                  goalProgress.isComplete && styles.goalPctPillDone,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.goalPctText,
+                    goalProgress.isComplete && styles.goalPctTextDone,
+                  ]}
+                >
+                  {Math.min(goalProgress.percent, 100)}%
+                </Text>
+              </View>
+            </View>
+
+            <View style={styles.goalTrack}>
+              <View
+                style={[
+                  styles.goalFill,
+                  {
+                    width: `${Math.min(
+                      Math.max(
+                        goalProgress.percent,
+                        goalProgress.savedCents > 0 ? 3 : 0,
+                      ),
+                      100,
+                    )}%`,
+                    backgroundColor: goalProgress.isComplete
+                      ? COLORS.primary
+                      : COLORS.coral,
+                  },
+                ]}
+              />
+            </View>
+
+            <View style={styles.goalFoot}>
+              <Text style={styles.goalSaved}>
+                {formatCents(goalProgress.savedCents, household.currencyCode)}{" "}
+                <Text style={styles.goalFootMuted}>saved</Text>
+              </Text>
+              <Text style={styles.goalFootMuted}>
+                {goalProgress.isComplete
+                  ? `Goal reached (${formatCents(goalProgress.targetCents, household.currencyCode)})`
+                  : `${formatCents(goalProgress.remainingCents, household.currencyCode)} to go · ${formatCents(goalProgress.targetCents, household.currencyCode)}`}
+              </Text>
+            </View>
+          </Pressable>
+
+          {/* Inline failed-sync alert (sibling Retry button — zero nested <button>s!) */}
+          {myFailedMonthRows.map((tx) => (
+            <View key={tx.id} style={styles.failedCard}>
+              <Pressable
+                onPress={() => openEdit(tx)}
+                style={styles.failedInfo}
+                accessibilityRole="button"
+                accessibilityLabel={`Edit failed sync transaction ${tx.description}`}
+              >
+                <Ionicons
+                  name="warning-outline"
+                  size={16}
+                  color={COLORS.danger}
+                />
+                <View style={styles.failedTextCol}>
+                  <Text style={styles.failedTitle} numberOfLines={1}>
+                    {tx.description} ·{" "}
+                    {formatCents(tx.amountCents, household.currencyCode)}
+                  </Text>
+                  <Text style={styles.failedSub} numberOfLines={1}>
+                    {tx.syncError ?? "Google Sheets sync failed"}
+                  </Text>
+                </View>
+              </Pressable>
+              <SyncBadge status="failed" onRetry={() => void retrySync(tx.id)} />
+            </View>
+          ))}
+
+          {/* 4. EXPENSE CATEGORIES LIST AT BOTTOM WITH ICONS & AMOUNTS */}
+          <View style={styles.card}>
+            <View style={styles.cardHeader}>
+              <View>
+                <Text style={styles.cardTitle}>Expense Categories</Text>
+                <Text style={styles.cardSub}>
+                  Tap a category to view transactions
+                </Text>
+              </View>
+              <Pressable
+                onPress={() => {
+                  setDrawerQuery("");
+                  setDrawerCategory("ALL");
+                }}
+                style={styles.allBtn}
+                accessibilityRole="button"
+                accessibilityLabel="View all monthly transactions"
+              >
+                <Text style={styles.allBtnText}>
+                  All ({myMonthLogged.length})
+                </Text>
+              </Pressable>
+            </View>
+
+            <View style={styles.catList}>
+              {orderedCategories.map((row, idx) => {
+                const vis = getCategoryVisual(row.category);
+                const isLast = idx === orderedCategories.length - 1;
+                const barWidth =
+                  row.budgetPercent !== null
+                    ? Math.min(row.budgetPercent, 100)
+                    : row.percent;
+                const isHigh =
+                  row.isOverBudget ||
+                  (row.budgetPercent !== null && row.budgetPercent >= 85);
+                const isCredit = row.totalCents < 0;
+
+                return (
+                  <Pressable
+                    key={row.category}
+                    onPress={() => {
+                      setDrawerQuery("");
+                      setDrawerCategory(row.category);
+                    }}
+                    style={({ pressed }) => [
+                      styles.catRow,
+                      !isLast && styles.catRowBorder,
+                      pressed && styles.catRowPressed,
+                    ]}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${vis.label}: ${formatCents(row.totalCents, household.currencyCode)}`}
+                  >
+                    <View
+                      style={[styles.catIcon, { backgroundColor: vis.bg }]}
+                    >
+                      <Ionicons name={vis.icon} size={17} color={vis.color} />
+                    </View>
+
+                    <View style={styles.catMid}>
+                      <View style={styles.catLabelLine}>
+                        <Text style={styles.catName} numberOfLines={1}>
+                          {vis.label}
+                        </Text>
+                        {row.count > 0 ? (
+                          <Text style={styles.catCount}>{row.count}</Text>
+                        ) : null}
+                      </View>
+                      <View style={styles.catTrack}>
+                        {barWidth > 0 ? (
+                          <View
+                            style={[
+                              styles.catFill,
+                              {
+                                width: `${Math.max(barWidth, 3)}%`,
+                                backgroundColor: isHigh
+                                  ? COLORS.coral
+                                  : vis.color,
+                              },
+                            ]}
+                          />
+                        ) : null}
+                      </View>
+                    </View>
+
+                    <View style={styles.catRight}>
+                      <Text
+                        style={[
+                          styles.catAmt,
+                          row.totalCents === 0 && styles.catAmtZero,
+                          isCredit && styles.catAmtCredit,
+                        ]}
+                      >
+                        {isCredit
+                          ? `+${formatCents(Math.abs(row.totalCents), household.currencyCode)}`
+                          : formatCents(row.totalCents, household.currencyCode)}
+                      </Text>
+                      <Text
+                        style={[styles.catSubAmt, isHigh && styles.catSubOver]}
+                      >
+                        {row.budgetCents > 0
+                          ? `of ${formatCompactCents(row.budgetCents)}`
+                          : row.totalCents > 0
+                            ? `${row.percent}%`
+                            : "—"}
+                      </Text>
+                    </View>
+
+                    <Ionicons
+                      name="chevron-forward"
+                      size={14}
+                      color={COLORS.inkSubtle}
+                    />
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+
+          {simulateApplePayTap ? (
+            <Pressable
+              onPress={() => void handleSimulateCard()}
+              style={styles.demoSwipeBtn}
+              accessibilityRole="button"
+            >
+              <Ionicons
+                name="layers-outline"
+                size={15}
+                color={COLORS.primaryText}
+              />
+              <Text style={styles.demoSwipeText}>
+                Simulate Apple Pay card &amp; open Tinder review
+              </Text>
+            </Pressable>
+          ) : null}
+        </ScrollView>
       )}
 
+      {/* Category / All Transactions Drill-Down Sheet */}
+      <Modal
+        visible={drawerCategory !== null}
+        animationType="slide"
+        presentationStyle="pageSheet"
+        onRequestClose={() => setDrawerCategory(null)}
+      >
+        <SafeAreaView style={styles.drawerRoot}>
+          <View style={styles.drawerHeader}>
+            <Pressable
+              onPress={() => setDrawerCategory(null)}
+              hitSlop={10}
+              accessibilityRole="button"
+              accessibilityLabel="Close transactions list"
+            >
+              <Text style={styles.drawerDone}>Done</Text>
+            </Pressable>
+            <View style={styles.drawerTitleBlock}>
+              <Text style={styles.drawerTitle} numberOfLines={1}>
+                {drawerCategory === "ALL"
+                  ? "All Transactions"
+                  : formatCategoryLabel(drawerCategory)}
+              </Text>
+              <Text style={styles.drawerSub}>
+                {formatMonthLabel(effectiveMonth)} · {activeMember?.displayName}
+              </Text>
+            </View>
+            <Pressable
+              onPress={() => {
+                setDrawerCategory(null);
+                openQuickAdd();
+              }}
+              hitSlop={10}
+              accessibilityRole="button"
+              accessibilityLabel="Add transaction"
+            >
+              <Ionicons name="add" size={24} color={COLORS.primary} />
+            </Pressable>
+          </View>
+
+          <View style={styles.drawerSearchWrap}>
+            <Ionicons name="search-outline" size={16} color={COLORS.inkMuted} />
+            <TextInput
+              value={drawerQuery}
+              onChangeText={setDrawerQuery}
+              placeholder="Search merchant…"
+              placeholderTextColor={COLORS.inkSubtle}
+              style={styles.drawerSearchInput}
+              accessibilityLabel="Search merchant"
+            />
+            {drawerQuery.length > 0 ? (
+              <Pressable
+                onPress={() => setDrawerQuery("")}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel="Clear search"
+              >
+                <Ionicons
+                  name="close-circle"
+                  size={16}
+                  color={COLORS.inkMuted}
+                />
+              </Pressable>
+            ) : null}
+          </View>
+
+          {scope === "all" ? (
+            <Text style={styles.drawerPrivacyNote}>
+              Showing your own entries ({activeMember?.displayName}). Other
+              household members&apos; totals stay aggregated in Summary.
+            </Text>
+          ) : null}
+
+          <ScrollView contentContainerStyle={styles.drawerScroll}>
+            {drawerDayGroups.length === 0 ? (
+              <View style={styles.drawerEmpty}>
+                <Ionicons
+                  name="receipt-outline"
+                  size={28}
+                  color={COLORS.inkSubtle}
+                />
+                <Text style={styles.drawerEmptyTitle}>No entries yet</Text>
+                <Text style={styles.drawerEmptySub}>
+                  No logged entries match this filter in{" "}
+                  {formatMonthLabel(effectiveMonth)}.
+                </Text>
+              </View>
+            ) : (
+              drawerDayGroups.map((group) => (
+                <View key={group.key} style={styles.dayGroup}>
+                  <View style={styles.dayHeader}>
+                    <Text style={styles.dayTitle}>{group.title}</Text>
+                    <Text style={styles.dayTotal}>
+                      {group.totalCents < 0
+                        ? `+${formatCents(Math.abs(group.totalCents), household.currencyCode)}`
+                        : formatCents(group.totalCents, household.currencyCode)}
+                    </Text>
+                  </View>
+                  {group.data.map((item, idx) => (
+                    <TransactionRow
+                      key={item.id}
+                      item={item}
+                      currencyCode={household.currencyCode}
+                      onSort={(t) => {
+                        setDrawerCategory(null);
+                        setSelectedTx(t);
+                        setEditorMode("approve");
+                        setEditorVisible(true);
+                      }}
+                      onEdit={(t) => {
+                        setDrawerCategory(null);
+                        openEdit(t);
+                      }}
+                      onRetrySync={(id) => void retrySync(id)}
+                      grouped
+                      isFirst={idx === 0}
+                      isLast={idx === group.data.length - 1}
+                    />
+                  ))}
+                </View>
+              ))
+            )}
+          </ScrollView>
+        </SafeAreaView>
+      </Modal>
+
+      {/* Edit Savings Goal Modal */}
+      <Modal
+        visible={goalModalOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setGoalModalOpen(false)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalCard}>
+            <Text style={styles.modalTitle}>Savings Goal</Text>
+            <Text style={styles.modalSub}>
+              Customize your goal name and monthly target ({household.currencyCode}).
+            </Text>
+            {goalError ? (
+              <Text style={styles.modalError} accessibilityRole="alert">
+                {goalError}
+              </Text>
+            ) : null}
+
+            <View style={styles.modalField}>
+              <Text style={styles.modalLabel}>Goal Name</Text>
+              <TextInput
+                value={goalNameInput}
+                onChangeText={setGoalNameInput}
+                placeholder="e.g. Emergency Fund, Holiday"
+                placeholderTextColor={COLORS.inkSubtle}
+                style={styles.modalTextInput}
+                maxLength={60}
+                accessibilityLabel="Goal name"
+              />
+            </View>
+
+            <View style={styles.modalField}>
+              <Text style={styles.modalLabel}>
+                Target Amount ({household.currencyCode})
+              </Text>
+              <TextInput
+                value={goalTargetInput}
+                onChangeText={setGoalTargetInput}
+                keyboardType="decimal-pad"
+                placeholder="1000.00"
+                placeholderTextColor={COLORS.inkSubtle}
+                style={styles.modalNumInput}
+                accessibilityLabel={`Target amount in ${household.currencyCode}`}
+              />
+            </View>
+
+            <View style={styles.goalModeRow} accessibilityRole="radiogroup">
+              <Pressable
+                onPress={() => setGoalAutoTrack(true)}
+                style={[
+                  styles.goalModeBtn,
+                  goalAutoTrack && styles.goalModeBtnActive,
+                ]}
+                accessibilityRole="radio"
+                aria-checked={goalAutoTrack}
+                accessibilityState={{ checked: goalAutoTrack }}
+              >
+                <Text
+                  style={[
+                    styles.goalModeText,
+                    goalAutoTrack && styles.goalModeTextActive,
+                  ]}
+                >
+                  Auto (unspent)
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() => setGoalAutoTrack(false)}
+                style={[
+                  styles.goalModeBtn,
+                  !goalAutoTrack && styles.goalModeBtnActive,
+                ]}
+                accessibilityRole="radio"
+                aria-checked={!goalAutoTrack}
+                accessibilityState={{ checked: !goalAutoTrack }}
+              >
+                <Text
+                  style={[
+                    styles.goalModeText,
+                    !goalAutoTrack && styles.goalModeTextActive,
+                  ]}
+                >
+                  Custom saved
+                </Text>
+              </Pressable>
+            </View>
+
+            {!goalAutoTrack ? (
+              <View style={styles.modalField}>
+                <Text style={styles.modalLabel}>
+                  Amount Saved ({household.currencyCode})
+                </Text>
+                <TextInput
+                  value={goalSavedInput}
+                  onChangeText={setGoalSavedInput}
+                  keyboardType="decimal-pad"
+                  placeholder="0.00"
+                  placeholderTextColor={COLORS.inkSubtle}
+                  style={styles.modalNumInput}
+                  accessibilityLabel={`Amount saved in ${household.currencyCode}`}
+                />
+              </View>
+            ) : null}
+
+            <View style={styles.modalActions}>
+              <Pressable
+                onPress={() => setGoalModalOpen(false)}
+                disabled={savingGoal}
+                style={styles.modalCancelBtn}
+                accessibilityRole="button"
+                accessibilityState={{ disabled: savingGoal }}
+              >
+                <Text style={styles.modalCancelText}>Cancel</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => void saveGoal()}
+                disabled={savingGoal}
+                style={[styles.modalSaveBtn, savingGoal && { opacity: 0.6 }]}
+                accessibilityRole="button"
+                accessibilityState={{ disabled: savingGoal }}
+              >
+                <Text style={styles.modalSaveText}>
+                  {savingGoal ? "Saving…" : "Save Goal"}
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Transaction Create / Edit / Read-Only Sheet Modal */}
       <TransactionEditorModal
         visible={editorVisible}
         mode={editorMode}
@@ -740,15 +1324,13 @@ export default function HomeScreen() {
         onSubmit={async (values) => {
           if (editorMode === "approve" && selectedTx) {
             await approveInbox(selectedTx, values);
-            showToast(
-              `Logged to ${formatCategoryLabel(values.categoryType)}`,
-            );
+            showToast(`Logged to ${formatCategoryLabel(values.categoryType)}`);
           } else if (editorMode === "edit" && selectedTx) {
             await editLogged(selectedTx, values);
             showToast("Updated & queued Sheet sync");
           } else {
             await createManual(values);
-            showToast("Expense logged & syncing");
+            showToast("Logged & syncing to Sheet");
           }
           await Haptics.notificationAsync(
             Haptics.NotificationFeedbackType.Success,
@@ -760,7 +1342,7 @@ export default function HomeScreen() {
         }}
         onDelete={async (tx) => {
           await deleteTransaction(tx);
-          showToast("Deleted & queued Sheet clear");
+          showToast("Deleted & cleared in Sheet");
         }}
       />
     </SafeAreaView>
@@ -774,57 +1356,66 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
     paddingHorizontal: SPACING.lg,
-    paddingTop: SPACING.sm,
-    paddingBottom: SPACING.md,
-    gap: SPACING.md,
-    maxWidth: 680,
+    paddingTop: SPACING.xs + 2,
+    paddingBottom: SPACING.sm,
+    gap: SPACING.sm,
+    maxWidth: 600,
     width: "100%",
     alignSelf: "center",
   },
   identity: {
     flexDirection: "row",
     alignItems: "center",
-    gap: SPACING.md,
+    gap: 10,
     flex: 1,
   },
   avatar: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
     alignItems: "center",
     justifyContent: "center",
   },
-  avatarText: {
-    color: COLORS.white,
-    fontSize: 17,
-    fontWeight: "800",
-  },
-  identityText: {
-    flex: 1,
-    gap: 1,
-  },
+  avatarText: { color: COLORS.white, fontSize: 15, fontWeight: "800" },
+  identityText: { flex: 1 },
   eyebrow: {
-    fontSize: 11,
+    fontSize: 10,
     fontWeight: "600",
     color: COLORS.inkMuted,
     textTransform: "uppercase",
-    letterSpacing: 0.4,
+    letterSpacing: 0.5,
   },
   title: {
-    fontSize: 22,
+    fontSize: 19,
     fontWeight: "800",
     color: COLORS.ink,
-    letterSpacing: -0.4,
+    letterSpacing: -0.3,
   },
   headerActions: {
     flexDirection: "row",
     alignItems: "center",
-    gap: SPACING.sm,
+    gap: 7,
+  },
+  triageChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    backgroundColor: COLORS.coral,
+    paddingHorizontal: 10,
+    height: 34,
+    borderRadius: RADIUS.pill,
+    ...SHADOWS.pill,
+  },
+  triageChipText: {
+    color: COLORS.white,
+    fontSize: 12,
+    fontWeight: "800",
+    fontVariant: ["tabular-nums"],
   },
   iconBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
+    width: 34,
+    height: 34,
+    borderRadius: 17,
     backgroundColor: COLORS.surface,
     borderWidth: 1,
     borderColor: COLORS.border,
@@ -832,37 +1423,29 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     ...SHADOWS.pill,
   },
-  iconBtnPressed: {
-    backgroundColor: COLORS.surfaceSubtle,
-  },
+  iconBtnPressed: { backgroundColor: COLORS.surfaceSubtle },
   addBtn: {
     flexDirection: "row",
     alignItems: "center",
     backgroundColor: COLORS.primary,
-    paddingHorizontal: 14,
-    height: 38,
+    paddingHorizontal: 12,
+    height: 34,
     borderRadius: RADIUS.pill,
-    gap: 4,
+    gap: 3,
     ...SHADOWS.pill,
   },
-  addBtnPressed: {
-    opacity: 0.88,
-  },
-  addBtnText: {
-    color: COLORS.white,
-    fontSize: 14,
-    fontWeight: "700",
-  },
+  addBtnText: { color: COLORS.white, fontSize: 13, fontWeight: "700" },
+  pressedOpacity: { opacity: 0.85 },
   toast: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 7,
+    gap: 6,
     marginHorizontal: SPACING.lg,
-    marginBottom: SPACING.sm,
+    marginBottom: 6,
     paddingHorizontal: 12,
-    paddingVertical: 9,
+    paddingVertical: 7,
     borderRadius: RADIUS.md,
-    maxWidth: 648,
+    maxWidth: 568,
     alignSelf: "center",
     width: "92%",
   },
@@ -871,295 +1454,595 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: COLORS.primaryBorder,
   },
-  toastErr: {
-    backgroundColor: COLORS.dangerSoft,
-  },
-  toastText: {
-    flex: 1,
-    fontSize: 12,
-    fontWeight: "700",
-  },
+  toastErr: { backgroundColor: COLORS.dangerSoft },
+  toastText: { flex: 1, fontSize: 12, fontWeight: "700" },
   toastTextOk: { color: COLORS.primaryText },
   toastTextErr: { color: COLORS.danger },
-  center: {
-    flex: 1,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  listContent: {
+  center: { flex: 1, alignItems: "center", justifyContent: "center" },
+  content: {
     paddingHorizontal: SPACING.lg,
-    paddingBottom: 40,
-    maxWidth: 680,
+    paddingTop: 2,
+    paddingBottom: 28,
+    gap: 12,
+    maxWidth: 600,
     width: "100%",
     alignSelf: "center",
   },
-  feedHeader: {
-    gap: SPACING.md,
-    paddingBottom: SPACING.xs,
-  },
-  conflictBanner: {
+  warnBanner: {
     flexDirection: "row",
     alignItems: "center",
-    gap: SPACING.sm,
+    gap: 8,
     backgroundColor: COLORS.warningSoft,
-    padding: SPACING.md,
+    padding: 10,
     borderRadius: RADIUS.md,
   },
-  conflictText: {
-    flex: 1,
-    color: COLORS.warning,
-    fontSize: 13,
-    fontWeight: "600",
-  },
-  queueBanner: {
+  warnText: { flex: 1, fontSize: 12, color: COLORS.warning, fontWeight: "600" },
+  infoBanner: {
     flexDirection: "row",
     alignItems: "center",
-    gap: SPACING.sm,
+    gap: 6,
     backgroundColor: COLORS.infoSoft,
-    paddingHorizontal: SPACING.md,
-    paddingVertical: SPACING.sm,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
     borderRadius: RADIUS.md,
   },
-  queueText: {
-    color: COLORS.info,
-    fontSize: 12,
-    fontWeight: "600",
-  },
-  errorBanner: {
+  infoText: { fontSize: 11, color: COLORS.info, fontWeight: "600" },
+  errBanner: {
     backgroundColor: COLORS.dangerSoft,
-    padding: SPACING.md,
+    padding: 10,
     borderRadius: RADIUS.md,
   },
-  errorText: {
-    color: COLORS.danger,
-    fontSize: 13,
-    fontWeight: "600",
+  errText: { fontSize: 12, color: COLORS.danger, fontWeight: "600" },
+
+  // 1. Compact Deep Teal Total Balance Card
+  balanceCard: {
+    backgroundColor: COLORS.heroBg,
+    borderRadius: RADIUS.xl,
+    paddingHorizontal: 18,
+    paddingVertical: 15,
+    gap: 6,
+    overflow: "hidden",
+    position: "relative",
+    ...SHADOWS.elevated,
   },
-  caughtUpBar: {
+  balanceArcLg: {
+    position: "absolute",
+    right: -36,
+    top: -42,
+    width: 136,
+    height: 136,
+    borderRadius: 68,
+    backgroundColor: "rgba(255, 255, 255, 0.055)",
+  },
+  balanceArcSm: {
+    position: "absolute",
+    right: 28,
+    bottom: -48,
+    width: 96,
+    height: 96,
+    borderRadius: 48,
+    backgroundColor: "rgba(232, 111, 82, 0.14)",
+  },
+  balanceTopRow: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    backgroundColor: COLORS.surface,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: RADIUS.md,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
     gap: SPACING.sm,
   },
-  caughtUpLeft: {
+  balanceEyebrow: {
+    fontSize: 10,
+    fontWeight: "700",
+    color: COLORS.heroMuted,
+    letterSpacing: 0.9,
+  },
+  scopeToggle: {
+    flexDirection: "row",
+    backgroundColor: COLORS.heroSurface,
+    borderRadius: RADIUS.pill,
+    padding: 2,
+    borderWidth: 1,
+    borderColor: COLORS.heroBorder,
+  },
+  scopeBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+    borderRadius: RADIUS.pill,
+  },
+  scopeBtnActive: {
+    backgroundColor: COLORS.white,
+  },
+  scopeText: {
+    fontSize: 10,
+    fontWeight: "700",
+    color: COLORS.heroSub,
+  },
+  scopeTextActive: {
+    color: COLORS.heroBg,
+  },
+  balanceValueRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: SPACING.sm,
+    flexWrap: "wrap",
+  },
+  balanceValue: {
+    fontSize: 31,
+    fontWeight: "800",
+    color: COLORS.white,
+    letterSpacing: -0.8,
+    fontVariant: ["tabular-nums"],
+  },
+  balanceOverValue: {
+    color: COLORS.heroNegative,
+  },
+  momPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 3,
+    backgroundColor: "rgba(255, 255, 255, 0.11)",
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: RADIUS.pill,
+  },
+  momText: {
+    fontSize: 10,
+    fontWeight: "700",
+    fontVariant: ["tabular-nums"],
+  },
+  momDown: { color: COLORS.heroPositive },
+  momUp: { color: COLORS.heroNegative },
+  momFlat: { color: COLORS.heroSub },
+  balanceMetrics: {
+    flexDirection: "row",
+    alignItems: "center",
+    marginTop: 6,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.heroBorder,
+  },
+  metricItem: { flex: 1, gap: 1 },
+  metricDivider: {
+    width: 1,
+    height: 22,
+    backgroundColor: COLORS.heroBorder,
+    marginHorizontal: 8,
+  },
+  metricLabel: {
+    fontSize: 10,
+    fontWeight: "600",
+    color: COLORS.heroMuted,
+  },
+  metricVal: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: COLORS.white,
+    fontVariant: ["tabular-nums"],
+  },
+
+  // Pending strip when Tinder deck skipped
+  pendingStrip: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    backgroundColor: COLORS.coralSoft,
+    borderWidth: 1,
+    borderColor: COLORS.coralBorder,
+    paddingHorizontal: 13,
+    paddingVertical: 9,
+    borderRadius: RADIUS.md,
+    gap: SPACING.sm,
+  },
+  pendingStripLeft: {
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
     flex: 1,
   },
-  caughtUpText: {
-    fontSize: 13,
-    fontWeight: "600",
-    color: COLORS.inkSecondary,
+  pendingCoralDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
+    backgroundColor: COLORS.coral,
   },
-  simMiniBtn: {
-    backgroundColor: COLORS.primarySoft,
+  pendingStripText: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: COLORS.coralDark,
+    flex: 1,
+  },
+  pendingStripCta: {
+    fontSize: 12,
+    fontWeight: "800",
+    color: COLORS.coral,
+  },
+
+  // Shared card container
+  card: {
+    backgroundColor: COLORS.surface,
+    borderRadius: RADIUS.lg + 2,
+    padding: 15,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    gap: 12,
+    ...SHADOWS.card,
+  },
+  cardPressed: {
+    backgroundColor: COLORS.surfaceMuted,
+  },
+  cardHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: SPACING.sm,
+  },
+  cardTitle: {
+    fontSize: 15,
+    fontWeight: "800",
+    color: COLORS.ink,
+    letterSpacing: -0.2,
+  },
+  cardSub: {
+    fontSize: 11,
+    color: COLORS.inkMuted,
+    marginTop: 1,
+  },
+  coralLink: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 3,
+    backgroundColor: COLORS.coralSoft,
     paddingHorizontal: 10,
-    paddingVertical: 4,
+    paddingVertical: 5,
     borderRadius: RADIUS.pill,
   },
-  simMiniText: {
+  coralLinkText: {
+    fontSize: 11,
+    fontWeight: "700",
+    color: COLORS.coral,
+  },
+
+  // 2. Compact Donut Chart Card
+  donutBody: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 16,
+  },
+  legendCol: {
+    flex: 1,
+    gap: 7,
+  },
+  legendRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+  },
+  legendDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    flexShrink: 0,
+  },
+  legendName: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: "600",
+    color: COLORS.ink,
+  },
+  legendPct: {
+    fontSize: 11,
+    fontWeight: "700",
+    color: COLORS.inkMuted,
+    fontVariant: ["tabular-nums"],
+    width: 30,
+    textAlign: "right",
+  },
+  legendAmt: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: COLORS.ink,
+    fontVariant: ["tabular-nums"],
+    minWidth: 42,
+    textAlign: "right",
+  },
+  legendMore: {
+    fontSize: 11,
+    color: COLORS.inkMuted,
+    fontWeight: "600",
+    paddingLeft: 15,
+  },
+  legendEmpty: {
+    gap: 8,
+    alignItems: "flex-start",
+  },
+  legendEmptyText: {
+    fontSize: 12,
+    color: COLORS.inkMuted,
+    lineHeight: 17,
+  },
+  pullMiniBtn: {
+    backgroundColor: COLORS.primarySoft,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: RADIUS.pill,
+  },
+  pullMiniText: {
     fontSize: 11,
     fontWeight: "700",
     color: COLORS.primaryText,
   },
-  heroCard: {
-    backgroundColor: COLORS.heroBg,
-    borderRadius: RADIUS.xl,
-    padding: SPACING.xl,
-    gap: 6,
-    ...SHADOWS.elevated,
+
+  // 3. Savings Goal Progress Bar Card
+  goalCard: {
+    gap: 9,
+    paddingVertical: 13,
   },
-  heroTop: {
+  goalTop: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
     gap: SPACING.sm,
   },
-  heroEyebrow: {
-    fontSize: 12,
-    fontWeight: "600",
-    color: COLORS.heroMuted,
+  goalTitleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
     flex: 1,
   },
-  tabTag: {
-    backgroundColor: COLORS.heroSurface,
+  goalIconWrap: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: COLORS.coralSoft,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  goalTitleText: {
+    flex: 1,
+  },
+  goalHint: {
+    fontSize: 11,
+    color: COLORS.inkMuted,
+  },
+  goalPctPill: {
+    backgroundColor: COLORS.coralSoft,
     borderWidth: 1,
-    borderColor: COLORS.heroBorder,
-    paddingHorizontal: 8,
+    borderColor: COLORS.coralBorder,
+    paddingHorizontal: 9,
     paddingVertical: 3,
     borderRadius: RADIUS.pill,
   },
-  tabTagText: {
-    fontSize: 10,
-    fontWeight: "700",
-    color: COLORS.heroSub,
-    letterSpacing: 0.3,
+  goalPctPillDone: {
+    backgroundColor: COLORS.primarySoft,
+    borderColor: COLORS.primaryBorder,
   },
-  heroAmount: {
-    fontSize: 36,
+  goalPctText: {
+    fontSize: 12,
     fontWeight: "800",
-    color: COLORS.white,
-    letterSpacing: -0.8,
+    color: COLORS.coralDark,
     fontVariant: ["tabular-nums"],
-    marginTop: 2,
   },
-  heroSub: {
-    fontSize: 13,
-    color: COLORS.heroSub,
+  goalPctTextDone: {
+    color: COLORS.primaryText,
   },
-  heroBudgetBlock: {
-    marginTop: SPACING.sm,
-    gap: 7,
-  },
-  heroTrack: {
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: COLORS.heroSurface,
+  goalTrack: {
+    height: 9,
+    borderRadius: 4.5,
+    backgroundColor: COLORS.surfaceSubtle,
     overflow: "hidden",
   },
-  heroFill: {
-    height: 6,
-    borderRadius: 3,
+  goalFill: {
+    height: 9,
+    borderRadius: 4.5,
   },
-  heroBudgetRow: {
+  goalFoot: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
     gap: SPACING.sm,
   },
-  heroBudgetMuted: {
+  goalSaved: {
     fontSize: 12,
-    color: COLORS.heroMuted,
+    fontWeight: "800",
+    color: COLORS.ink,
     fontVariant: ["tabular-nums"],
   },
-  heroBudgetRight: {
-    fontSize: 12,
-    fontWeight: "700",
+  goalFootMuted: {
+    fontSize: 11,
+    fontWeight: "500",
+    color: COLORS.inkMuted,
     fontVariant: ["tabular-nums"],
   },
-  heroUnder: { color: COLORS.heroPositive },
-  heroOver: { color: COLORS.heroNegative },
-  heroAction: {
+
+  // Failed sync alert card (sibling Retry button)
+  failedCard: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    marginTop: SPACING.md,
-    paddingTop: SPACING.md,
-    borderTopWidth: 1,
-    borderTopColor: COLORS.heroBorder,
+    gap: SPACING.sm,
+    backgroundColor: COLORS.dangerSoft,
+    borderWidth: 1,
+    borderColor: "#F5C2C2",
+    borderRadius: RADIUS.md,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
   },
-  heroActionPressed: {
-    opacity: 0.75,
+  failedInfo: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    flex: 1,
   },
-  heroActionText: {
-    fontSize: 13,
+  failedTextCol: { flex: 1, gap: 1 },
+  failedTitle: { fontSize: 12, fontWeight: "700", color: COLORS.ink },
+  failedSub: { fontSize: 11, color: COLORS.danger, fontWeight: "500" },
+
+  // 4. Expense Categories List
+  allBtn: {
+    backgroundColor: COLORS.surfaceSubtle,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: RADIUS.pill,
+  },
+  allBtnText: {
+    fontSize: 11,
     fontWeight: "700",
-    color: COLORS.white,
+    color: COLORS.inkSecondary,
+    fontVariant: ["tabular-nums"],
   },
-  simPill: {
+  catList: {
+    marginTop: -2,
+  },
+  catRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 11,
+    paddingVertical: 9,
+  },
+  catRowBorder: {
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: COLORS.divider,
+  },
+  catRowPressed: {
+    opacity: 0.7,
+  },
+  catIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: "center",
+    justifyContent: "center",
+    flexShrink: 0,
+  },
+  catMid: {
+    flex: 1,
+    gap: 5,
+  },
+  catLabelLine: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  catName: {
+    fontSize: 14,
+    fontWeight: "700",
+    color: COLORS.ink,
+  },
+  catCount: {
+    fontSize: 10,
+    fontWeight: "700",
+    color: COLORS.inkMuted,
+    backgroundColor: COLORS.surfaceSubtle,
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+    borderRadius: RADIUS.pill,
+    overflow: "hidden",
+    fontVariant: ["tabular-nums"],
+  },
+  catTrack: {
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: COLORS.surfaceSubtle,
+    overflow: "hidden",
+  },
+  catFill: {
+    height: 4,
+    borderRadius: 2,
+  },
+  catRight: {
+    alignItems: "flex-end",
+    gap: 1,
+  },
+  catAmt: {
+    fontSize: 14,
+    fontWeight: "800",
+    color: COLORS.ink,
+    fontVariant: ["tabular-nums"],
+  },
+  catAmtZero: {
+    color: COLORS.inkSubtle,
+    fontWeight: "600",
+  },
+  catAmtCredit: {
+    color: COLORS.success,
+  },
+  catSubAmt: {
+    fontSize: 10,
+    fontWeight: "600",
+    color: COLORS.inkMuted,
+    fontVariant: ["tabular-nums"],
+  },
+  catSubOver: {
+    color: COLORS.coralDark,
+    fontWeight: "700",
+  },
+
+  demoSwipeBtn: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: 7,
     backgroundColor: COLORS.primarySoft,
-    paddingVertical: 9,
-    paddingHorizontal: SPACING.md,
+    borderWidth: 1,
+    borderColor: COLORS.primaryBorder,
     borderRadius: RADIUS.pill,
-    alignSelf: "center",
+    paddingVertical: 10,
+    paddingHorizontal: 16,
+    marginTop: 2,
   },
-  simPillText: {
+  demoSwipeText: {
     fontSize: 12,
     fontWeight: "700",
     color: COLORS.primaryText,
   },
-  monthStripWrap: {
-    marginTop: 2,
-  },
-  activityHead: {
+
+  // Category / All Activity Drawer Modal
+  drawerRoot: { flex: 1, backgroundColor: COLORS.bg },
+  drawerHeader: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    marginTop: SPACING.xs,
+    paddingHorizontal: SPACING.lg,
+    paddingVertical: 12,
+    backgroundColor: COLORS.surface,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.border,
   },
-  activityTitle: {
-    fontSize: 16,
-    fontWeight: "800",
-    color: COLORS.ink,
-    letterSpacing: -0.2,
-  },
-  activityActions: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: SPACING.sm,
-  },
-  clearFilterBtn: {
-    paddingHorizontal: 8,
-    paddingVertical: 5,
-  },
-  clearFilterText: {
-    fontSize: 12,
+  drawerDone: {
+    fontSize: 15,
     fontWeight: "700",
     color: COLORS.primary,
+    minWidth: 46,
   },
-  filterToggle: {
+  drawerTitleBlock: { flex: 1, alignItems: "center" },
+  drawerTitle: { fontSize: 16, fontWeight: "800", color: COLORS.ink },
+  drawerSub: { fontSize: 11, color: COLORS.inkMuted },
+  drawerSearchWrap: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 5,
-    paddingHorizontal: 11,
-    paddingVertical: 6,
-    borderRadius: RADIUS.pill,
-    backgroundColor: COLORS.surface,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-  filterToggleActive: {
-    backgroundColor: COLORS.primarySoft,
-    borderColor: COLORS.primaryBorder,
-  },
-  filterToggleText: {
-    fontSize: 12,
-    fontWeight: "600",
-    color: COLORS.inkSecondary,
-  },
-  filterToggleTextActive: {
-    color: COLORS.primaryText,
-    fontWeight: "700",
-  },
-  filterPanel: {
-    gap: SPACING.sm,
-  },
-  searchWrap: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: SPACING.sm,
+    gap: 8,
+    marginHorizontal: SPACING.lg,
+    marginTop: SPACING.md,
     backgroundColor: COLORS.surface,
     borderWidth: 1,
     borderColor: COLORS.border,
     borderRadius: RADIUS.md,
     paddingHorizontal: 12,
-    minHeight: 42,
+    minHeight: 40,
   },
-  searchInput: { flex: 1, fontSize: 15, color: COLORS.ink },
-  chipsRow: { gap: SPACING.sm, paddingVertical: 2 },
-  chip: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
-    paddingHorizontal: 11,
-    paddingVertical: 7,
-    borderRadius: RADIUS.pill,
-    backgroundColor: COLORS.surface,
-    borderWidth: 1,
-    borderColor: COLORS.border,
+  drawerSearchInput: { flex: 1, fontSize: 15, color: COLORS.ink },
+  drawerPrivacyNote: {
+    fontSize: 11,
+    color: COLORS.inkMuted,
+    paddingHorizontal: SPACING.lg,
+    paddingTop: 8,
   },
-  chipText: { fontSize: 12, fontWeight: "600", color: COLORS.inkSecondary },
+  drawerScroll: {
+    paddingHorizontal: SPACING.lg,
+    paddingTop: SPACING.sm,
+    paddingBottom: 36,
+  },
+  dayGroup: { marginBottom: SPACING.xs },
   dayHeader: {
     flexDirection: "row",
     alignItems: "center",
@@ -1169,69 +2052,127 @@ const styles = StyleSheet.create({
     paddingHorizontal: 4,
   },
   dayTitle: {
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: "700",
     color: COLORS.inkMuted,
     textTransform: "uppercase",
     letterSpacing: 0.4,
   },
   dayTotal: {
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: "700",
     color: COLORS.inkSecondary,
     fontVariant: ["tabular-nums"],
   },
-  dayTotalRefund: {
-    color: COLORS.success,
-  },
-  emptyCard: {
+  drawerEmpty: {
     alignItems: "center",
-    backgroundColor: COLORS.surface,
-    borderRadius: RADIUS.xl,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    paddingVertical: 36,
-    paddingHorizontal: SPACING.xl,
-    marginTop: SPACING.sm,
-    gap: SPACING.sm,
-    ...SHADOWS.card,
+    paddingVertical: 64,
+    gap: 8,
   },
-  emptyIcon: {
-    width: 50,
-    height: 50,
-    borderRadius: 25,
-    backgroundColor: COLORS.primarySoft,
-    alignItems: "center",
-    justifyContent: "center",
-    marginBottom: 4,
-  },
-  emptyTitle: {
-    fontSize: 16,
-    fontWeight: "700",
-    color: COLORS.ink,
-    textAlign: "center",
-  },
-  emptyBody: {
+  drawerEmptyTitle: { fontSize: 16, fontWeight: "700", color: COLORS.ink },
+  drawerEmptySub: {
     fontSize: 13,
     color: COLORS.inkMuted,
     textAlign: "center",
-    lineHeight: 19,
+    maxWidth: 260,
   },
-  emptyBtn: {
-    flexDirection: "row",
+
+  // Savings Goal Modal
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: "rgba(18, 36, 39, 0.48)",
     alignItems: "center",
-    gap: 6,
-    marginTop: SPACING.xs,
-    backgroundColor: COLORS.primarySoft,
-    borderWidth: 1,
-    borderColor: COLORS.primaryBorder,
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: RADIUS.pill,
+    justifyContent: "center",
+    padding: SPACING.xl,
   },
-  emptyBtnText: {
-    color: COLORS.primaryText,
-    fontSize: 13,
+  modalCard: {
+    width: "100%",
+    maxWidth: 360,
+    backgroundColor: COLORS.surface,
+    borderRadius: RADIUS.xl,
+    padding: SPACING.xl,
+    gap: SPACING.md,
+    ...SHADOWS.elevated,
+  },
+  modalTitle: { fontSize: 18, fontWeight: "800", color: COLORS.ink },
+  modalSub: { fontSize: 13, color: COLORS.inkSecondary },
+  modalError: { fontSize: 12, color: COLORS.danger, fontWeight: "600" },
+  modalField: { gap: 5 },
+  modalLabel: {
+    fontSize: 11,
+    fontWeight: "700",
+    color: COLORS.inkMuted,
+    textTransform: "uppercase",
+    letterSpacing: 0.4,
+  },
+  modalTextInput: {
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: RADIUS.md,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 15,
+    color: COLORS.ink,
+    backgroundColor: COLORS.surfaceMuted,
+  },
+  modalNumInput: {
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: RADIUS.md,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 20,
+    fontWeight: "700",
+    color: COLORS.ink,
+    backgroundColor: COLORS.surfaceMuted,
+    fontVariant: ["tabular-nums"],
+  },
+  goalModeRow: {
+    flexDirection: "row",
+    backgroundColor: COLORS.surfaceSubtle,
+    borderRadius: RADIUS.md,
+    padding: 3,
+  },
+  goalModeBtn: {
+    flex: 1,
+    paddingVertical: 8,
+    alignItems: "center",
+    borderRadius: RADIUS.sm,
+  },
+  goalModeBtnActive: {
+    backgroundColor: COLORS.surface,
+    ...SHADOWS.pill,
+  },
+  goalModeText: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: COLORS.inkMuted,
+  },
+  goalModeTextActive: {
+    color: COLORS.primary,
     fontWeight: "700",
   },
+  modalActions: {
+    flexDirection: "row",
+    justifyContent: "flex-end",
+    gap: SPACING.sm,
+    marginTop: 2,
+  },
+  modalCancelBtn: {
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: RADIUS.md,
+  },
+  modalCancelText: {
+    fontSize: 14,
+    fontWeight: "600",
+    color: COLORS.inkSecondary,
+  },
+  modalSaveBtn: {
+    backgroundColor: COLORS.primary,
+    paddingHorizontal: 18,
+    paddingVertical: 10,
+    borderRadius: RADIUS.md,
+  },
+  modalSaveText: { fontSize: 14, fontWeight: "700", color: COLORS.white },
 });

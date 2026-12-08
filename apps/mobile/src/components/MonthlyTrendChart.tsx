@@ -58,11 +58,11 @@ export function MonthlyTrendChart({
             : Math.max(12, Math.round((posCents / maxSpend) * CHART_HEIGHT));
         const fillColor = selected
           ? pt.isOverBudget
-            ? COLORS.danger
-            : COLORS.primary
+            ? COLORS.coralDark
+            : COLORS.coral
           : pt.isOverBudget
-            ? "#F5A5B4"
-            : "#CBD5E1";
+            ? "#F2B8AA"
+            : "#C9D8D8";
 
         return (
           <Pressable
@@ -203,8 +203,8 @@ const styles = StyleSheet.create({
     right: 0,
     borderTopWidth: 1,
     borderStyle: "dashed",
-    borderColor: "#94A3B8",
-    opacity: 0.7,
+    borderColor: COLORS.primary,
+    opacity: 0.45,
     zIndex: 1,
   },
   col: {

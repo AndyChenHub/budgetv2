@@ -74,9 +74,9 @@ const styles = StyleSheet.create({
     paddingVertical: 2,
   },
   pill: {
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    minHeight: 36,
+    paddingHorizontal: 13,
+    paddingVertical: 6,
+    minHeight: 32,
     borderRadius: RADIUS.pill,
     backgroundColor: COLORS.surface,
     borderWidth: 1,
@@ -88,12 +88,12 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.surfaceSubtle,
   },
   pillActive: {
-    backgroundColor: COLORS.heroBg,
-    borderColor: COLORS.heroBg,
+    backgroundColor: COLORS.primary,
+    borderColor: COLORS.primary,
     ...SHADOWS.pill,
   },
   text: {
-    fontSize: 13,
+    fontSize: 12,
     fontWeight: "600",
     color: COLORS.inkSecondary,
     fontVariant: ["tabular-nums"],

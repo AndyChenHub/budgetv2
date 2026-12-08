@@ -1,6 +1,17 @@
 import { describe, expect, it } from "vitest";
 import type { BudgetTransaction, Member } from "@budget-app/shared";
-import { formatCategoryLabel, getCategoryVisual } from "../categories";
+import {
+  formatCategoryLabel,
+  getCategoryVisual,
+  suggestCategoryForMerchant,
+} from "../categories";
+import { buildDonutLayout } from "../donut";
+import {
+  DEFAULT_SAVINGS_GOAL,
+  computeSavingsGoalProgress,
+  getSavingsGoalStorageKey,
+  parseSavingsGoalJson,
+} from "../savingsGoal";
 import {
   computeMonthOverMonthDelta,
   computeMonthlyTrend,
@@ -122,5 +133,91 @@ describe("UI & analytics helpers", () => {
     expect(groups[0]?.totalCents).toBe(1000);
     expect(groups[1]?.totalCents).toBe(3200);
     expect(formatFriendlyDateLabel("2025-11-20", "2026-12-08")).toContain("25");
+  });
+
+  it("suggests sensible categories from merchant names within available list", () => {
+    const cats = [
+      "SHOPPING",
+      "GROCERIES",
+      "DINING OUT",
+      "ENTERTAINMENT",
+      "TRAVEL",
+      "PERSONAL CARE",
+      "AUTO",
+      "UNCATEGORISED",
+    ];
+    expect(suggestCategoryForMerchant("WOOLWORTHS METRO", cats)).toBe("GROCERIES");
+    expect(suggestCategoryForMerchant("Neighborhood Bakery", cats)).toBe("DINING OUT");
+    expect(suggestCategoryForMerchant("CITY TRANSIT OPAL", cats)).toBe("TRAVEL");
+    expect(suggestCategoryForMerchant("METRO PETROL STATION", cats)).toBe("AUTO");
+    expect(suggestCategoryForMerchant("PRICELINE PHARMACY", cats)).toBe("PERSONAL CARE");
+    expect(suggestCategoryForMerchant("HOYTS CINEMA", cats)).toBe("ENTERTAINMENT");
+    expect(suggestCategoryForMerchant("AMAZON AU STORE", cats)).toBe("SHOPPING");
+    expect(suggestCategoryForMerchant("Mystery Transfer 123", cats)).toBe("UNCATEGORISED");
+    expect(suggestCategoryForMerchant("", cats)).toBe("UNCATEGORISED");
+  });
+
+  it("builds donut chart sub-arcs strictly <= 180 degrees with empty and single-slice cases", () => {
+    expect(buildDonutLayout([]).totalCents).toBe(0);
+    expect(
+      buildDonutLayout([{ key: "g", label: "Groceries", valueCents: 0, color: "#0D4F52" }])
+        .totalCents,
+    ).toBe(0);
+
+    const single = buildDonutLayout([
+      { key: "g", label: "Groceries", valueCents: 5000, color: "#0D4F52" },
+    ]);
+    expect(single.singleFullColor).toBe("#0D4F52");
+    expect(single.arcs).toHaveLength(0);
+
+    // 75% slice (270 deg) must split into two sub-arcs each <= 180 deg.
+    const multi = buildDonutLayout([
+      { key: "g", label: "Groceries", valueCents: 7500, color: "#0D4F52" },
+      { key: "d", label: "Dining", valueCents: 2500, color: "#E86F52" },
+    ]);
+    expect(multi.totalCents).toBe(10000);
+    expect(multi.singleFullColor).toBeNull();
+    expect(multi.arcs).toHaveLength(3);
+    for (const arc of multi.arcs) {
+      expect(arc.sweepDeg).toBeGreaterThan(0);
+      expect(arc.sweepDeg).toBeLessThanOrEqual(180);
+    }
+  });
+
+  it("parses and computes integer-cent savings goal progress in auto and custom modes", () => {
+    expect(getSavingsGoalStorageKey(true, "u1")).toBe("budget_app_savings_goal_v1");
+    expect(getSavingsGoalStorageKey(false, "u1")).toBe("budget_app_savings_goal_v1:u1");
+    expect(parseSavingsGoalJson(null)).toBeNull();
+    expect(parseSavingsGoalJson("{bad")).toBeNull();
+    expect(parseSavingsGoalJson(JSON.stringify({ targetCents: -100 }))).toBeNull();
+    expect(parseSavingsGoalJson(JSON.stringify({ targetCents: 50 }))).toBeNull();
+
+    const parsed = parseSavingsGoalJson(
+      JSON.stringify({ name: "Holiday Fund", targetCents: 200000, savedOverrideCents: 50000 }),
+    );
+    expect(parsed).toEqual({
+      name: "Holiday Fund",
+      targetCents: 200000,
+      savedOverrideCents: 50000,
+    });
+
+    const autoProg = computeSavingsGoalProgress(DEFAULT_SAVINGS_GOAL, 125000, 45000);
+    expect(autoProg).toMatchObject({
+      savedCents: 80000,
+      targetCents: 100000,
+      remainingCents: 20000,
+      percent: 80,
+      isComplete: false,
+      isAutoFromBudget: true,
+    });
+
+    const customDone = computeSavingsGoalProgress(
+      { name: "Emergency", targetCents: 50000, savedOverrideCents: 65000 },
+      0,
+      0,
+    );
+    expect(customDone.isComplete).toBe(true);
+    expect(customDone.remainingCents).toBe(0);
+    expect(customDone.isAutoFromBudget).toBe(false);
   });
 });

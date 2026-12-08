@@ -39,6 +39,12 @@ import {
   SupabaseBudgetRepository,
   type BudgetRepository,
 } from "../lib/repository";
+import {
+  DEFAULT_SAVINGS_GOAL,
+  getSavingsGoalStorageKey,
+  parseSavingsGoalJson,
+  type SavingsGoalConfig,
+} from "../lib/savingsGoal";
 import { getAppEnv, getSupabaseClient } from "../lib/supabase";
 import { countUnsortedForMember } from "../lib/transactions";
 
@@ -95,6 +101,15 @@ interface BudgetContextValue {
   pullingSheets: boolean;
   lastSheetPull: { at: string; summary: SheetPullSummary } | null;
   pullFromSheets: (months?: string[]) => Promise<SheetPullSummary>;
+  /** Full-screen Tinder triage gate state shown before Home when pending taps exist. */
+  triageGateDismissed: boolean;
+  triageSessionStats: { count: number; totalCents: number };
+  dismissTriageGate: () => void;
+  reopenTriageDeck: () => void;
+  recordTriageClassified: (amountCents: number) => void;
+  /** User-configurable integer-cent savings goal persisted per account on device. */
+  savingsGoal: SavingsGoalConfig;
+  updateSavingsGoal: (next: SavingsGoalConfig) => Promise<void>;
   simulateApplePayTap: (() => Promise<void>) | null;
 }
 
@@ -171,8 +186,16 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
     at: string;
     summary: SheetPullSummary;
   } | null>(null);
+  const [triageGateDismissed, setTriageGateDismissed] = useState(false);
+  const [triageSessionStats, setTriageSessionStats] = useState<{
+    count: number;
+    totalCents: number;
+  }>({ count: 0, totalCents: 0 });
+  const [savingsGoal, setSavingsGoal] =
+    useState<SavingsGoalConfig>(DEFAULT_SAVINGS_GOAL);
   const fetchSeqRef = useRef(0);
   const sessionEpochRef = useRef(0);
+  const goalEpochRef = useRef(0);
   const prevAuthUidRef = useRef<string | null>(null);
   const pullInFlightRef = useRef<Promise<SheetPullSummary> | null>(null);
 
@@ -202,6 +225,7 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
           prevAuthUidRef.current = user.id;
           fetchSeqRef.current += 1;
           sessionEpochRef.current += 1;
+          goalEpochRef.current += 1;
           pullInFlightRef.current = null;
           setLoading(true);
           setRefreshing(false);
@@ -211,6 +235,9 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
           setQueuedMutations([]);
           setLastSheetPull(null);
           setPullingSheets(false);
+          setTriageGateDismissed(false);
+          setTriageSessionStats({ count: 0, totalCents: 0 });
+          setSavingsGoal(DEFAULT_SAVINGS_GOAL);
           setError(null);
           setConflictNotice(null);
         }
@@ -224,6 +251,7 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
         prevAuthUidRef.current = null;
         fetchSeqRef.current += 1;
         sessionEpochRef.current += 1;
+        goalEpochRef.current += 1;
         pullInFlightRef.current = null;
         setAuthUser(null);
         setAuthStatus("signed_out");
@@ -233,6 +261,9 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
         setQueuedMutations([]);
         setLastSheetPull(null);
         setPullingSheets(false);
+        setTriageGateDismissed(false);
+        setTriageSessionStats({ count: 0, totalCents: 0 });
+        setSavingsGoal(DEFAULT_SAVINGS_GOAL);
         setError(null);
         setConflictNotice(null);
         setLoading(false);
@@ -318,15 +349,22 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
         setLoading(true);
       }
       const seq = ++fetchSeqRef.current;
+      const goalEpoch = goalEpochRef.current;
+      const goalKey = getSavingsGoalStorageKey(isDemo, authUser?.id);
       try {
-        const [hh, mems, txs, savedMemberId, qItems] = await Promise.all([
+        const [hh, mems, txs, savedMemberId, qItems, rawGoal] = await Promise.all([
           repo.getHousehold(),
           repo.listMembers(),
           repo.listTransactions(),
           isDemo ? AsyncStorage.getItem(ACTIVE_MEMBER_STORAGE_KEY) : Promise.resolve(null),
           queue ? queue.load() : Promise.resolve([]),
+          AsyncStorage.getItem(goalKey).catch(() => null),
         ]);
         if (seq !== fetchSeqRef.current) return;
+        if (goalEpoch === goalEpochRef.current) {
+          const parsedGoal = parseSavingsGoalJson(rawGoal);
+          setSavingsGoal(parsedGoal ?? DEFAULT_SAVINGS_GOAL);
+        }
         if (!hh) {
           if (
             isDemo ||
@@ -697,6 +735,43 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
     [isDemo, authStatus, repo, fetchLatestTransactions],
   );
 
+  const dismissTriageGate = useCallback(() => {
+    setTriageGateDismissed(true);
+    setTriageSessionStats({ count: 0, totalCents: 0 });
+  }, []);
+
+  const reopenTriageDeck = useCallback(() => {
+    setTriageSessionStats({ count: 0, totalCents: 0 });
+    setTriageGateDismissed(false);
+  }, []);
+
+  const recordTriageClassified = useCallback((amountCents: number) => {
+    setTriageSessionStats((prev) => ({
+      count: prev.count + 1,
+      totalCents: prev.totalCents + amountCents,
+    }));
+  }, []);
+
+  const updateSavingsGoal = useCallback(
+    async (next: SavingsGoalConfig) => {
+      const clean: SavingsGoalConfig = {
+        name: next.name.trim().slice(0, 60) || DEFAULT_SAVINGS_GOAL.name,
+        targetCents: Math.max(100, Math.round(next.targetCents)),
+        savedOverrideCents:
+          next.savedOverrideCents === null
+            ? null
+            : Math.max(0, Math.round(next.savedOverrideCents)),
+      };
+      const epoch = ++goalEpochRef.current;
+      const goalKey = getSavingsGoalStorageKey(isDemo, authUser?.id);
+      await AsyncStorage.setItem(goalKey, JSON.stringify(clean));
+      if (epoch === goalEpochRef.current) {
+        setSavingsGoal(clean);
+      }
+    },
+    [isDemo, authUser?.id],
+  );
+
   const simulateApplePayTap = useMemo(() => {
     if (!repo.simulateApplePayTap || !activeMember) return null;
     const simFn = repo.simulateApplePayTap.bind(repo);
@@ -746,6 +821,13 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
       pullingSheets,
       lastSheetPull,
       pullFromSheets,
+      triageGateDismissed,
+      triageSessionStats,
+      dismissTriageGate,
+      reopenTriageDeck,
+      recordTriageClassified,
+      savingsGoal,
+      updateSavingsGoal,
       simulateApplePayTap,
     }),
     [
@@ -780,6 +862,13 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
       pullingSheets,
       lastSheetPull,
       pullFromSheets,
+      triageGateDismissed,
+      triageSessionStats,
+      dismissTriageGate,
+      reopenTriageDeck,
+      recordTriageClassified,
+      savingsGoal,
+      updateSavingsGoal,
       simulateApplePayTap,
     ],
   );
