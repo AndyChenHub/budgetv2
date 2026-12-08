@@ -3,6 +3,13 @@
 All notable changes to **Budget App** are documented in this file.
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0] - 2026-12-08
+
+Self-serve personal X-Ingest-Token generator backed by strict auth.uid()-bound rotate_my_ingest_token Supabase RPC storing only SHA-256 hashes (zero new native pods)
+
+### Features
+- feat(mobile): add guided Apple Wallet Shortcuts connect popup and token rotation (08ca3d0)
+
 ## [1.2.0] - 2026-12-08
 
 Crisp iOS spring motion (150-400ms) with rolling currency counters, sliding segmented controls, interactive donut slice focus, baseline-anchored trend bars, scroll-linked header chips, and full Reduce Motion support
