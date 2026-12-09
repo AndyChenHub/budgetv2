@@ -8,11 +8,19 @@ import {
 import * as Clipboard from "expo-clipboard";
 import Constants from "expo-constants";
 import * as Haptics from "expo-haptics";
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentProps,
+} from "react";
 import {
   ActivityIndicator,
   Alert,
   KeyboardAvoidingView,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -24,6 +32,7 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { CategoryManagerCard } from "../../components/CategoryManagerCard";
+import { SlidingSegmentedControl } from "../../components/Motion";
 import { RecurringItemsCard } from "../../components/RecurringItemsCard";
 import { useBudget } from "../../context/BudgetContext";
 import { useOtaUpdate } from "../../context/OtaUpdateContext";
@@ -32,20 +41,34 @@ import {
   getFlareStoreSourceUrl,
   normalizeGithubRepo,
 } from "../../lib/appUpdate";
+import { getCategoryVisual } from "../../lib/categories";
 import { getLocalTodayIso } from "../../lib/id";
 import { formatShortSha } from "../../lib/otaUpdate";
-import { getCategoryVisual } from "../../lib/categories";
 import {
   DEFAULT_YEARLY_SAVINGS_GOAL,
   MIN_GOAL_CENTS,
   formatYtdPeriodLabel,
 } from "../../lib/savingsGoal";
-import { computeYearlyCashflow } from "../../lib/summary";
+import {
+  TOGETHER_ACCENT,
+  computeYearlyCashflow,
+  getMemberSummaryColors,
+} from "../../lib/summary";
 import {
   SHORTCUT_JSON_TEMPLATE,
   formatLastTapDate,
 } from "../../lib/walletConnect";
-import { COLORS, RADIUS, SHADOWS, SPACING } from "../../theme";
+import { COLORS, RADIUS, SPACING } from "../../theme";
+
+type SettingsSheet =
+  | "budgets"
+  | "recurring"
+  | "categories"
+  | "goal"
+  | "wallet"
+  | "updates";
+
+type IoniconName = ComponentProps<typeof Ionicons>["name"];
 
 function formatBudgetDraft(cents: number): string {
   if (!Number.isSafeInteger(cents) || cents <= 0) return "";
@@ -67,10 +90,137 @@ function parseNonNegativeCentsOrNull(raw: string): number | null {
   }
 }
 
+function formatWholeOrExact(cents: number, currencyCode: string): string {
+  return formatCents(cents, currencyCode).replace(/\.00$/, "");
+}
+
+/** Integer-only compact formatter (e.g. `$6k`, `$2.4k`) for paired row hints. */
+function formatCompactWhole(absCents: number, currencyCode: string): string {
+  if (!Number.isSafeInteger(absCents) || absCents < 100_000) {
+    return formatWholeOrExact(absCents, currencyCode);
+  }
+  const symbol =
+    formatCents(0, currencyCode).replace(/[0-9.,\s-]/g, "") || "$";
+  const roundedTenths = Math.trunc((absCents + 5_000) / 10_000);
+  const wholeK = Math.trunc(roundedTenths / 10);
+  const tenth = roundedTenths % 10;
+  return tenth === 0 ? `${symbol}${wholeK}k` : `${symbol}${wholeK}.${tenth}k`;
+}
+
 const APP_VERSION = Constants.expoConfig?.version ?? "0.1.0";
 const APP_BUILD = Constants.expoConfig?.ios?.buildNumber ?? "1";
 const GITHUB_REPO = normalizeGithubRepo(process.env.EXPO_PUBLIC_GITHUB_REPO);
 const FLARESTORE_SOURCE_URL = getFlareStoreSourceUrl(GITHUB_REPO);
+
+interface IndexRowProps {
+  icon: IoniconName;
+  label: string;
+  value?: string;
+  valueTone?: "muted" | "accent";
+  labelTone?: "default" | "accent";
+  statusDotColor?: string;
+  onPress?: () => void;
+  showChevron?: boolean;
+  accessibilityLabel?: string;
+}
+
+function IndexRow({
+  icon,
+  label,
+  value,
+  valueTone = "muted",
+  labelTone = "default",
+  statusDotColor,
+  onPress,
+  showChevron = Boolean(onPress),
+  accessibilityLabel,
+}: IndexRowProps) {
+  const inner = (
+    <>
+      <View style={styles.rowIconWrap}>
+        <Ionicons
+          name={icon}
+          size={17}
+          color={labelTone === "accent" ? COLORS.primaryText : COLORS.inkSecondary}
+        />
+      </View>
+      <Text
+        style={[
+          styles.rowLabel,
+          labelTone === "accent" && styles.rowLabelAccent,
+        ]}
+        numberOfLines={1}
+      >
+        {label}
+      </Text>
+      {statusDotColor || value ? (
+        <View style={styles.rowValueWrap}>
+          {statusDotColor ? (
+            <View
+              style={[styles.statusDot, { backgroundColor: statusDotColor }]}
+            />
+          ) : null}
+          {value ? (
+            <Text
+              style={[
+                styles.rowValue,
+                valueTone === "accent" && styles.rowValueAccent,
+              ]}
+              numberOfLines={1}
+            >
+              {value}
+            </Text>
+          ) : null}
+        </View>
+      ) : null}
+      {showChevron ? (
+        <Ionicons
+          name="chevron-forward"
+          size={16}
+          color={COLORS.inkSubtle}
+          style={styles.chevron}
+        />
+      ) : null}
+    </>
+  );
+
+  if (!onPress) {
+    return (
+      <View
+        style={styles.indexRow}
+        accessible
+        accessibilityLabel={accessibilityLabel ?? (value ? `${label}, ${value}` : label)}
+      >
+        {inner}
+      </View>
+    );
+  }
+
+  return (
+    <Pressable
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.indexRow,
+        pressed && styles.rowPressed,
+      ]}
+      accessibilityRole="button"
+      accessibilityLabel={
+        accessibilityLabel ?? (value ? `${label}, ${value}` : label)
+      }
+    >
+      {inner}
+    </Pressable>
+  );
+}
+
+const SHEET_TITLES: Record<SettingsSheet, string> = {
+  budgets: "Monthly Budgets",
+  recurring: "Income & Bills",
+  categories: "Categories",
+  goal: "Joint Yearly Goal",
+  wallet: "Apple Pay",
+  updates: "App Updates",
+};
 
 export default function SettingsScreen() {
   const {
@@ -116,10 +266,19 @@ export default function SettingsScreen() {
     revertToBundled: revertOtaToBundled,
   } = useOtaUpdate();
 
+  const [activeSheet, setActiveSheet] = useState<SettingsSheet | null>(null);
+  const [recurringEditing, setRecurringEditing] = useState(false);
+  const [walletAdvancedOpen, setWalletAdvancedOpen] = useState(false);
+  const [updatesAdvancedOpen, setUpdatesAdvancedOpen] = useState(false);
+
   const [copiedField, setCopiedField] = useState<string | null>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const budgetToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const goalToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingSheetActionRef = useRef<(() => void) | null>(null);
+  const sheetTransitionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null,
+  );
 
   const [budgetScopeTab, setBudgetScopeTab] = useState<BudgetScope>("personal");
   const [budgetDrafts, setBudgetDrafts] = useState<Record<string, string>>({});
@@ -142,6 +301,46 @@ export default function SettingsScreen() {
   const [savingGoal, setSavingGoal] = useState(false);
   const [goalError, setGoalError] = useState<string | null>(null);
   const [goalSavedMsg, setGoalSavedMsg] = useState<string | null>(null);
+  const [signingOut, setSigningOut] = useState(false);
+
+  const flushPendingSheetAction = useCallback(() => {
+    if (sheetTransitionTimerRef.current) {
+      clearTimeout(sheetTransitionTimerRef.current);
+      sheetTransitionTimerRef.current = null;
+    }
+    const action = pendingSheetActionRef.current;
+    pendingSheetActionRef.current = null;
+    action?.();
+  }, []);
+
+  function openSheet(sheet: SettingsSheet) {
+    setBudgetError(null);
+    setBudgetSavedMsg(null);
+    setGoalError(null);
+    setGoalSavedMsg(null);
+    setRecurringEditing(false);
+    setWalletAdvancedOpen(false);
+    setUpdatesAdvancedOpen(false);
+    setActiveSheet(sheet);
+  }
+
+  function closeSheet() {
+    setRecurringEditing(false);
+    setActiveSheet(null);
+  }
+
+  /**
+   * Waits for the Settings pageSheet dismissal before launching another native
+   * iOS modal so two modal transitions never collide.
+   */
+  function transitionFromSheet(action: () => void) {
+    pendingSheetActionRef.current = action;
+    if (sheetTransitionTimerRef.current) {
+      clearTimeout(sheetTransitionTimerRef.current);
+    }
+    closeSheet();
+    sheetTransitionTimerRef.current = setTimeout(flushPendingSheetAction, 320);
+  }
 
   const activeBudgetSource = useMemo<Record<string, number>>(
     () =>
@@ -184,6 +383,9 @@ export default function SettingsScreen() {
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
       if (budgetToastTimerRef.current) clearTimeout(budgetToastTimerRef.current);
       if (goalToastTimerRef.current) clearTimeout(goalToastTimerRef.current);
+      if (sheetTransitionTimerRef.current) {
+        clearTimeout(sheetTransitionTimerRef.current);
+      }
     };
   }, []);
 
@@ -211,7 +413,9 @@ export default function SettingsScreen() {
           }
         }
       }
-      for (const rawCap of Object.values(household.sharedCategoryBudgets ?? {})) {
+      for (const rawCap of Object.values(
+        household.sharedCategoryBudgets ?? {},
+      )) {
         if (Number.isSafeInteger(rawCap) && rawCap > 0) {
           hhTotal += rawCap;
         }
@@ -228,6 +432,24 @@ export default function SettingsScreen() {
       budgetDrafts,
       members,
     ]);
+
+  const recurringSummaryLabel = useMemo(() => {
+    let incomeCents = 0;
+    let expenseCents = 0;
+    for (const item of recurringItems) {
+      if (!item.isActive) continue;
+      if (item.kind === "income") incomeCents += item.amountCents;
+      else expenseCents += item.amountCents;
+    }
+    if (incomeCents === 0 && expenseCents === 0) return "None";
+    if (incomeCents > 0 && expenseCents > 0) {
+      return `+${formatCompactWhole(incomeCents, household.currencyCode)} · −${formatCompactWhole(expenseCents, household.currencyCode)}`;
+    }
+    if (incomeCents > 0) {
+      return `+${formatWholeOrExact(incomeCents, household.currencyCode)}/mo`;
+    }
+    return `−${formatWholeOrExact(expenseCents, household.currencyCode)}/mo`;
+  }, [recurringItems, household.currencyCode]);
 
   const todayIso = getLocalTodayIso();
   const currentYear = Number(todayIso.slice(0, 4));
@@ -275,6 +497,19 @@ export default function SettingsScreen() {
     setBudgetSavedMsg(null);
   }
 
+  function resetGoalDrafts() {
+    setGoalNameInput(savingsGoal.name);
+    setGoalTargetInput(formatBudgetDraft(savingsGoal.targetCents));
+    setGoalAutoTrack(savingsGoal.savedOverrideCents === null);
+    setGoalSavedInput(
+      savingsGoal.savedOverrideCents !== null
+        ? formatBudgetDraft(savingsGoal.savedOverrideCents)
+        : "",
+    );
+    setGoalError(null);
+    setGoalSavedMsg(null);
+  }
+
   async function handleSaveAllBudgets() {
     if (!activeMember || savingBudgets) return;
     setBudgetError(null);
@@ -286,9 +521,7 @@ export default function SettingsScreen() {
       const raw = budgetDrafts[cat] ?? "";
       const parsed = parseNonNegativeCentsOrNull(raw);
       if (parsed === null) {
-        setBudgetError(
-          `Enter 0 or a valid positive amount for ${vis.label}.`,
-        );
+        setBudgetError(`Enter 0 or a valid amount for ${vis.label}.`);
         return;
       }
       const saved = activeBudgetSource[cat] ?? 0;
@@ -315,16 +548,18 @@ export default function SettingsScreen() {
       if (budgetToastTimerRef.current) {
         clearTimeout(budgetToastTimerRef.current);
       }
+      const scopeName =
+        budgetScopeTab === "together" ? "Together" : "personal";
       setBudgetSavedMsg(
-        `Saved ${updates.length} ${budgetScopeTab === "together" ? "Together" : "personal"} budget cap${updates.length === 1 ? "" : "s"}.`,
+        `Saved ${updates.length} ${scopeName} budget${updates.length === 1 ? "" : "s"}.`,
       );
       budgetToastTimerRef.current = setTimeout(
         () => setBudgetSavedMsg(null),
-        3200,
+        2800,
       );
     } catch (err) {
       setBudgetError(
-        err instanceof Error ? err.message : "Failed to save monthly budgets.",
+        err instanceof Error ? err.message : "Could not save monthly budgets.",
       );
     } finally {
       setSavingBudgets(false);
@@ -338,7 +573,7 @@ export default function SettingsScreen() {
 
     const targetCents = parseNonNegativeCentsOrNull(goalTargetInput);
     if (targetCents === null || targetCents < MIN_GOAL_CENTS) {
-      setGoalError("Enter a yearly savings target of at least $1.00.");
+      setGoalError("Enter a yearly target of at least $1.00.");
       return;
     }
 
@@ -346,7 +581,7 @@ export default function SettingsScreen() {
     if (!goalAutoTrack) {
       const parsedOverride = parseNonNegativeCentsOrNull(goalSavedInput);
       if (parsedOverride === null) {
-        setGoalError("Enter 0 or a valid positive saved amount.");
+        setGoalError("Enter 0 or a valid saved amount.");
         return;
       }
       savedOverrideCents = parsedOverride;
@@ -364,19 +599,16 @@ export default function SettingsScreen() {
         Haptics.NotificationFeedbackType.Success,
       ).catch(() => undefined);
       if (goalToastTimerRef.current) clearTimeout(goalToastTimerRef.current);
-      setGoalSavedMsg("Saved yearly savings goal (synced).");
-      goalToastTimerRef.current = setTimeout(() => setGoalSavedMsg(null), 3200);
+      setGoalSavedMsg("Saved yearly goal.");
+      goalToastTimerRef.current = setTimeout(() => setGoalSavedMsg(null), 2800);
     } catch (err) {
       setGoalError(
-        err instanceof Error
-          ? err.message
-          : "Could not save goal. Please try again.",
+        err instanceof Error ? err.message : "Could not save yearly goal.",
       );
     } finally {
       setSavingGoal(false);
     }
   }
-  const [signingOut, setSigningOut] = useState(false);
 
   async function executeSignOut() {
     setSigningOut(true);
@@ -392,7 +624,9 @@ export default function SettingsScreen() {
       void executeSignOut();
       return;
     }
-    const msg = `You have ${queuedMutations.length} offline change(s) queued. They stay safely saved for your account on this device and will sync next time you sign back in.`;
+    const count = queuedMutations.length;
+    const noun = count === 1 ? "change" : "changes";
+    const msg = `You have ${count} unsynced ${noun}. ${count === 1 ? "It stays" : "They stay"} saved on this phone and will sync next time you sign in.`;
     if (Platform.OS === "web") {
       const ok =
         typeof (globalThis as { confirm?: (m: string) => boolean }).confirm ===
@@ -421,816 +655,1020 @@ export default function SettingsScreen() {
     copyTimerRef.current = setTimeout(() => setCopiedField(null), 2000);
   }
 
+  const bundledVersionLabel = formatVersionLabel(
+    otaState.bundledVersion || APP_VERSION,
+    otaState.bundledBuild || APP_BUILD,
+  );
+  const currentVersionShort =
+    runningOta?.version ?? (otaState.bundledVersion || APP_VERSION);
+  const installedSummary = runningOta
+    ? `v${runningOta.version} (${formatShortSha(runningOta.sha)})`
+    : bundledVersionLabel;
+
   function handleRevertOtaPress() {
-    const msg = `Remove the cached GitHub OTA bundle and reload bundled ${installedLabel}? Your data stays untouched.`;
+    const msg = `Switch back to the originally installed version (${bundledVersionLabel}) and restart? Your budget data stays untouched.`;
     if (Platform.OS === "web") {
       const fn = (globalThis as { confirm?: (m: string) => boolean }).confirm;
-      if (typeof fn !== "function" || fn(`Revert to bundled IPA?\n\n${msg}`)) {
+      if (
+        typeof fn !== "function" ||
+        fn(`Revert to original version?\n\n${msg}`)
+      ) {
         void revertOtaToBundled();
       }
       return;
     }
-    Alert.alert("Revert to bundled IPA?", msg, [
+    Alert.alert("Revert to original version?", msg, [
       { text: "Cancel", style: "cancel" },
       {
-        text: "Revert & Reload",
+        text: "Revert & Restart",
         style: "destructive",
         onPress: () => void revertOtaToBundled(),
       },
     ]);
   }
 
-  const installedLabel = runningOta
-    ? `v${runningOta.version} · OTA #${formatShortSha(runningOta.sha)}`
-    : formatVersionLabel(
-        otaState.bundledVersion || APP_VERSION,
-        otaState.bundledBuild || APP_BUILD,
-      );
-  const otaStatusBadge = otaPendingReload
-    ? { text: "Reload ready", isSuccess: true }
+  const budgetsRowValue =
+    householdSavedTotalCents > 0
+      ? `${formatWholeOrExact(householdSavedTotalCents, household.currencyCode)}/mo`
+      : "Not set";
+
+  const walletRowValue = walletConnection.verifiedLive
+    ? "Connected"
+    : walletConnection.markedReady
+      ? "Almost ready"
+      : "Set up";
+
+  const updatesRowValue = otaPendingReload
+    ? "Restart ready"
     : otaDownloading
-      ? {
-          text: `Updating ${Math.round(otaProgress?.percent ?? 0)}%`,
-          isSuccess: false,
-        }
+      ? `Updating ${Math.round(otaProgress?.percent ?? 0)}%`
       : otaCheckResult?.status === "update_available"
-        ? { text: `v${otaCheckResult.manifest.version} available`, isSuccess: false }
+        ? "Update available"
         : otaCheckResult?.status === "native_update_required"
-          ? { text: "New .ipa required", isSuccess: false }
-          : runningOta
-            ? { text: `OTA #${formatShortSha(runningOta.sha)}`, isSuccess: true }
-            : otaCheckResult?.status === "up_to_date"
-              ? { text: "Up to date", isSuccess: true }
-              : { text: installedLabel, isSuccess: false };
+          ? "Reinstall needed"
+          : `v${currentVersionShort}`;
+  const updatesValueAccent =
+    Boolean(otaPendingReload) ||
+    otaCheckResult?.status === "update_available";
+
+  const queuedCount = queuedMutations.length;
+  const syncRowValue =
+    queuedCount === 0
+      ? "Synced"
+      : syncingQueue
+        ? `Syncing ${queuedCount}…`
+        : `${queuedCount} waiting · Retry`;
+
+  const lastTapLabel = formatLastTapDate(walletConnection.lastTapAt);
+  const personalAccent = activeMember
+    ? getMemberSummaryColors(activeMember).color
+    : COLORS.primary;
+
+  const planningRows: Array<IndexRowProps & { key: string }> = [
+    ...(activeMember
+      ? [
+          {
+            key: "budgets",
+            icon: "pie-chart-outline" as IoniconName,
+            label: "Monthly budgets",
+            value: budgetsRowValue,
+            onPress: () => openSheet("budgets"),
+          },
+          {
+            key: "recurring",
+            icon: "repeat-outline" as IoniconName,
+            label: "Income & bills",
+            value: recurringSummaryLabel,
+            onPress: () => openSheet("recurring"),
+          },
+          {
+            key: "categories",
+            icon: "pricetags-outline" as IoniconName,
+            label: "Categories",
+            value: String(household.categories.length),
+            onPress: () => openSheet("categories"),
+          },
+        ]
+      : []),
+    {
+      key: "goal",
+      icon: "flag-outline",
+      label: "Joint yearly goal",
+      value: formatWholeOrExact(savingsGoal.targetCents, household.currencyCode),
+      onPress: () => openSheet("goal"),
+    },
+    ...(activeMember
+      ? [
+          {
+            key: "setup",
+            icon: "compass-outline" as IoniconName,
+            label: "Guided setup",
+            onPress: openSetupWizard,
+          },
+        ]
+      : []),
+  ];
+
+  const appRows: Array<IndexRowProps & { key: string }> = [
+    {
+      key: "wallet",
+      icon: "wallet-outline",
+      label: "Apple Pay",
+      value: walletRowValue,
+      statusDotColor: walletConnection.verifiedLive
+        ? COLORS.success
+        : undefined,
+      onPress: () => openSheet("wallet"),
+    },
+    {
+      key: "updates",
+      icon: "arrow-down-circle-outline",
+      label: "App updates",
+      value: updatesRowValue,
+      valueTone: updatesValueAccent ? "accent" : "muted",
+      onPress: () => openSheet("updates"),
+    },
+    ...(otaPendingReload
+      ? [
+          {
+            key: "reload-ota",
+            icon: "refresh-outline" as IoniconName,
+            label: `Restart to apply v${otaPendingReload.version}`,
+            labelTone: "accent" as const,
+            showChevron: false,
+            onPress: () => void reloadOtaNow(),
+          },
+        ]
+      : []),
+    {
+      key: "sync",
+      icon: queuedCount === 0 ? "cloud-done-outline" : "cloud-upload-outline",
+      label: "Sync",
+      value: syncRowValue,
+      valueTone: queuedCount > 0 && !syncingQueue ? "accent" : "muted",
+      showChevron: false,
+      onPress:
+        queuedCount > 0 && !syncingQueue
+          ? () => void flushOfflineQueue()
+          : undefined,
+    },
+  ];
+
+  const showBudgetsSave = activeSheet === "budgets" && dirtyBudgetCount > 0;
+  const showGoalSave = activeSheet === "goal" && goalIsDirty;
 
   return (
     <SafeAreaView style={styles.safe} edges={["top"]}>
-      <View style={styles.titleRow}>
-        <Text style={styles.title}>Settings</Text>
-        <View style={styles.modePill}>
-          <Text style={styles.modePillText}>
-            {mode === "demo" ? "Demo" : "Live"}
-          </Text>
-        </View>
-      </View>
-
-      <KeyboardAvoidingView
-        style={styles.flexOne}
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
-      >
       <ScrollView
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}
-        keyboardShouldPersistTaps="handled"
       >
+        <View style={styles.titleRow}>
+          <Text style={styles.title}>Settings</Text>
+          {mode === "demo" ? (
+            <View style={styles.demoPill}>
+              <Text style={styles.demoPillText}>Demo</Text>
+            </View>
+          ) : null}
+        </View>
 
         {mode === "supabase" ? (
-          <View style={styles.card}>
-            <View style={styles.updateHeaderRow}>
-              <Text style={styles.cardTitle}>Your Account</Text>
-              <Text style={styles.authPill}>Signed in</Text>
-            </View>
-            {activeMember ? (
-              <View style={[styles.memberRow, styles.memberRowActive]}>
-                <View style={styles.memberLeft}>
+          activeMember ? (
+            <View style={styles.section}>
+              <View style={styles.group}>
+                <View style={styles.profileRow}>
                   <View
                     style={[
                       styles.avatar,
-                      { backgroundColor: activeMember.avatarColor },
+                      { backgroundColor: personalAccent },
                     ]}
                   >
                     <Text style={styles.avatarText}>
                       {activeMember.displayName.slice(0, 1).toUpperCase()}
                     </Text>
                   </View>
-                  <View style={styles.accountMeta}>
-                    <Text style={styles.memberName}>
+                  <View style={styles.profileMeta}>
+                    <Text style={styles.profileName} numberOfLines={1}>
                       {activeMember.displayName}
-                      {activeMember.memberCode
-                        ? ` (${activeMember.memberCode})`
-                        : ""}
                     </Text>
                     {authUser?.email ? (
-                      <Text style={styles.accountEmail} numberOfLines={1}>
+                      <Text style={styles.profileEmail} numberOfLines={1}>
                         {authUser.email}
                       </Text>
                     ) : null}
                   </View>
                 </View>
-                <Ionicons
-                  name="shield-checkmark"
-                  size={20}
-                  color={COLORS.primary}
-                />
               </View>
-            ) : null}
-            <Text style={styles.cardSub}>
-              Your To Sort inbox stays private. Logged Personal entries are
-              read-only for your partner, and Together is shared.
-            </Text>
-            {activeMember ? (
-              <Pressable
-                onPress={openSetupWizard}
-                style={styles.setupWizardBtn}
-                accessibilityRole="button"
-              >
-                <Ionicons
-                  name="sparkles-outline"
-                  size={16}
-                  color={COLORS.primary}
-                />
-                <Text style={styles.setupWizardBtnText}>
-                  Run Budget Setup Wizard
-                </Text>
-              </Pressable>
-            ) : null}
-            <Pressable
-              onPress={handleSignOutPress}
-              disabled={signingOut}
-              style={[
-                styles.signOutBtn,
-                signingOut && styles.actionBtnDisabled,
-              ]}
-              accessibilityRole="button"
-            >
-              <Ionicons
-                name="log-out-outline"
-                size={16}
-                color={COLORS.danger}
-              />
-              <Text style={styles.signOutBtnText}>
-                {signingOut ? "Signing out…" : "Sign Out"}
+              <Text style={styles.footnote}>
+                Your To Sort inbox is private. Personal history is view-only for
+                your partner; Together is shared.
               </Text>
-            </Pressable>
-          </View>
+            </View>
+          ) : null
         ) : (
-          <View style={styles.card}>
-            <Text style={styles.cardTitle}>Your Profile (Demo Mode)</Text>
-            <Text style={styles.cardSub}>
-              Switch profiles to test personal isolation locally. Live Supabase
-              builds require signing in with your email and password.
-            </Text>
-            <View style={styles.memberList} accessibilityRole="radiogroup">
-              {members.map((m) => {
+          <View style={styles.section}>
+            <View style={styles.group} accessibilityRole="radiogroup">
+              {members.map((m, idx) => {
                 const selected = activeMember?.id === m.id;
+                const isLast = idx === members.length - 1;
+                const memberColor = getMemberSummaryColors(m).color;
                 return (
-                  <Pressable
-                    key={m.id}
-                    onPress={() => void setActiveMemberId(m.id)}
-                    style={[styles.memberRow, selected && styles.memberRowActive]}
-                    accessibilityRole="radio"
-                    aria-checked={selected}
-                    accessibilityState={{ checked: selected }}
-                  >
-                    <View style={styles.memberLeft}>
+                  <View key={m.id}>
+                    <Pressable
+                      onPress={() => void setActiveMemberId(m.id)}
+                      style={({ pressed }) => [
+                        styles.demoMemberRow,
+                        pressed && styles.rowPressed,
+                      ]}
+                      accessibilityRole="radio"
+                      aria-checked={selected}
+                      accessibilityState={{ checked: selected }}
+                    >
                       <View
-                        style={[styles.avatar, { backgroundColor: m.avatarColor }]}
+                        style={[
+                          styles.avatarSmall,
+                          { backgroundColor: memberColor },
+                        ]}
                       >
-                        <Text style={styles.avatarText}>
+                        <Text style={styles.avatarSmallText}>
                           {m.displayName.slice(0, 1).toUpperCase()}
                         </Text>
                       </View>
-                      <Text style={styles.memberName}>
+                      <Text style={styles.rowLabel} numberOfLines={1}>
                         {m.displayName}
-                        {m.memberCode ? ` (${m.memberCode})` : ""}
                       </Text>
-                    </View>
-                    {selected ? (
-                      <Ionicons
-                        name="checkmark-circle"
-                        size={22}
-                        color={COLORS.primary}
-                      />
-                    ) : null}
-                  </Pressable>
-                );
-              })}
-            </View>
-          </View>
-        )}
-
-        {activeMember ? (
-          <>
-            <CategoryManagerCard
-              categories={household.categories}
-              onAdd={addCategory}
-              onRename={renameCategory}
-              onDelete={deleteCategory}
-            />
-
-            <RecurringItemsCard
-              items={recurringItems}
-              members={members}
-              activeMember={activeMember}
-              categories={household.categories}
-              currencyCode={household.currencyCode}
-              onSave={saveRecurringItem}
-              onDelete={deleteRecurringItem}
-            />
-
-            <View style={styles.card}>
-              <View style={styles.updateHeaderRow}>
-                <Text style={styles.cardTitle}>Monthly Budgets</Text>
-                <Text style={styles.versionPill}>
-                  {formatCents(myDraftTotalCents, household.currencyCode)} / mo
-                </Text>
-              </View>
-              <View style={styles.goalModeRow} accessibilityRole="tablist">
-                {(
-                  [
-                    { key: "personal", label: `${activeMember.displayName} (Personal)` },
-                    { key: "together", label: "Together (Shared)" },
-                  ] as const
-                ).map((opt) => {
-                  const active = budgetScopeTab === opt.key;
-                  return (
-                    <Pressable
-                      key={opt.key}
-                      onPress={() => {
-                        setBudgetScopeTab(opt.key);
-                        setBudgetSavedMsg(null);
-                        setBudgetError(null);
-                      }}
-                      style={[
-                        styles.goalModeBtn,
-                        active && styles.goalModeBtnActive,
-                      ]}
-                      accessibilityRole="tab"
-                      accessibilityState={{ selected: active }}
-                    >
-                      <Text
-                        style={[
-                          styles.goalModeText,
-                          active && styles.goalModeTextActive,
-                        ]}
-                      >
-                        {opt.label}
-                      </Text>
+                      {selected ? (
+                        <Ionicons
+                          name="checkmark"
+                          size={20}
+                          color={COLORS.primaryText}
+                        />
+                      ) : null}
                     </Pressable>
-                  );
-                })}
-              </View>
-              <Text style={styles.cardSub}>
-                {budgetScopeTab === "together"
-                  ? `Set shared monthly category caps for Together (${household.currencyCode}). Leave blank or enter 0 for a $0 budget (any spend flags red).`
-                  : `Set ${activeMember.displayName}'s personal monthly category caps (${household.currencyCode}). Leave blank or enter 0 for a $0 budget (any spend flags red).`}
-              </Text>
-
-              <View style={styles.budgetList}>
-                {household.categories.map((cat, idx) => {
-                  const vis = getCategoryVisual(cat);
-                  const isLast = idx === household.categories.length - 1;
-                  const rawVal = budgetDrafts[cat] ?? "";
-                  const savedCents = activeBudgetSource[cat] ?? 0;
-                const parsedVal = parseNonNegativeCentsOrNull(rawVal);
-                const isDirty = parsedVal === null || parsedVal !== savedCents;
-                const isInvalid = parsedVal === null;
-
-                return (
-                  <View
-                    key={cat}
-                    style={[
-                      styles.budgetRow,
-                      !isLast && styles.budgetRowDivider,
-                    ]}
-                  >
-                    <View
-                      style={[
-                        styles.budgetIconCircle,
-                        { backgroundColor: vis.bg },
-                      ]}
-                    >
-                      <Ionicons name={vis.icon} size={16} color={vis.color} />
-                    </View>
-                    <Text style={styles.budgetCatLabel} numberOfLines={1}>
-                      {vis.label}
-                    </Text>
-                    <View
-                      style={[
-                        styles.budgetInputWrap,
-                        isDirty && styles.budgetInputDirty,
-                        isInvalid && styles.budgetInputError,
-                      ]}
-                    >
-                      <Text style={styles.budgetPrefix}>$</Text>
-                      <TextInput
-                        value={rawVal}
-                        onChangeText={(text) => {
-                          setBudgetDrafts((prev) => ({ ...prev, [cat]: text }));
-                          setBudgetError(null);
-                          setBudgetSavedMsg(null);
-                        }}
-                        placeholder="0"
-                        placeholderTextColor={COLORS.inkMuted}
-                        keyboardType="decimal-pad"
-                        style={styles.budgetInput}
-                        accessibilityLabel={`${vis.label} monthly budget cap in ${household.currencyCode}`}
-                      />
-                    </View>
+                    {!isLast ? <View style={styles.rowSeparator} /> : null}
                   </View>
                 );
               })}
             </View>
-
-            {budgetError ? (
-              <View style={styles.warnBox} accessibilityRole="alert">
-                <Ionicons
-                  name="alert-circle-outline"
-                  size={16}
-                  color={COLORS.danger}
-                />
-                <Text style={styles.errText}>{budgetError}</Text>
-              </View>
-            ) : null}
-
-            {budgetSavedMsg ? (
-              <View style={styles.okBox} accessibilityRole="status">
-                <Ionicons
-                  name="checkmark-circle-outline"
-                  size={16}
-                  color={COLORS.success}
-                />
-                <Text style={styles.okText}>{budgetSavedMsg}</Text>
-              </View>
-            ) : null}
-
-            {dirtyBudgetCount > 0 ? (
-              <View style={styles.budgetActionsRow}>
-                <Pressable
-                  onPress={resetBudgetDrafts}
-                  disabled={savingBudgets}
-                  style={styles.budgetResetBtn}
-                  accessibilityRole="button"
-                >
-                  <Text style={styles.budgetResetText}>Reset</Text>
-                </Pressable>
-                <Pressable
-                  onPress={() => void handleSaveAllBudgets()}
-                  disabled={savingBudgets}
-                  style={[
-                    styles.budgetSaveBtn,
-                    savingBudgets && styles.actionBtnDisabled,
-                  ]}
-                  accessibilityRole="button"
-                >
-                  <Text style={styles.actionBtnText}>
-                    {savingBudgets
-                      ? "Saving…"
-                      : `Save ${dirtyBudgetCount} Change${dirtyBudgetCount === 1 ? "" : "s"}`}
-                  </Text>
-                </Pressable>
-              </View>
-            ) : null}
-
-            {members.length > 1 ? (
-              <Text style={styles.footnote}>
-                All budgets combined (Personal + Together):{" "}
-                <Text style={styles.codeInline}>
-                  {formatCents(householdSavedTotalCents, household.currencyCode)}{" "}
-                  / mo
-                </Text>
-                .
-              </Text>
-            ) : null}
-          </View>
-          </>
-        ) : null}
-
-        <View style={styles.card}>
-          <View style={styles.updateHeaderRow}>
-            <Text style={styles.cardTitle}>Joint Yearly Savings Goal</Text>
-            <Text style={styles.versionPill}>
-              {formatCents(savingsGoal.targetCents, household.currencyCode)} / yr
-            </Text>
-          </View>
-          <Text style={styles.cardSub}>
-            Joint household target synced across both devices. Auto mode tracks
-            combined year-to-date recurring income minus recurring expenses and
-            all logged spending.
-          </Text>
-
-          <View style={styles.goalField}>
-            <Text style={styles.goalLabel}>Goal Name</Text>
-            <TextInput
-              value={goalNameInput}
-              onChangeText={(t) => {
-                setGoalNameInput(t);
-                setGoalError(null);
-                setGoalSavedMsg(null);
-              }}
-              placeholder="e.g. Joint Yearly Savings Goal, House Deposit"
-              placeholderTextColor={COLORS.inkMuted}
-              style={styles.goalTextInput}
-              maxLength={60}
-              accessibilityLabel="Joint yearly savings goal name"
-            />
-          </View>
-
-          <View style={styles.goalField}>
-            <Text style={styles.goalLabel}>
-              Yearly Target ({household.currencyCode})
-            </Text>
-            <View style={styles.goalMoneyRow}>
-              <Text style={styles.budgetPrefix}>$</Text>
-              <TextInput
-                value={goalTargetInput}
-                onChangeText={(t) => {
-                  setGoalTargetInput(t);
-                  setGoalError(null);
-                  setGoalSavedMsg(null);
-                }}
-                placeholder="12000"
-                placeholderTextColor={COLORS.inkMuted}
-                keyboardType="decimal-pad"
-                style={styles.goalMoneyInput}
-                accessibilityLabel={`Joint yearly savings target in ${household.currencyCode}`}
-              />
-            </View>
-          </View>
-
-          <View style={styles.goalModeRow} accessibilityRole="radiogroup">
-            <Pressable
-              onPress={() => {
-                setGoalAutoTrack(true);
-                setGoalError(null);
-                setGoalSavedMsg(null);
-              }}
-              style={[
-                styles.goalModeBtn,
-                goalAutoTrack && styles.goalModeBtnActive,
-              ]}
-              accessibilityRole="radio"
-              aria-checked={goalAutoTrack}
-              accessibilityState={{ checked: goalAutoTrack }}
-            >
-              <Text
-                style={[
-                  styles.goalModeText,
-                  goalAutoTrack && styles.goalModeTextActive,
-                ]}
-              >
-                Auto (Joint YTD)
-              </Text>
-            </Pressable>
-            <Pressable
-              onPress={() => {
-                setGoalAutoTrack(false);
-                setGoalError(null);
-                setGoalSavedMsg(null);
-              }}
-              style={[
-                styles.goalModeBtn,
-                !goalAutoTrack && styles.goalModeBtnActive,
-              ]}
-              accessibilityRole="radio"
-              aria-checked={!goalAutoTrack}
-              accessibilityState={{ checked: !goalAutoTrack }}
-            >
-              <Text
-                style={[
-                  styles.goalModeText,
-                  !goalAutoTrack && styles.goalModeTextActive,
-                ]}
-              >
-                Custom saved
-              </Text>
-            </Pressable>
-          </View>
-
-          {goalAutoTrack ? (
             <Text style={styles.footnote}>
-              {!ytdGoalPreview.hasIncomeConfigured
-                ? `Add monthly income under Recurring Monthly above to auto-track ${formatYtdPeriodLabel(currentYear, currentMonthNum)} (currently shown as 0%).`
-                : `${formatYtdPeriodLabel(currentYear, currentMonthNum)} joint net preview: ${ytdGoalPreview.ytdNetSavingsCents < 0 ? "−" : "+"}${formatCents(Math.abs(ytdGoalPreview.ytdNetSavingsCents), household.currencyCode)}.`}
+              Switch profiles to preview separate personal histories offline.
             </Text>
-          ) : (
-            <View style={styles.goalField}>
-              <Text style={styles.goalLabel}>
-                Amount Saved This Year ({household.currencyCode})
-              </Text>
-              <View style={styles.goalMoneyRow}>
-                <Text style={styles.budgetPrefix}>$</Text>
-                <TextInput
-                  value={goalSavedInput}
-                  onChangeText={(t) => {
-                    setGoalSavedInput(t);
-                    setGoalError(null);
-                    setGoalSavedMsg(null);
-                  }}
-                  placeholder="0"
-                  placeholderTextColor={COLORS.inkMuted}
-                  keyboardType="decimal-pad"
-                  style={styles.goalMoneyInput}
-                  accessibilityLabel={`Amount saved this year in ${household.currencyCode}`}
-                />
-              </View>
-            </View>
-          )}
+          </View>
+        )}
 
-          {goalError ? (
-            <View style={styles.warnBox} accessibilityRole="alert">
-              <Ionicons
-                name="alert-circle-outline"
-                size={16}
-                color={COLORS.danger}
-              />
-              <Text style={styles.errText}>{goalError}</Text>
+        <View style={styles.group}>
+          {planningRows.map(({ key, ...rowProps }, idx) => (
+            <View key={key}>
+              <IndexRow {...rowProps} />
+              {idx < planningRows.length - 1 ? (
+                <View style={styles.rowSeparator} />
+              ) : null}
             </View>
-          ) : null}
-
-          {goalSavedMsg ? (
-            <View style={styles.okBox} accessibilityRole="status">
-              <Ionicons
-                name="checkmark-circle-outline"
-                size={16}
-                color={COLORS.success}
-              />
-              <Text style={styles.okText}>{goalSavedMsg}</Text>
-            </View>
-          ) : null}
-
-          {goalIsDirty ? (
-            <Pressable
-              onPress={() => void handleSaveGoal()}
-              disabled={savingGoal}
-              style={[styles.actionBtn, savingGoal && styles.actionBtnDisabled]}
-              accessibilityRole="button"
-            >
-              <Text style={styles.actionBtnText}>
-                {savingGoal ? "Saving…" : "Save Yearly Goal"}
-              </Text>
-            </Pressable>
-          ) : null}
+          ))}
         </View>
 
-        <View style={styles.card}>
-          <View style={styles.updateHeaderRow}>
-            <Text style={styles.cardTitle}>App Updates (Auto OTA)</Text>
-            <Text
-              style={
-                otaStatusBadge.isSuccess ? styles.authPill : styles.versionPill
-              }
-            >
-              {otaStatusBadge.text}
-            </Text>
-          </View>
-          <Text style={styles.cardSub}>
-            Installed <Text style={styles.codeInline}>{installedLabel}</Text>.
-            Automatically installs JS &amp; UI updates straight from GitHub (
-            {GITHUB_REPO}) with zero .ipa reinstall or re-signing.
-          </Text>
-
-          <View style={styles.otaSwitchRow}>
-            <View style={styles.flexOne}>
-              <Text style={styles.otaSwitchLabel}>Auto-update in background</Text>
-              <Text style={styles.otaSwitchHint}>
-                Downloads &amp; verifies SHA-256 on launch; applies next restart
-              </Text>
+        <View style={styles.group}>
+          {appRows.map(({ key, ...rowProps }, idx) => (
+            <View key={key}>
+              <IndexRow {...rowProps} />
+              {idx < appRows.length - 1 ? (
+                <View style={styles.rowSeparator} />
+              ) : null}
             </View>
-            <Switch
-              value={otaPrefs.autoUpdate}
-              onValueChange={(val) => {
-                void Haptics.selectionAsync().catch(() => undefined);
-                void setOtaAutoUpdate(val);
-              }}
-              trackColor={{
-                false: COLORS.separator,
-                true: COLORS.primaryBright,
-              }}
-              thumbColor={COLORS.white}
-              accessibilityLabel="Auto-update app in background"
-            />
-          </View>
+          ))}
+        </View>
 
-          {otaPendingReload ? (
-            <View style={styles.okBox}>
-              <Ionicons
-                name="checkmark-circle"
-                size={17}
-                color={COLORS.success}
-              />
-              <Text style={styles.okText}>
-                Update v{otaPendingReload.version} (#
-                {formatShortSha(otaPendingReload.sha)}) is verified and staged.
-                Reload now or reopen the app later to activate it.
-              </Text>
-            </View>
-          ) : otaState.rollback ? (
-            <View style={styles.warnBox}>
-              <Ionicons
-                name="shield-checkmark-outline"
-                size={16}
-                color={COLORS.warning}
-              />
-              <Text style={styles.warnText}>
-                Auto-reverted from v{otaState.rollback.version} (#
-                {formatShortSha(otaState.rollback.sha)}) after a startup failure.
-              </Text>
-            </View>
-          ) : null}
-
-          <View style={styles.updateActionsRow}>
-            {otaPendingReload ? (
+        {mode === "supabase" ? (
+          <View style={styles.signOutSection}>
+            <View style={styles.group}>
               <Pressable
-                onPress={() => void reloadOtaNow()}
-                style={[styles.updatePrimaryBtn, styles.otaReloadBtn]}
+                onPress={handleSignOutPress}
+                disabled={signingOut}
+                style={({ pressed }) => [
+                  styles.signOutRow,
+                  pressed && styles.rowPressed,
+                  signingOut && styles.disabled,
+                ]}
                 accessibilityRole="button"
-                accessibilityLabel="Reload into staged update"
               >
-                <Ionicons name="refresh" size={16} color={COLORS.white} />
-                <Text style={styles.updatePrimaryText}>
-                  Reload v{otaPendingReload.version}
+                <Text style={styles.signOutText}>
+                  {signingOut ? "Signing out…" : "Sign Out"}
                 </Text>
               </Pressable>
-            ) : null}
-            <Pressable
-              onPress={() => openOtaModal(true)}
-              style={[
-                otaPendingReload
-                  ? styles.updateSecondaryBtn
-                  : styles.otaHeroBtn,
-              ]}
-              accessibilityRole="button"
-              accessibilityLabel="Open instant GitHub updater"
-            >
-              {otaChecking || otaDownloading ? (
-                <ActivityIndicator
-                  size="small"
-                  color={otaPendingReload ? COLORS.primaryText : COLORS.white}
-                />
-              ) : (
-                <Ionicons
-                  name="flash-outline"
-                  size={17}
-                  color={otaPendingReload ? COLORS.primaryText : COLORS.white}
-                />
-              )}
-              <Text
-                style={
-                  otaPendingReload
-                    ? styles.updateSecondaryText
-                    : styles.actionBtnText
-                }
-              >
-                {otaPendingReload
-                  ? "Details"
-                  : otaDownloading
-                    ? `Updating… ${Math.round(otaProgress?.percent ?? 0)}%`
-                    : "Update from GitHub"}
-              </Text>
-            </Pressable>
-          </View>
-
-          {otaState.activeOta ? (
-            <Pressable
-              onPress={handleRevertOtaPress}
-              style={styles.otaRevertLink}
-              accessibilityRole="button"
-              accessibilityLabel="Revert to original bundled IPA"
-            >
-              <Ionicons
-                name="arrow-undo-outline"
-                size={14}
-                color={COLORS.danger}
-              />
-              <Text style={styles.otaRevertText}>
-                Revert to Bundled IPA (v{otaState.bundledVersion})
-              </Text>
-            </Pressable>
-          ) : null}
-
-          <Pressable
-            onPress={() => void copy("source", FLARESTORE_SOURCE_URL)}
-            style={styles.copyBox}
-            accessibilityRole="button"
-            accessibilityLabel="Copy FlareStore source JSON URL"
-          >
-            <Text style={styles.copyLabel}>
-              {copiedField === "source"
-                ? "Copied FlareStore Source URL"
-                : "Sideload Source URL (tap to copy)"}
-            </Text>
-            <Text style={styles.mono} numberOfLines={2}>
-              {FLARESTORE_SOURCE_URL}
-            </Text>
-          </Pressable>
-          <Text style={styles.footnote}>
-            Full .ipa reinstalls via FlareStore, SideStore, or AltStore are only
-            needed when native iOS packages change.
-          </Text>
-        </View>
-
-        <View style={styles.card}>
-          <Text style={styles.cardTitle}>Background Sync Queue</Text>
-          <Text style={styles.cardSub}>
-            {queuedMutations.length === 0
-              ? "All device edits are synced."
-              : syncingQueue
-                ? `Syncing ${queuedMutations.length} change(s) in the background…`
-                : `${queuedMutations.length} change(s) queued to replay safely with UUID idempotency keys.`}
-          </Text>
-          {queuedMutations.length > 0 ? (
-            <Pressable
-              onPress={() => void flushOfflineQueue()}
-              style={styles.actionBtn}
-              accessibilityRole="button"
-            >
-              <Text style={styles.actionBtnText}>
-                {syncingQueue ? "Syncing…" : "Retry Queue Now"}
-              </Text>
-            </Pressable>
-          ) : null}
-        </View>
-
-        <View style={styles.card}>
-          <View style={styles.updateHeaderRow}>
-            <Text style={styles.cardTitle}>Apple Wallet &amp; Shortcuts</Text>
-            <Text
-              style={
-                walletConnection.verifiedLive
-                  ? styles.authPill
-                  : styles.versionPill
-              }
-            >
-              {walletConnection.verifiedLive
-                ? "Connected"
-                : walletConnection.markedReady
-                  ? "Ready"
-                  : "Not connected"}
-            </Text>
-          </View>
-          <Text style={styles.cardSub}>
-            {walletConnection.verifiedLive
-              ? `${walletConnection.shortcutTxCount} Apple Wallet tap${walletConnection.shortcutTxCount === 1 ? "" : "s"} received${formatLastTapDate(walletConnection.lastTapAt) ? ` (latest ${formatLastTapDate(walletConnection.lastTapAt)})` : ""}. Open the setup popup to rotate your token or send a test tap.`
-              : "Auto-track contactless Apple Pay taps and alert banners via iPhone Shortcuts Transaction Automation."}
-          </Text>
-
-          <Pressable
-            onPress={openWalletConnectModal}
-            style={styles.actionBtn}
-            accessibilityRole="button"
-            accessibilityLabel="Open Apple Wallet setup popup"
-          >
-            <View style={styles.btnInner}>
-              <Ionicons name="wallet-outline" size={18} color={COLORS.white} />
-              <Text style={styles.actionBtnText}>
-                {walletConnection.verifiedLive
-                  ? "Manage Apple Wallet Connection"
-                  : "Connect Apple Wallet"}
-              </Text>
             </View>
-          </Pressable>
+          </View>
+        ) : null}
 
-          <Pressable
-            onPress={() => void copy("url", ingestWebhookUrl)}
-            style={styles.copyBox}
-            accessibilityRole="button"
-            accessibilityLabel="Copy webhook URL"
-          >
-            <Text style={styles.copyLabel}>
-              {copiedField === "url"
-                ? "Copied Webhook URL"
-                : "Webhook URL (tap to copy)"}
-            </Text>
-            <Text style={styles.mono} numberOfLines={2}>
-              {ingestWebhookUrl}
-            </Text>
-          </Pressable>
-
-          <Pressable
-            onPress={() => void copy("json", SHORTCUT_JSON_TEMPLATE)}
-            style={styles.copyBox}
-            accessibilityRole="button"
-            accessibilityLabel="Copy JSON payload template"
-          >
-            <Text style={styles.copyLabel}>
-              {copiedField === "json"
-                ? "Copied JSON template"
-                : "JSON Payload Template (tap to copy)"}
-            </Text>
-            <Text style={styles.mono}>{SHORTCUT_JSON_TEMPLATE}</Text>
-          </Pressable>
-
-          <Text style={styles.footnote}>
-            Note: iOS blocks third-party apps from reading Wallet or bank
-            notifications directly. Apple Shortcuts triggers on physical NFC
-            taps only — use Quick Add for online purchases.
-          </Text>
-        </View>
+        <Text style={styles.versionFooter}>
+          Version {currentVersionShort}
+          {runningOta ? ` · ${formatShortSha(runningOta.sha)}` : ""}
+        </Text>
       </ScrollView>
-      </KeyboardAvoidingView>
+
+      <Modal
+        visible={activeSheet !== null}
+        animationType="slide"
+        presentationStyle="pageSheet"
+        onRequestClose={closeSheet}
+        onDismiss={flushPendingSheetAction}
+      >
+        <KeyboardAvoidingView
+          style={styles.sheetRoot}
+          behavior={Platform.OS === "ios" ? "padding" : undefined}
+        >
+          {!(activeSheet === "recurring" && recurringEditing) ? (
+            <View style={styles.sheetHeader}>
+              <View style={styles.sheetHeaderSideLeft}>
+                {showBudgetsSave ? (
+                  <Pressable
+                    onPress={resetBudgetDrafts}
+                    disabled={savingBudgets}
+                    style={({ pressed }) => [
+                      styles.sheetNavBtn,
+                      pressed && styles.pressed,
+                    ]}
+                    accessibilityRole="button"
+                  >
+                    <Text style={styles.sheetNavAction}>Reset</Text>
+                  </Pressable>
+                ) : showGoalSave ? (
+                  <Pressable
+                    onPress={resetGoalDrafts}
+                    disabled={savingGoal}
+                    style={({ pressed }) => [
+                      styles.sheetNavBtn,
+                      pressed && styles.pressed,
+                    ]}
+                    accessibilityRole="button"
+                  >
+                    <Text style={styles.sheetNavAction}>Reset</Text>
+                  </Pressable>
+                ) : null}
+              </View>
+
+              <Text style={styles.sheetTitle} numberOfLines={1}>
+                {activeSheet ? SHEET_TITLES[activeSheet] : ""}
+              </Text>
+
+              <View style={styles.sheetHeaderSideRight}>
+                {showBudgetsSave ? (
+                  <Pressable
+                    onPress={() => void handleSaveAllBudgets()}
+                    disabled={savingBudgets}
+                    style={({ pressed }) => [
+                      styles.sheetNavBtn,
+                      pressed && styles.pressed,
+                    ]}
+                    accessibilityRole="button"
+                  >
+                    <Text
+                      style={[
+                        styles.sheetNavDone,
+                        savingBudgets && styles.disabled,
+                      ]}
+                    >
+                      {savingBudgets ? "Saving…" : "Save"}
+                    </Text>
+                  </Pressable>
+                ) : showGoalSave ? (
+                  <Pressable
+                    onPress={() => void handleSaveGoal()}
+                    disabled={savingGoal}
+                    style={({ pressed }) => [
+                      styles.sheetNavBtn,
+                      pressed && styles.pressed,
+                    ]}
+                    accessibilityRole="button"
+                  >
+                    <Text
+                      style={[
+                        styles.sheetNavDone,
+                        savingGoal && styles.disabled,
+                      ]}
+                    >
+                      {savingGoal ? "Saving…" : "Save"}
+                    </Text>
+                  </Pressable>
+                ) : (
+                  <Pressable
+                    onPress={closeSheet}
+                    style={({ pressed }) => [
+                      styles.sheetNavBtn,
+                      pressed && styles.pressed,
+                    ]}
+                    accessibilityRole="button"
+                  >
+                    <Text style={styles.sheetNavDone}>Done</Text>
+                  </Pressable>
+                )}
+              </View>
+            </View>
+          ) : null}
+
+          <ScrollView
+            contentContainerStyle={[
+              styles.sheetBody,
+              activeSheet === "recurring" &&
+                recurringEditing &&
+                styles.sheetBodyCompactTop,
+            ]}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+          >
+            {activeSheet === "budgets" && activeMember ? (
+              <View style={styles.sheetStack}>
+                <SlidingSegmentedControl
+                  options={[
+                    {
+                      key: "personal",
+                      label: activeMember.displayName,
+                      dotColor: personalAccent,
+                    },
+                    {
+                      key: "together",
+                      label: "Together",
+                      dotColor: TOGETHER_ACCENT.color,
+                    },
+                  ]}
+                  selectedKey={budgetScopeTab}
+                  onSelect={(next) => {
+                    setBudgetScopeTab(next as BudgetScope);
+                    setBudgetSavedMsg(null);
+                    setBudgetError(null);
+                  }}
+                />
+
+                {budgetError ? (
+                  <View style={styles.errorBanner} accessibilityRole="alert">
+                    <Ionicons
+                      name="alert-circle-outline"
+                      size={16}
+                      color={COLORS.danger}
+                    />
+                    <Text style={styles.errorText}>{budgetError}</Text>
+                  </View>
+                ) : budgetSavedMsg ? (
+                  <View style={styles.statusBanner} accessibilityRole="status">
+                    <Ionicons
+                      name="checkmark-circle-outline"
+                      size={16}
+                      color={COLORS.success}
+                    />
+                    <Text style={styles.statusText}>{budgetSavedMsg}</Text>
+                  </View>
+                ) : null}
+
+                <View style={styles.section}>
+                  <View style={styles.group}>
+                    {household.categories.map((cat, idx) => {
+                      const vis = getCategoryVisual(cat);
+                      const isLast = idx === household.categories.length - 1;
+                      const rawVal = budgetDrafts[cat] ?? "";
+                      const savedCents = activeBudgetSource[cat] ?? 0;
+                      const parsedVal = parseNonNegativeCentsOrNull(rawVal);
+                      const isDirty =
+                        parsedVal === null || parsedVal !== savedCents;
+                      const isInvalid = parsedVal === null;
+
+                      return (
+                        <View key={cat}>
+                          <View style={styles.budgetRow}>
+                            <View
+                              style={[
+                                styles.catBadge,
+                                { backgroundColor: vis.bg },
+                              ]}
+                            >
+                              <Ionicons
+                                name={vis.icon}
+                                size={15}
+                                color={vis.color}
+                              />
+                            </View>
+                            <Text style={styles.rowLabel} numberOfLines={1}>
+                              {vis.label}
+                            </Text>
+                            <View style={styles.moneyWrap}>
+                              <Text style={styles.moneyPrefix}>$</Text>
+                              <TextInput
+                                value={rawVal}
+                                onChangeText={(text) => {
+                                  setBudgetDrafts((prev) => ({
+                                    ...prev,
+                                    [cat]: text,
+                                  }));
+                                  setBudgetError(null);
+                                  setBudgetSavedMsg(null);
+                                }}
+                                placeholder="0"
+                                placeholderTextColor={COLORS.inkMuted}
+                                keyboardType="decimal-pad"
+                                style={[
+                                  styles.moneyInput,
+                                  isDirty && styles.moneyInputDirty,
+                                  isInvalid && styles.moneyInputInvalid,
+                                ]}
+                                accessibilityLabel={`${vis.label} monthly budget in ${household.currencyCode}`}
+                              />
+                            </View>
+                          </View>
+                          {!isLast ? (
+                            <View style={styles.rowSeparator} />
+                          ) : null}
+                        </View>
+                      );
+                    })}
+                    <View style={styles.insetSeparator} />
+                    <View style={styles.totalRow}>
+                      <Text style={styles.totalRowLabel}>
+                        {budgetScopeTab === "together"
+                          ? "Together total"
+                          : `${activeMember.displayName}'s total`}
+                      </Text>
+                      <Text style={styles.totalRowValue}>
+                        {formatWholeOrExact(
+                          myDraftTotalCents,
+                          household.currencyCode,
+                        )}
+                        /mo
+                      </Text>
+                    </View>
+                  </View>
+
+                  <Text style={styles.footnote}>
+                    Categories left at $0 turn red as soon as anything is spent.
+                    {members.length > 1
+                      ? ` All household budgets combined: ${formatWholeOrExact(householdSavedTotalCents, household.currencyCode)}/mo.`
+                      : ""}
+                  </Text>
+                </View>
+              </View>
+            ) : null}
+
+            {activeSheet === "recurring" && activeMember ? (
+              <RecurringItemsCard
+                items={recurringItems}
+                members={members}
+                activeMember={activeMember}
+                categories={household.categories}
+                currencyCode={household.currencyCode}
+                onSave={saveRecurringItem}
+                onDelete={deleteRecurringItem}
+                onEditingChange={setRecurringEditing}
+              />
+            ) : null}
+
+            {activeSheet === "categories" && activeMember ? (
+              <CategoryManagerCard
+                categories={household.categories}
+                onAdd={addCategory}
+                onRename={renameCategory}
+                onDelete={deleteCategory}
+              />
+            ) : null}
+
+            {activeSheet === "goal" ? (
+              <View style={styles.sheetStack}>
+                <View style={styles.group}>
+                  <View style={styles.formRow}>
+                    <Text style={styles.formLabel}>Name</Text>
+                    <TextInput
+                      value={goalNameInput}
+                      onChangeText={(t) => {
+                        setGoalNameInput(t);
+                        setGoalError(null);
+                        setGoalSavedMsg(null);
+                      }}
+                      placeholder="Joint Yearly Savings"
+                      placeholderTextColor={COLORS.inkMuted}
+                      style={styles.formTextInput}
+                      maxLength={60}
+                      accessibilityLabel="Joint yearly savings goal name"
+                    />
+                  </View>
+                  <View style={styles.insetSeparator} />
+                  <View style={styles.formRow}>
+                    <Text style={styles.formLabel}>
+                      Yearly target ({household.currencyCode})
+                    </Text>
+                    <View style={styles.moneyWrap}>
+                      <Text style={styles.moneyPrefix}>$</Text>
+                      <TextInput
+                        value={goalTargetInput}
+                        onChangeText={(t) => {
+                          setGoalTargetInput(t);
+                          setGoalError(null);
+                          setGoalSavedMsg(null);
+                        }}
+                        placeholder="12000"
+                        placeholderTextColor={COLORS.inkMuted}
+                        keyboardType="decimal-pad"
+                        style={styles.moneyInput}
+                        accessibilityLabel={`Joint yearly savings target in ${household.currencyCode}`}
+                      />
+                    </View>
+                  </View>
+                </View>
+
+                <View style={styles.section}>
+                  <SlidingSegmentedControl
+                    options={[
+                      { key: "auto", label: "Automatic" },
+                      { key: "manual", label: "Manual" },
+                    ]}
+                    selectedKey={goalAutoTrack ? "auto" : "manual"}
+                    onSelect={(next) => {
+                      setGoalAutoTrack(next === "auto");
+                      setGoalError(null);
+                      setGoalSavedMsg(null);
+                    }}
+                  />
+
+                  {!goalAutoTrack ? (
+                    <View style={styles.groupSpaced}>
+                      <View style={styles.formRow}>
+                        <Text style={styles.formLabel}>
+                          Saved so far ({household.currencyCode})
+                        </Text>
+                        <View style={styles.moneyWrap}>
+                          <Text style={styles.moneyPrefix}>$</Text>
+                          <TextInput
+                            value={goalSavedInput}
+                            onChangeText={(t) => {
+                              setGoalSavedInput(t);
+                              setGoalError(null);
+                              setGoalSavedMsg(null);
+                            }}
+                            placeholder="0"
+                            placeholderTextColor={COLORS.inkMuted}
+                            keyboardType="decimal-pad"
+                            style={styles.moneyInput}
+                            accessibilityLabel={`Amount saved this year in ${household.currencyCode}`}
+                          />
+                        </View>
+                      </View>
+                    </View>
+                  ) : null}
+
+                  <Text style={styles.footnote}>
+                    {goalAutoTrack
+                      ? !ytdGoalPreview.hasIncomeConfigured
+                        ? `Add monthly income under Income & bills to calculate ${formatYtdPeriodLabel(currentYear, currentMonthNum)} automatically.`
+                        : `Shared across the household. ${formatYtdPeriodLabel(currentYear, currentMonthNum)} is ${ytdGoalPreview.ytdNetSavingsCents < 0 ? "−" : "+"}${formatCents(Math.abs(ytdGoalPreview.ytdNetSavingsCents), household.currencyCode)} from income minus fixed bills and logged spending.`
+                      : "Shared across the household using the saved amount entered above."}
+                  </Text>
+                </View>
+
+                {goalError ? (
+                  <View style={styles.errorBanner} accessibilityRole="alert">
+                    <Ionicons
+                      name="alert-circle-outline"
+                      size={16}
+                      color={COLORS.danger}
+                    />
+                    <Text style={styles.errorText}>{goalError}</Text>
+                  </View>
+                ) : goalSavedMsg ? (
+                  <View style={styles.statusBanner} accessibilityRole="status">
+                    <Ionicons
+                      name="checkmark-circle-outline"
+                      size={16}
+                      color={COLORS.success}
+                    />
+                    <Text style={styles.statusText}>{goalSavedMsg}</Text>
+                  </View>
+                ) : null}
+              </View>
+            ) : null}
+
+            {activeSheet === "wallet" ? (
+              <View style={styles.sheetStack}>
+                <View style={styles.section}>
+                  <View style={styles.group}>
+                    <View style={styles.summaryBlock}>
+                      <View style={styles.summaryTitleRow}>
+                        <View
+                          style={[
+                            styles.statusDot,
+                            {
+                              backgroundColor: walletConnection.verifiedLive
+                                ? COLORS.success
+                                : walletConnection.markedReady
+                                  ? COLORS.warning
+                                  : COLORS.inkMuted,
+                            },
+                          ]}
+                        />
+                        <Text style={styles.summaryTitle}>
+                          {walletConnection.verifiedLive
+                            ? "Connected"
+                            : walletConnection.markedReady
+                              ? "Waiting for first tap"
+                              : "Not connected"}
+                        </Text>
+                      </View>
+                      <Text style={styles.summaryBody}>
+                        {walletConnection.verifiedLive
+                          ? `${walletConnection.shortcutTxCount} Apple Pay tap${walletConnection.shortcutTxCount === 1 ? "" : "s"} logged${lastTapLabel ? ` · last tap ${lastTapLabel}` : ""}.`
+                          : "Automatically send in-person Apple Pay taps to your private To Sort inbox with an iPhone Shortcut."}
+                      </Text>
+                    </View>
+                    <View style={styles.insetSeparator} />
+                    <Pressable
+                      onPress={() =>
+                        transitionFromSheet(openWalletConnectModal)
+                      }
+                      style={({ pressed }) => [
+                        styles.textActionRow,
+                        pressed && styles.rowPressed,
+                      ]}
+                      accessibilityRole="button"
+                      accessibilityLabel="Open Apple Pay setup guide"
+                    >
+                      <Text style={styles.textActionLabel}>
+                        {walletConnection.verifiedLive
+                          ? "Manage setup"
+                          : "Set up Apple Pay"}
+                      </Text>
+                    </Pressable>
+                  </View>
+                  <Text style={styles.footnote}>
+                    iPhone Shortcuts only runs on physical contactless taps. Use
+                    + on Transactions for online purchases.
+                  </Text>
+                </View>
+
+                <View style={styles.group}>
+                  <Pressable
+                    onPress={() => setWalletAdvancedOpen((prev) => !prev)}
+                    style={({ pressed }) => [
+                      styles.disclosureRow,
+                      pressed && styles.rowPressed,
+                    ]}
+                    accessibilityRole="button"
+                    accessibilityState={{ expanded: walletAdvancedOpen }}
+                  >
+                    <Text style={styles.formLabel}>Advanced details</Text>
+                    <Ionicons
+                      name={walletAdvancedOpen ? "chevron-up" : "chevron-down"}
+                      size={17}
+                      color={COLORS.inkSubtle}
+                    />
+                  </Pressable>
+
+                  {walletAdvancedOpen ? (
+                    <>
+                      <View style={styles.insetSeparator} />
+                      <Pressable
+                        onPress={() => void copy("url", ingestWebhookUrl)}
+                        style={({ pressed }) => [
+                          styles.copyRow,
+                          pressed && styles.rowPressed,
+                        ]}
+                        accessibilityRole="button"
+                        accessibilityLabel="Copy webhook URL"
+                      >
+                        <View style={styles.copyHeader}>
+                          <Text style={styles.copyTitle}>Webhook URL</Text>
+                          <Text style={styles.copyAction}>
+                            {copiedField === "url" ? "Copied" : "Copy"}
+                          </Text>
+                        </View>
+                        <Text style={styles.copyValue} numberOfLines={2}>
+                          {ingestWebhookUrl}
+                        </Text>
+                      </Pressable>
+
+                      <View style={styles.insetSeparator} />
+                      <Pressable
+                        onPress={() =>
+                          void copy("json", SHORTCUT_JSON_TEMPLATE)
+                        }
+                        style={({ pressed }) => [
+                          styles.copyRow,
+                          pressed && styles.rowPressed,
+                        ]}
+                        accessibilityRole="button"
+                        accessibilityLabel="Copy payload template"
+                      >
+                        <View style={styles.copyHeader}>
+                          <Text style={styles.copyTitle}>Payload template</Text>
+                          <Text style={styles.copyAction}>
+                            {copiedField === "json" ? "Copied" : "Copy"}
+                          </Text>
+                        </View>
+                        <Text style={styles.copyValue}>
+                          {SHORTCUT_JSON_TEMPLATE}
+                        </Text>
+                      </Pressable>
+                    </>
+                  ) : null}
+                </View>
+              </View>
+            ) : null}
+
+            {activeSheet === "updates" ? (
+              <View style={styles.sheetStack}>
+                <View style={styles.section}>
+                  <View style={styles.group}>
+                    <View style={styles.formRow}>
+                      <Text style={styles.formLabel}>Current version</Text>
+                      <Text style={styles.staticValue}>{installedSummary}</Text>
+                    </View>
+                    <View style={styles.insetSeparator} />
+                    <View style={styles.formRow}>
+                      <Text style={styles.formLabel}>Automatic updates</Text>
+                      <Switch
+                        value={otaPrefs.autoUpdate}
+                        onValueChange={(val) => {
+                          void Haptics.selectionAsync().catch(() => undefined);
+                          void setOtaAutoUpdate(val);
+                        }}
+                        trackColor={{
+                          false: COLORS.separator,
+                          true: COLORS.success,
+                        }}
+                        thumbColor={COLORS.white}
+                        accessibilityLabel="Download app updates automatically"
+                      />
+                    </View>
+                    <View style={styles.insetSeparator} />
+                    {otaPendingReload ? (
+                      <>
+                        <Pressable
+                          onPress={() => void reloadOtaNow()}
+                          style={({ pressed }) => [
+                            styles.textActionRow,
+                            pressed && styles.rowPressed,
+                          ]}
+                          accessibilityRole="button"
+                          accessibilityLabel="Restart to apply downloaded update"
+                        >
+                          <Text style={styles.textActionLabelStrong}>
+                            Restart to apply v{otaPendingReload.version}
+                          </Text>
+                        </Pressable>
+                        <View style={styles.insetSeparator} />
+                        <Pressable
+                          onPress={() =>
+                            transitionFromSheet(() => openOtaModal(true))
+                          }
+                          style={({ pressed }) => [
+                            styles.textActionRow,
+                            pressed && styles.rowPressed,
+                          ]}
+                          accessibilityRole="button"
+                        >
+                          <Text style={styles.textActionLabel}>
+                            Update details
+                          </Text>
+                        </Pressable>
+                      </>
+                    ) : (
+                      <Pressable
+                        onPress={() =>
+                          transitionFromSheet(() => openOtaModal(true))
+                        }
+                        style={({ pressed }) => [
+                          styles.textActionRow,
+                          pressed && styles.rowPressed,
+                        ]}
+                        accessibilityRole="button"
+                        accessibilityLabel="Check for app updates"
+                      >
+                        {otaChecking || otaDownloading ? (
+                          <View style={styles.inlineSpinnerRow}>
+                            <ActivityIndicator
+                              size="small"
+                              color={COLORS.primary}
+                            />
+                            <Text style={styles.staticValue}>
+                              {otaDownloading
+                                ? `Downloading… ${Math.round(otaProgress?.percent ?? 0)}%`
+                                : "Checking…"}
+                            </Text>
+                          </View>
+                        ) : (
+                          <Text style={styles.textActionLabel}>
+                            Check for updates
+                          </Text>
+                        )}
+                      </Pressable>
+                    )}
+                  </View>
+                  <Text style={styles.footnote}>
+                    Downloads updates in the background and applies them the
+                    next time you reopen the app.
+                  </Text>
+                </View>
+
+                {otaState.rollback ? (
+                  <View style={styles.warnBanner} accessibilityRole="alert">
+                    <Ionicons
+                      name="information-circle-outline"
+                      size={17}
+                      color={COLORS.warning}
+                    />
+                    <Text style={styles.warnText}>
+                      Returned to the previous working version after v
+                      {otaState.rollback.version} could not start.
+                    </Text>
+                  </View>
+                ) : null}
+
+                {otaState.activeOta ? (
+                  <View style={styles.group}>
+                    <Pressable
+                      onPress={handleRevertOtaPress}
+                      style={({ pressed }) => [
+                        styles.textActionRow,
+                        pressed && styles.rowPressed,
+                      ]}
+                      accessibilityRole="button"
+                      accessibilityLabel="Revert to originally installed version"
+                    >
+                      <Text style={styles.destructiveRowLabel}>
+                        Revert to original version
+                      </Text>
+                    </Pressable>
+                  </View>
+                ) : null}
+
+                <View style={styles.section}>
+                  <View style={styles.group}>
+                    <Pressable
+                      onPress={() => setUpdatesAdvancedOpen((prev) => !prev)}
+                      style={({ pressed }) => [
+                        styles.disclosureRow,
+                        pressed && styles.rowPressed,
+                      ]}
+                      accessibilityRole="button"
+                      accessibilityState={{ expanded: updatesAdvancedOpen }}
+                    >
+                      <Text style={styles.formLabel}>Advanced details</Text>
+                      <Ionicons
+                        name={
+                          updatesAdvancedOpen ? "chevron-up" : "chevron-down"
+                        }
+                        size={17}
+                        color={COLORS.inkSubtle}
+                      />
+                    </Pressable>
+
+                    {updatesAdvancedOpen ? (
+                      <>
+                        <View style={styles.insetSeparator} />
+                        <Pressable
+                          onPress={() =>
+                            void copy("source", FLARESTORE_SOURCE_URL)
+                          }
+                          style={({ pressed }) => [
+                            styles.copyRow,
+                            pressed && styles.rowPressed,
+                          ]}
+                          accessibilityRole="button"
+                          accessibilityLabel="Copy app source URL"
+                        >
+                          <View style={styles.copyHeader}>
+                            <Text style={styles.copyTitle}>App source URL</Text>
+                            <Text style={styles.copyAction}>
+                              {copiedField === "source" ? "Copied" : "Copy"}
+                            </Text>
+                          </View>
+                          <Text style={styles.copyValue} numberOfLines={2}>
+                            {FLARESTORE_SOURCE_URL}
+                          </Text>
+                        </Pressable>
+                      </>
+                    ) : null}
+                  </View>
+                  {updatesAdvancedOpen ? (
+                    <Text style={styles.footnote}>
+                      Reinstalling via FlareStore, SideStore, or AltStore is
+                      only needed when native iOS capabilities change (
+                      {GITHUB_REPO}).
+                    </Text>
+                  ) : null}
+                </View>
+              </View>
+            ) : null}
+          </ScrollView>
+        </KeyboardAvoidingView>
+      </Modal>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: COLORS.bg },
-  flexOne: { flex: 1 },
+  safe: {
+    flex: 1,
+    backgroundColor: COLORS.bg,
+  },
   content: {
     paddingHorizontal: SPACING.lg,
-    paddingTop: 6,
-    gap: SPACING.lg,
-    paddingBottom: 44,
+    paddingTop: SPACING.sm,
+    paddingBottom: 48,
+    gap: SPACING.xxl,
     maxWidth: 680,
     width: "100%",
     alignSelf: "center",
@@ -1239,423 +1677,455 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    paddingHorizontal: SPACING.lg,
-    paddingTop: SPACING.xs + 2,
-    paddingBottom: SPACING.xs,
-    gap: SPACING.sm,
-    maxWidth: 680,
-    width: "100%",
-    alignSelf: "center",
-    minHeight: 48,
+    paddingHorizontal: SPACING.xs,
+    marginBottom: -SPACING.sm,
   },
   title: {
-    fontSize: 30,
+    fontSize: 32,
     fontWeight: "700",
     color: COLORS.ink,
     letterSpacing: -0.7,
   },
-  modePill: {
+  demoPill: {
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: RADIUS.pill,
-    backgroundColor: COLORS.border,
+    backgroundColor: COLORS.surfaceSubtle,
   },
-  modePillText: {
-    fontSize: 11.5,
-    fontWeight: "600",
-    color: COLORS.inkSecondary,
-  },
-  card: {
-    backgroundColor: COLORS.surface,
-    borderRadius: RADIUS.xl,
-    padding: SPACING.lg,
-    gap: SPACING.sm + 2,
-    ...SHADOWS.card,
-  },
-  cardTitle: {
-    fontSize: 16.5,
-    fontWeight: "600",
-    color: COLORS.ink,
-    letterSpacing: -0.25,
-  },
-  cardSub: { fontSize: 13, color: COLORS.inkSecondary, lineHeight: 19 },
-  updateHeaderRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: SPACING.sm,
-  },
-  versionPill: {
-    fontSize: 11,
-    fontWeight: "700",
-    color: COLORS.primaryText,
-    backgroundColor: COLORS.primarySoft,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: RADIUS.pill,
-    overflow: "hidden",
-    fontVariant: ["tabular-nums"],
-  },
-  btnInner: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: SPACING.sm,
-  },
-  updateActionsRow: {
-    flexDirection: "row",
-    gap: SPACING.sm,
-    marginTop: SPACING.xs,
-  },
-  updatePrimaryBtn: {
-    flex: 1,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 6,
-    backgroundColor: COLORS.primary,
-    borderRadius: RADIUS.md,
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-  },
-  updatePrimaryText: { color: COLORS.white, fontSize: 13, fontWeight: "700" },
-  updateSecondaryBtn: {
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: COLORS.surface,
-    borderWidth: 1,
-    borderColor: COLORS.primary,
-    borderRadius: RADIUS.md,
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-  },
-  updateSecondaryText: {
-    color: COLORS.primaryText,
-    fontSize: 13,
-    fontWeight: "700",
-  },
-  otaSwitchRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: SPACING.md,
-    backgroundColor: COLORS.bg,
-    borderRadius: RADIUS.md,
-    paddingHorizontal: SPACING.md,
-    paddingVertical: 10,
-  },
-  otaSwitchLabel: {
-    fontSize: 13.5,
-    fontWeight: "600",
-    color: COLORS.ink,
-  },
-  otaSwitchHint: {
-    fontSize: 11.5,
-    color: COLORS.inkMuted,
-    marginTop: 1,
-    lineHeight: 15.5,
-  },
-  otaHeroBtn: {
-    flex: 1,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: SPACING.sm,
-    backgroundColor: COLORS.obsidian,
-    borderRadius: RADIUS.md,
-    minHeight: 46,
-    paddingHorizontal: 14,
-  },
-  otaReloadBtn: {
-    backgroundColor: COLORS.success,
-    minHeight: 46,
-  },
-  otaRevertLink: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 6,
-    minHeight: 38,
-  },
-  otaRevertText: {
-    fontSize: 12.5,
-    fontWeight: "600",
-    color: COLORS.danger,
-  },
-  memberList: { gap: SPACING.sm, marginTop: SPACING.xs },
-  memberRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    padding: SPACING.md,
-    borderRadius: RADIUS.md,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-  memberRowActive: {
-    borderColor: COLORS.primary,
-    backgroundColor: COLORS.primarySoft,
-  },
-  memberLeft: { flexDirection: "row", alignItems: "center", gap: SPACING.md, flex: 1 },
-  accountMeta: { flex: 1, gap: 2 },
-  accountEmail: { fontSize: 12, color: COLORS.inkSecondary },
-  authPill: {
-    fontSize: 11,
-    fontWeight: "700",
-    color: COLORS.success,
-    backgroundColor: COLORS.successSoft,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: RADIUS.pill,
-    overflow: "hidden",
-  },
-  signOutBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 6,
-    backgroundColor: COLORS.dangerSoft,
-    borderRadius: RADIUS.md,
-    minHeight: 46,
-    marginTop: SPACING.xs,
-  },
-  signOutBtnText: { color: COLORS.danger, fontSize: 14, fontWeight: "700" },
-  avatar: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  avatarText: { color: COLORS.white, fontWeight: "700", fontSize: 15 },
-  memberName: { fontSize: 15, fontWeight: "700", color: COLORS.ink },
-  kv: {
-    fontSize: 13,
-    color: COLORS.inkSecondary,
-    fontVariant: ["tabular-nums"],
-  },
-  infoBox: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    gap: SPACING.sm,
-    backgroundColor: COLORS.infoSoft,
-    padding: SPACING.md,
-    borderRadius: RADIUS.md,
-    marginTop: SPACING.xs,
-  },
-  infoText: { flex: 1, fontSize: 12, color: COLORS.info, lineHeight: 17 },
-  warnBox: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    gap: SPACING.sm,
-    backgroundColor: COLORS.warningSoft,
-    padding: SPACING.md,
-    borderRadius: RADIUS.md,
-    marginTop: SPACING.xs,
-  },
-  warnText: { flex: 1, fontSize: 12, color: COLORS.warning, lineHeight: 17 },
-  okBox: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    gap: SPACING.sm,
-    backgroundColor: COLORS.successSoft,
-    padding: SPACING.md,
-    borderRadius: RADIUS.md,
-    marginTop: SPACING.xs,
-  },
-  okText: { flex: 1, fontSize: 12, color: COLORS.success, lineHeight: 17 },
-  actionBtn: {
-    backgroundColor: COLORS.primary,
-    borderRadius: RADIUS.md,
-    minHeight: 46,
-    justifyContent: "center",
-    alignItems: "center",
-    marginTop: SPACING.xs,
-  },
-  actionBtnDisabled: { opacity: 0.65 },
-  actionBtnText: { color: COLORS.white, fontWeight: "600", fontSize: 15 },
-  codeInline: { fontWeight: "600", color: COLORS.ink },
-  copyBox: {
-    backgroundColor: COLORS.bg,
-    borderRadius: RADIUS.md,
-    padding: SPACING.md,
-    gap: 4,
-  },
-  copyLabel: {
+  demoPillText: {
     fontSize: 12,
     fontWeight: "600",
-    color: COLORS.primaryText,
+    color: COLORS.inkSecondary,
   },
-  mono: { fontSize: 12, color: COLORS.ink },
-  footnote: { fontSize: 12, color: COLORS.inkMuted, lineHeight: 17 },
-  errText: { flex: 1, fontSize: 12, color: COLORS.danger, fontWeight: "600", lineHeight: 17 },
-  budgetList: {
-    marginTop: 2,
+  section: {
+    gap: SPACING.sm,
+  },
+  group: {
+    backgroundColor: COLORS.surface,
     borderRadius: RADIUS.lg,
-    backgroundColor: COLORS.bg,
-    paddingHorizontal: 12,
+    overflow: "hidden",
   },
-  budgetRow: {
+  groupSpaced: {
+    backgroundColor: COLORS.surface,
+    borderRadius: RADIUS.lg,
+    overflow: "hidden",
+    marginTop: SPACING.xs,
+  },
+  profileRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 10,
-    minHeight: 52,
-    paddingVertical: 6,
+    gap: 14,
+    paddingHorizontal: SPACING.lg,
+    paddingVertical: 14,
+    minHeight: 68,
   },
-  budgetRowDivider: {
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: COLORS.divider,
-  },
-  budgetIconCircle: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
+  avatar: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
     alignItems: "center",
     justifyContent: "center",
     flexShrink: 0,
   },
-  budgetCatLabel: {
+  avatarText: {
+    color: COLORS.white,
+    fontSize: 17,
+    fontWeight: "600",
+  },
+  profileMeta: {
     flex: 1,
-    fontSize: 14.5,
+    gap: 2,
+  },
+  profileName: {
+    fontSize: 17,
     fontWeight: "600",
     color: COLORS.ink,
+    letterSpacing: -0.2,
   },
-  budgetInputWrap: {
+  profileEmail: {
+    fontSize: 14,
+    color: COLORS.inkMuted,
+  },
+  demoMemberRow: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: COLORS.surface,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: RADIUS.sm,
-    paddingHorizontal: 10,
-    minWidth: 108,
-    maxWidth: 124,
-    minHeight: 38,
+    paddingHorizontal: SPACING.lg,
+    minHeight: 50,
   },
-  budgetInputDirty: {
-    borderColor: COLORS.primary,
-    backgroundColor: COLORS.primarySoft,
+  avatarSmall: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    alignItems: "center",
+    justifyContent: "center",
+    marginRight: SPACING.md,
+    flexShrink: 0,
   },
-  budgetInputError: {
-    borderColor: COLORS.danger,
-    backgroundColor: COLORS.dangerSoft,
-  },
-  budgetPrefix: {
-    fontSize: 14,
+  avatarSmallText: {
+    color: COLORS.white,
+    fontSize: 13,
     fontWeight: "600",
-    color: COLORS.inkMuted,
-    marginRight: 3,
   },
-  budgetInput: {
+  indexRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: SPACING.lg,
+    minHeight: 50,
+  },
+  rowIconWrap: {
+    width: 28,
+    height: 28,
+    borderRadius: 8,
+    backgroundColor: COLORS.surfaceMuted,
+    alignItems: "center",
+    justifyContent: "center",
+    marginRight: SPACING.md,
+    flexShrink: 0,
+  },
+  rowLabel: {
     flex: 1,
-    fontSize: 14.5,
-    fontWeight: "600",
+    fontSize: 16,
+    fontWeight: "400",
     color: COLORS.ink,
-    textAlign: "right",
-    paddingVertical: 6,
+    marginRight: SPACING.sm,
+  },
+  rowLabelAccent: {
+    color: COLORS.primaryText,
+    fontWeight: "500",
+  },
+  rowValueWrap: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    maxWidth: "48%",
+    justifyContent: "flex-end",
+  },
+  statusDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
+    flexShrink: 0,
+  },
+  rowValue: {
+    fontSize: 15,
+    color: COLORS.inkMuted,
     fontVariant: ["tabular-nums"],
   },
-  budgetActionsRow: {
+  rowValueAccent: {
+    color: COLORS.primaryText,
+    fontWeight: "500",
+  },
+  chevron: {
+    marginLeft: 6,
+    flexShrink: 0,
+  },
+  rowSeparator: {
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: COLORS.divider,
+    marginLeft: 56,
+  },
+  insetSeparator: {
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: COLORS.divider,
+    marginLeft: SPACING.lg,
+  },
+  rowPressed: {
+    backgroundColor: COLORS.surfaceMuted,
+  },
+  pressed: {
+    opacity: 0.65,
+  },
+  disabled: {
+    opacity: 0.4,
+  },
+  footnote: {
+    fontSize: 13,
+    lineHeight: 18,
+    color: COLORS.inkMuted,
+    paddingHorizontal: SPACING.lg,
+  },
+  signOutSection: {
+    marginTop: SPACING.xs,
+  },
+  signOutRow: {
+    minHeight: 50,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: SPACING.lg,
+  },
+  signOutText: {
+    fontSize: 16,
+    fontWeight: "400",
+    color: COLORS.danger,
+  },
+  versionFooter: {
+    fontSize: 12.5,
+    color: COLORS.inkMuted,
+    textAlign: "center",
+    marginTop: -SPACING.sm,
+    fontVariant: ["tabular-nums"],
+  },
+  sheetRoot: {
+    flex: 1,
+    backgroundColor: COLORS.bg,
+  },
+  sheetHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: SPACING.md,
+    minHeight: 56,
+    backgroundColor: COLORS.bg,
+  },
+  sheetHeaderSideLeft: {
+    minWidth: 72,
+    alignItems: "flex-start",
+  },
+  sheetHeaderSideRight: {
+    minWidth: 72,
+    alignItems: "flex-end",
+  },
+  sheetNavBtn: {
+    minHeight: 44,
+    paddingHorizontal: SPACING.xs,
+    justifyContent: "center",
+  },
+  sheetTitle: {
+    flex: 1,
+    textAlign: "center",
+    fontSize: 17,
+    fontWeight: "600",
+    color: COLORS.ink,
+    letterSpacing: -0.2,
+  },
+  sheetNavAction: {
+    fontSize: 16,
+    color: COLORS.primaryText,
+  },
+  sheetNavDone: {
+    fontSize: 16,
+    fontWeight: "600",
+    color: COLORS.primaryText,
+  },
+  sheetBody: {
+    paddingHorizontal: SPACING.lg,
+    paddingTop: SPACING.sm,
+    paddingBottom: 48,
+    maxWidth: 680,
+    width: "100%",
+    alignSelf: "center",
+  },
+  sheetBodyCompactTop: {
+    paddingTop: SPACING.xs + 2,
+  },
+  sheetStack: {
+    gap: SPACING.xl,
+  },
+  budgetRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: SPACING.lg,
+    minHeight: 52,
+  },
+  catBadge: {
+    width: 28,
+    height: 28,
+    borderRadius: 8,
+    alignItems: "center",
+    justifyContent: "center",
+    marginRight: SPACING.md,
+    flexShrink: 0,
+  },
+  moneyWrap: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "flex-end",
+    minWidth: 96,
+  },
+  moneyPrefix: {
+    fontSize: 16,
+    color: COLORS.inkMuted,
+    marginRight: 2,
+  },
+  moneyInput: {
+    minWidth: 72,
+    maxWidth: 132,
+    minHeight: 44,
+    fontSize: 16,
+    color: COLORS.ink,
+    textAlign: "right",
+    fontVariant: ["tabular-nums"],
+  },
+  moneyInputDirty: {
+    color: COLORS.primaryText,
+    fontWeight: "600",
+  },
+  moneyInputInvalid: {
+    color: COLORS.danger,
+    fontWeight: "600",
+  },
+  totalRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: SPACING.lg,
+    minHeight: 48,
+  },
+  totalRowLabel: {
+    fontSize: 15,
+    color: COLORS.inkMuted,
+  },
+  totalRowValue: {
+    fontSize: 15,
+    fontWeight: "600",
+    color: COLORS.ink,
+    fontVariant: ["tabular-nums"],
+  },
+  formRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: SPACING.md,
+    paddingHorizontal: SPACING.lg,
+    minHeight: 50,
+  },
+  formLabel: {
+    fontSize: 16,
+    color: COLORS.ink,
+  },
+  formTextInput: {
+    flex: 1,
+    minHeight: 44,
+    fontSize: 16,
+    color: COLORS.ink,
+    textAlign: "right",
+  },
+  staticValue: {
+    fontSize: 15,
+    color: COLORS.inkMuted,
+    fontVariant: ["tabular-nums"],
+  },
+  summaryBlock: {
+    paddingHorizontal: SPACING.lg,
+    paddingVertical: 14,
+    gap: 5,
+  },
+  summaryTitleRow: {
     flexDirection: "row",
     alignItems: "center",
     gap: SPACING.sm,
-    marginTop: SPACING.xs,
   },
-  budgetResetBtn: {
-    minHeight: 46,
-    paddingHorizontal: 16,
-    justifyContent: "center",
-    alignItems: "center",
-    borderRadius: RADIUS.md,
-    backgroundColor: COLORS.surfaceSubtle,
-  },
-  budgetResetText: {
-    fontSize: 14,
-    fontWeight: "600",
-    color: COLORS.inkSecondary,
-  },
-  budgetSaveBtn: {
-    flex: 1,
-    backgroundColor: COLORS.primary,
-    borderRadius: RADIUS.md,
-    minHeight: 46,
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  goalField: { gap: 5 },
-  goalLabel: {
-    fontSize: 12.5,
-    fontWeight: "600",
-    color: COLORS.inkSecondary,
-  },
-  goalTextInput: {
-    backgroundColor: COLORS.bg,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: RADIUS.md,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    fontSize: 15,
-    color: COLORS.ink,
-    minHeight: 44,
-  },
-  goalMoneyRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: COLORS.bg,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: RADIUS.md,
-    paddingHorizontal: 12,
-    minHeight: 44,
-  },
-  goalMoneyInput: {
-    flex: 1,
+  summaryTitle: {
     fontSize: 16,
     fontWeight: "600",
     color: COLORS.ink,
-    paddingVertical: 9,
-    fontVariant: ["tabular-nums"],
   },
-  goalModeRow: {
-    flexDirection: "row",
-    backgroundColor: COLORS.surfaceSubtle,
-    borderRadius: RADIUS.md,
-    padding: 3,
-  },
-  goalModeBtn: {
-    flex: 1,
-    minHeight: 38,
-    alignItems: "center",
-    justifyContent: "center",
-    borderRadius: RADIUS.sm,
-  },
-  goalModeBtnActive: {
-    backgroundColor: COLORS.surface,
-    ...SHADOWS.pill,
-  },
-  goalModeText: {
-    fontSize: 13,
-    fontWeight: "600",
+  summaryBody: {
+    fontSize: 14,
+    lineHeight: 20,
     color: COLORS.inkMuted,
   },
-  goalModeTextActive: {
-    color: COLORS.ink,
-    fontWeight: "700",
+  textActionRow: {
+    paddingHorizontal: SPACING.lg,
+    minHeight: 50,
+    justifyContent: "center",
   },
-  setupWizardBtn: {
+  textActionLabel: {
+    fontSize: 16,
+    color: COLORS.primaryText,
+  },
+  textActionLabelStrong: {
+    fontSize: 16,
+    fontWeight: "600",
+    color: COLORS.primaryText,
+  },
+  destructiveRowLabel: {
+    fontSize: 16,
+    color: COLORS.danger,
+  },
+  inlineSpinnerRow: {
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "center",
-    gap: 7,
-    backgroundColor: COLORS.primarySoft,
-    borderRadius: RADIUS.md,
-    minHeight: 42,
-    paddingHorizontal: 14,
+    gap: SPACING.sm,
   },
-  setupWizardBtnText: {
+  disclosureRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: SPACING.lg,
+    minHeight: 50,
+  },
+  copyRow: {
+    paddingHorizontal: SPACING.lg,
+    paddingVertical: 12,
+    gap: 4,
+  },
+  copyHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: SPACING.sm,
+  },
+  copyTitle: {
     fontSize: 14,
-    fontWeight: "700",
-    color: COLORS.primary,
+    fontWeight: "500",
+    color: COLORS.ink,
+  },
+  copyAction: {
+    fontSize: 14,
+    fontWeight: "500",
+    color: COLORS.primaryText,
+  },
+  copyValue: {
+    fontSize: 12.5,
+    lineHeight: 17,
+    color: COLORS.inkMuted,
+  },
+  errorBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: SPACING.sm,
+    backgroundColor: COLORS.dangerSoft,
+    borderRadius: RADIUS.md,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+  },
+  errorText: {
+    flex: 1,
+    fontSize: 13,
+    fontWeight: "500",
+    color: COLORS.danger,
+    lineHeight: 18,
+  },
+  statusBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: SPACING.sm,
+    backgroundColor: COLORS.successSoft,
+    borderRadius: RADIUS.md,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+  },
+  statusText: {
+    flex: 1,
+    fontSize: 13,
+    fontWeight: "500",
+    color: COLORS.success,
+    lineHeight: 18,
+  },
+  warnBanner: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: SPACING.sm,
+    backgroundColor: COLORS.warningSoft,
+    borderRadius: RADIUS.md,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+  },
+  warnText: {
+    flex: 1,
+    fontSize: 13,
+    lineHeight: 18,
+    color: COLORS.warning,
   },
 });

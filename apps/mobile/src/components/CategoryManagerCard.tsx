@@ -17,7 +17,7 @@ import {
   View,
 } from "react-native";
 import { getCategoryVisual } from "../lib/categories";
-import { COLORS, RADIUS, SHADOWS, SPACING } from "../theme";
+import { COLORS, RADIUS, SPACING } from "../theme";
 
 interface CategoryManagerCardProps {
   categories: ReadonlyArray<string>;
@@ -27,9 +27,9 @@ interface CategoryManagerCardProps {
 }
 
 /**
- * Household-wide category editor rendered inside Settings. Adding, renaming,
- * or deleting a category dynamically updates chips on the triage deck, Quick
- * Add / edit modal, Monthly Budgets, Home, and Summary across both devices.
+ * Household-wide inset-grouped category editor displayed inside the Settings
+ * Categories sheet. Changes sync across sorting, Quick Add, Monthly Budgets,
+ * Home, and Summary for everyone in the household.
  */
 export function CategoryManagerCard({
   categories,
@@ -45,6 +45,7 @@ export function CategoryManagerCard({
   const [status, setStatus] = useState<string | null>(null);
 
   const atLimit = categories.length >= MAX_HOUSEHOLD_CATEGORIES;
+  const canAdd = !atLimit && busyKey === null && newName.trim().length > 0;
 
   async function handleAdd() {
     const clean = normalizeCategoryName(newName);
@@ -53,7 +54,7 @@ export function CategoryManagerCard({
       return;
     }
     if (clean.length > 40) {
-      setError("Category name must be 40 characters or fewer.");
+      setError("Keep category names to 40 characters or fewer.");
       return;
     }
     if (categories.some((c) => c.trim().toUpperCase() === clean)) {
@@ -84,7 +85,7 @@ export function CategoryManagerCard({
       return;
     }
     if (clean.length > 40) {
-      setError("Category name must be 40 characters or fewer.");
+      setError("Keep category names to 40 characters or fewer.");
       return;
     }
     if (clean === oldName.trim().toUpperCase()) {
@@ -104,9 +105,7 @@ export function CategoryManagerCard({
       await onRename(oldName, clean);
       setEditingCat(null);
       setRenameDraft("");
-      setStatus(
-        `Renamed to ${getCategoryVisual(clean).label} across all entries.`,
-      );
+      setStatus(`Renamed to ${getCategoryVisual(clean).label}.`);
       await Haptics.notificationAsync(
         Haptics.NotificationFeedbackType.Success,
       ).catch(() => undefined);
@@ -130,7 +129,7 @@ export function CategoryManagerCard({
         setRenameDraft("");
       }
       setStatus(
-        `Deleted ${getCategoryVisual(cat).label}. Existing items moved to Uncategorised.`,
+        `Deleted ${getCategoryVisual(cat).label}. Past entries moved to Uncategorised.`,
       );
       await Haptics.notificationAsync(
         Haptics.NotificationFeedbackType.Success,
@@ -146,9 +145,9 @@ export function CategoryManagerCard({
 
   function confirmDelete(cat: string) {
     const label = getCategoryVisual(cat).label;
-    const message = `Delete "${label}"? Any existing transactions in this category will move to Uncategorised and its monthly cap will be removed.`;
+    const message = `Past entries in ${label} will move to Uncategorised, and its monthly budget will be removed.`;
     if (Platform.OS === "web" && typeof window !== "undefined") {
-      if (window.confirm(message)) {
+      if (window.confirm(`Delete ${label}?\n\n${message}`)) {
         void runDelete(cat);
       }
       return;
@@ -163,394 +162,375 @@ export function CategoryManagerCard({
     ]);
   }
 
+  const limitNote =
+    categories.length >= 20
+      ? ` (${categories.length} of ${MAX_HOUSEHOLD_CATEGORIES} used.)`
+      : "";
+
   return (
-    <View style={styles.card}>
-      <View style={styles.headerRow}>
-        <Text style={styles.cardTitle}>Categories</Text>
-        <Text style={styles.countPill}>
-          {categories.length} / {MAX_HOUSEHOLD_CATEGORIES}
-        </Text>
-      </View>
-      <Text style={styles.cardSub}>
-        Add, rename, or remove categories. Buttons across sorting, quick add,
-        budgets, and summary update automatically for everyone.
-      </Text>
-
-      <View style={styles.addRow}>
-        <TextInput
-          value={newName}
-          onChangeText={(t) => {
-            setNewName(t);
-            setError(null);
-            setStatus(null);
-          }}
-          placeholder="New category (e.g. Pets, Utilities)"
-          placeholderTextColor={COLORS.inkMuted}
-          maxLength={40}
-          editable={!atLimit && busyKey === null}
-          onSubmitEditing={() => void handleAdd()}
-          returnKeyType="done"
-          style={styles.addInput}
-          accessibilityLabel="New category name"
-        />
-        <Pressable
-          onPress={() => void handleAdd()}
-          disabled={atLimit || busyKey !== null || newName.trim().length === 0}
-          style={({ pressed }) => [
-            styles.addBtn,
-            (atLimit || busyKey !== null || newName.trim().length === 0) &&
-              styles.btnDisabled,
-            pressed && styles.pressed,
-          ]}
-          accessibilityRole="button"
-          accessibilityLabel="Add category"
-        >
-          {busyKey === "__add__" ? (
-            <ActivityIndicator size="small" color={COLORS.white} />
-          ) : (
-            <>
-              <Ionicons name="add" size={17} color={COLORS.white} />
-              <Text style={styles.addBtnText}>Add</Text>
-            </>
-          )}
-        </Pressable>
-      </View>
-
-      <View style={styles.list}>
-        {categories.map((cat, idx) => {
-          const vis = getCategoryVisual(cat);
-          const isProtected = cat.trim().toUpperCase() === PROTECTED_CATEGORY;
-          const isEditing = editingCat === cat;
-          const isBusy = busyKey === cat;
-          const isLast = idx === categories.length - 1;
-
-          return (
-            <View
-              key={cat}
-              style={[styles.row, !isLast && styles.rowDivider]}
-            >
-              <View style={[styles.iconCircle, { backgroundColor: vis.bg }]}>
-                <Ionicons name={vis.icon} size={16} color={vis.color} />
-              </View>
-
-              {isEditing ? (
-                <View style={styles.renameWrap}>
-                  <TextInput
-                    value={renameDraft}
-                    onChangeText={(t) => {
-                      setRenameDraft(t);
-                      setError(null);
-                    }}
-                    maxLength={40}
-                    autoFocus
-                    onSubmitEditing={() => void handleSaveRename(cat)}
-                    returnKeyType="done"
-                    style={styles.renameInput}
-                    accessibilityLabel={`Rename ${vis.label}`}
-                  />
-                  <Pressable
-                    onPress={() => void handleSaveRename(cat)}
-                    disabled={isBusy}
-                    style={styles.iconActionSave}
-                    accessibilityRole="button"
-                    accessibilityLabel="Save category rename"
-                  >
-                    {isBusy ? (
-                      <ActivityIndicator size="small" color={COLORS.white} />
-                    ) : (
-                      <Ionicons
-                        name="checkmark"
-                        size={16}
-                        color={COLORS.white}
-                      />
-                    )}
-                  </Pressable>
-                  <Pressable
-                    onPress={() => {
-                      setEditingCat(null);
-                      setRenameDraft("");
-                      setError(null);
-                    }}
-                    disabled={isBusy}
-                    style={styles.iconActionBtn}
-                    accessibilityRole="button"
-                    accessibilityLabel="Cancel rename"
-                  >
-                    <Ionicons
-                      name="close"
-                      size={16}
-                      color={COLORS.inkSecondary}
-                    />
-                  </Pressable>
-                </View>
-              ) : (
-                <>
-                  <Text style={styles.catLabel} numberOfLines={1}>
-                    {vis.label}
-                  </Text>
-                  {isProtected ? (
-                    <Text style={styles.defaultPill}>Default</Text>
-                  ) : (
-                    <View style={styles.actions}>
-                      <Pressable
-                        onPress={() => {
-                          setEditingCat(cat);
-                          setRenameDraft(vis.label);
-                          setError(null);
-                          setStatus(null);
-                        }}
-                        disabled={busyKey !== null}
-                        style={styles.iconActionBtn}
-                        accessibilityRole="button"
-                        accessibilityLabel={`Rename ${vis.label}`}
-                      >
-                        <Ionicons
-                          name="pencil-outline"
-                          size={15}
-                          color={COLORS.inkSecondary}
-                        />
-                      </Pressable>
-                      <Pressable
-                        onPress={() => confirmDelete(cat)}
-                        disabled={busyKey !== null}
-                        style={styles.iconActionDanger}
-                        accessibilityRole="button"
-                        accessibilityLabel={`Delete ${vis.label}`}
-                      >
-                        {isBusy ? (
-                          <ActivityIndicator size="small" color={COLORS.danger} />
-                        ) : (
-                          <Ionicons
-                            name="trash-outline"
-                            size={15}
-                            color={COLORS.danger}
-                          />
-                        )}
-                      </Pressable>
-                    </View>
-                  )}
-                </>
-              )}
-            </View>
-          );
-        })}
+    <View style={styles.root}>
+      <View style={styles.group}>
+        <View style={styles.addRow}>
+          <TextInput
+            value={newName}
+            onChangeText={(t) => {
+              setNewName(t);
+              setError(null);
+              setStatus(null);
+            }}
+            placeholder={
+              atLimit
+                ? `Maximum of ${MAX_HOUSEHOLD_CATEGORIES} categories reached`
+                : "New category (e.g. Pets, Utilities)"
+            }
+            placeholderTextColor={COLORS.inkMuted}
+            maxLength={40}
+            editable={!atLimit && busyKey === null}
+            onSubmitEditing={() => {
+              if (canAdd) void handleAdd();
+            }}
+            returnKeyType="done"
+            style={styles.addInput}
+            accessibilityLabel="New category name"
+          />
+          <Pressable
+            onPress={() => void handleAdd()}
+            disabled={!canAdd}
+            style={({ pressed }) => [
+              styles.addAction,
+              pressed && canAdd && styles.pressed,
+            ]}
+            accessibilityRole="button"
+            accessibilityLabel="Add category"
+          >
+            {busyKey === "__add__" ? (
+              <ActivityIndicator size="small" color={COLORS.primary} />
+            ) : (
+              <Text
+                style={[styles.addActionText, !canAdd && styles.textDisabled]}
+              >
+                Add
+              </Text>
+            )}
+          </Pressable>
+        </View>
       </View>
 
       {error ? (
-        <View style={styles.warnBox} accessibilityRole="alert">
+        <View style={styles.errorBanner} accessibilityRole="alert">
           <Ionicons
             name="alert-circle-outline"
             size={16}
             color={COLORS.danger}
           />
-          <Text style={styles.errText}>{error}</Text>
+          <Text style={styles.errorText}>{error}</Text>
         </View>
-      ) : null}
-
-      {status ? (
-        <View style={styles.okBox} accessibilityRole="status">
+      ) : status ? (
+        <View style={styles.statusBanner} accessibilityRole="status">
           <Ionicons
             name="checkmark-circle-outline"
             size={16}
             color={COLORS.success}
           />
-          <Text style={styles.okText}>{status}</Text>
+          <Text style={styles.statusText}>{status}</Text>
         </View>
       ) : null}
+
+      <View style={styles.section}>
+        <View style={styles.group}>
+          {categories.map((cat, idx) => {
+            const vis = getCategoryVisual(cat);
+            const isProtected = cat.trim().toUpperCase() === PROTECTED_CATEGORY;
+            const isEditing = editingCat === cat;
+            const isBusy = busyKey === cat;
+            const isLast = idx === categories.length - 1;
+
+            return (
+              <View key={cat}>
+                <View style={styles.row}>
+                  <View
+                    style={[styles.iconBadge, { backgroundColor: vis.bg }]}
+                  >
+                    <Ionicons name={vis.icon} size={15} color={vis.color} />
+                  </View>
+
+                  {isEditing ? (
+                    <View style={styles.renameWrap}>
+                      <TextInput
+                        value={renameDraft}
+                        onChangeText={(t) => {
+                          setRenameDraft(t);
+                          setError(null);
+                        }}
+                        maxLength={40}
+                        autoFocus
+                        onSubmitEditing={() => void handleSaveRename(cat)}
+                        returnKeyType="done"
+                        style={styles.renameInput}
+                        accessibilityLabel={`Rename ${vis.label}`}
+                      />
+                      <Pressable
+                        onPress={() => {
+                          setEditingCat(null);
+                          setRenameDraft("");
+                          setError(null);
+                        }}
+                        disabled={isBusy}
+                        style={({ pressed }) => [
+                          styles.inlineTextBtn,
+                          pressed && styles.pressed,
+                        ]}
+                        accessibilityRole="button"
+                        accessibilityLabel="Cancel rename"
+                      >
+                        <Text style={styles.cancelText}>Cancel</Text>
+                      </Pressable>
+                      <Pressable
+                        onPress={() => void handleSaveRename(cat)}
+                        disabled={isBusy}
+                        style={({ pressed }) => [
+                          styles.inlineTextBtn,
+                          pressed && styles.pressed,
+                        ]}
+                        accessibilityRole="button"
+                        accessibilityLabel="Save category rename"
+                      >
+                        {isBusy ? (
+                          <ActivityIndicator
+                            size="small"
+                            color={COLORS.primary}
+                          />
+                        ) : (
+                          <Text style={styles.saveText}>Save</Text>
+                        )}
+                      </Pressable>
+                    </View>
+                  ) : (
+                    <>
+                      <Text style={styles.label} numberOfLines={1}>
+                        {vis.label}
+                      </Text>
+                      {isProtected ? (
+                        <Text style={styles.defaultText}>Default</Text>
+                      ) : (
+                        <View style={styles.actions}>
+                          <Pressable
+                            onPress={() => {
+                              setEditingCat(cat);
+                              setRenameDraft(vis.label);
+                              setError(null);
+                              setStatus(null);
+                            }}
+                            disabled={busyKey !== null}
+                            style={({ pressed }) => [
+                              styles.iconBtn,
+                              pressed && styles.iconBtnPressed,
+                            ]}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Rename ${vis.label}`}
+                          >
+                            <Ionicons
+                              name="pencil-outline"
+                              size={18}
+                              color={COLORS.inkMuted}
+                            />
+                          </Pressable>
+                          <Pressable
+                            onPress={() => confirmDelete(cat)}
+                            disabled={busyKey !== null}
+                            style={({ pressed }) => [
+                              styles.iconBtn,
+                              pressed && styles.iconBtnPressed,
+                            ]}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Delete ${vis.label}`}
+                          >
+                            {isBusy ? (
+                              <ActivityIndicator
+                                size="small"
+                                color={COLORS.danger}
+                              />
+                            ) : (
+                              <Ionicons
+                                name="trash-outline"
+                                size={18}
+                                color={COLORS.inkMuted}
+                              />
+                            )}
+                          </Pressable>
+                        </View>
+                      )}
+                    </>
+                  )}
+                </View>
+                {!isLast ? <View style={styles.separator} /> : null}
+              </View>
+            );
+          })}
+        </View>
+        <Text style={styles.footnote}>
+          Changes update sorting, budgets, and summary for everyone. Deleting a
+          category moves its past entries to Uncategorised.{limitNote}
+        </Text>
+      </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  card: {
+  root: {
+    gap: SPACING.xl,
+  },
+  section: {
+    gap: SPACING.sm,
+  },
+  group: {
     backgroundColor: COLORS.surface,
-    borderRadius: RADIUS.xl,
-    padding: SPACING.lg,
-    gap: SPACING.sm,
-    ...SHADOWS.card,
-  },
-  headerRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: SPACING.sm,
-  },
-  cardTitle: {
-    fontSize: 17,
-    fontWeight: "700",
-    color: COLORS.ink,
-    letterSpacing: -0.2,
-  },
-  countPill: {
-    fontSize: 12,
-    fontWeight: "700",
-    color: COLORS.inkSecondary,
-    backgroundColor: COLORS.surfaceMuted,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: RADIUS.pill,
+    borderRadius: RADIUS.lg,
     overflow: "hidden",
-    fontVariant: ["tabular-nums"],
-  },
-  cardSub: {
-    fontSize: 13,
-    color: COLORS.inkMuted,
-    lineHeight: 18,
   },
   addRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: SPACING.sm,
-    marginTop: 4,
+    minHeight: 50,
+    paddingLeft: SPACING.lg,
+    paddingRight: SPACING.xs,
   },
   addInput: {
     flex: 1,
-    minHeight: 42,
-    backgroundColor: COLORS.surfaceMuted,
-    borderRadius: RADIUS.md,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    paddingHorizontal: 12,
-    fontSize: 14,
+    minHeight: 44,
+    fontSize: 16,
     color: COLORS.ink,
+    paddingVertical: 10,
   },
-  addBtn: {
-    flexDirection: "row",
+  addAction: {
+    minHeight: 44,
+    minWidth: 58,
+    paddingHorizontal: SPACING.md,
     alignItems: "center",
     justifyContent: "center",
-    gap: 4,
-    minHeight: 42,
-    paddingHorizontal: 14,
-    borderRadius: RADIUS.md,
-    backgroundColor: COLORS.ink,
   },
-  addBtnText: {
-    fontSize: 14,
-    fontWeight: "700",
-    color: COLORS.white,
+  addActionText: {
+    fontSize: 16,
+    fontWeight: "600",
+    color: COLORS.primaryText,
   },
-  btnDisabled: {
-    opacity: 0.42,
+  textDisabled: {
+    opacity: 0.38,
   },
   pressed: {
-    opacity: 0.8,
-  },
-  list: {
-    marginTop: 4,
-    borderRadius: RADIUS.md,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    overflow: "hidden",
+    opacity: 0.65,
   },
   row: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    backgroundColor: COLORS.surface,
-    minHeight: 50,
+    minHeight: 52,
+    paddingLeft: SPACING.lg,
+    paddingRight: SPACING.xs,
   },
-  rowDivider: {
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: COLORS.divider,
+  separator: {
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: COLORS.divider,
+    marginLeft: 56,
   },
-  iconCircle: {
-    width: 30,
-    height: 30,
-    borderRadius: 15,
+  iconBadge: {
+    width: 28,
+    height: 28,
+    borderRadius: 8,
     alignItems: "center",
     justifyContent: "center",
     flexShrink: 0,
   },
-  catLabel: {
+  label: {
     flex: 1,
-    fontSize: 14,
-    fontWeight: "600",
+    marginLeft: SPACING.md,
+    fontSize: 16,
+    fontWeight: "400",
     color: COLORS.ink,
   },
-  defaultPill: {
-    fontSize: 11,
-    fontWeight: "600",
+  defaultText: {
+    fontSize: 14,
     color: COLORS.inkMuted,
-    backgroundColor: COLORS.surfaceMuted,
-    paddingHorizontal: 9,
-    paddingVertical: 3,
-    borderRadius: RADIUS.pill,
-    overflow: "hidden",
+    paddingRight: SPACING.md,
   },
   actions: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
   },
-  iconActionBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
+  iconBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: RADIUS.sm,
     alignItems: "center",
     justifyContent: "center",
+  },
+  iconBtnPressed: {
     backgroundColor: COLORS.surfaceMuted,
-  },
-  iconActionSave: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: COLORS.success,
-  },
-  iconActionDanger: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: COLORS.dangerSoft,
   },
   renameWrap: {
     flex: 1,
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
+    marginLeft: SPACING.md,
   },
   renameInput: {
     flex: 1,
-    minHeight: 34,
-    backgroundColor: COLORS.surfaceMuted,
-    borderRadius: RADIUS.sm,
-    borderWidth: 1,
-    borderColor: COLORS.primaryBorder,
-    paddingHorizontal: 10,
-    fontSize: 14,
+    minHeight: 44,
+    fontSize: 16,
     color: COLORS.ink,
+    paddingVertical: 8,
   },
-  warnBox: {
+  inlineTextBtn: {
+    minHeight: 44,
+    paddingHorizontal: 10,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  cancelText: {
+    fontSize: 15,
+    color: COLORS.inkMuted,
+  },
+  saveText: {
+    fontSize: 15,
+    fontWeight: "600",
+    color: COLORS.primaryText,
+  },
+  footnote: {
+    fontSize: 13,
+    lineHeight: 18,
+    color: COLORS.inkMuted,
+    paddingHorizontal: SPACING.lg,
+  },
+  errorBanner: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 8,
+    gap: SPACING.sm,
     backgroundColor: COLORS.dangerSoft,
     borderRadius: RADIUS.md,
-    padding: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
   },
-  errText: {
+  errorText: {
     flex: 1,
-    fontSize: 12,
-    fontWeight: "600",
+    fontSize: 13,
+    fontWeight: "500",
     color: COLORS.danger,
+    lineHeight: 18,
   },
-  okBox: {
+  statusBanner: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 8,
+    gap: SPACING.sm,
     backgroundColor: COLORS.successSoft,
     borderRadius: RADIUS.md,
-    padding: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
   },
-  okText: {
+  statusText: {
     flex: 1,
-    fontSize: 12,
-    fontWeight: "600",
+    fontSize: 13,
+    fontWeight: "500",
     color: COLORS.success,
+    lineHeight: 18,
   },
 });
