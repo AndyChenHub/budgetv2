@@ -3,6 +3,16 @@
 All notable changes to **Budget App** are documented in this file.
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.2.0] - 2026-12-09
+
+Custom household-synced category colours (16 AA-accessible swatches) and 41 outline icons, plus hardened concurrency, offline queue safety, deduplication, and global bank statement parsing.
+
+### Features
+- feat(categories): add custom colour picker and 41 outline icons (00eac4e)
+
+### Fixes
+- fix: harden concurrency, offline queue safety, dedupe, and global bank statement parsing (8008ec4)
+
 ## [2.1.0] - 2026-12-09
 
 Import bank statements (PDF, CSV, TSV, OFX, QFX, QIF) from Settings with instant temporary-file removal, automatic duplicate & card-settlement detection, preserved statement dates, and sorting in To Sort.
