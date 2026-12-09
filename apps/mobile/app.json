@@ -36,7 +36,8 @@
           "root": "./src/app"
         }
       ],
-      "./plugins/withGithubOta"
+      "./plugins/withGithubOta",
+      "./plugins/withWalletAppIntent"
     ],
     "experiments": {
       "typedRoutes": true

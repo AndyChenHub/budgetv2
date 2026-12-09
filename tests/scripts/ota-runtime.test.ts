@@ -74,7 +74,13 @@ describe("compute-ota-runtime", () => {
     const b = computeOtaRuntimeDescriptor();
     expect(a.runtimeKey).toMatch(/^rt-[0-9a-f]{12}$/);
     expect(a.runtimeKey).toBe(b.runtimeKey);
-    expect(a.payload.nativeSources.length).toBeGreaterThanOrEqual(4);
+    expect(a.payload.nativeSources.length).toBeGreaterThanOrEqual(7);
+    expect(a.payload.nativeSources.map((s: { path: string }) => s.path)).toContain(
+      "plugins/wallet-intent/LogApplePayTapIntent.swift",
+    );
+    expect(a.payload.nativeSources.map((s: { path: string }) => s.path)).toContain(
+      "modules/wallet-shortcut/ios/WalletShortcutModule.swift",
+    );
   });
 
   it("ignores pure-JS version bumps, app.json version/buildNumber/extra, and CRLF vs LF", () => {

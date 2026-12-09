@@ -28,6 +28,10 @@ import {
 } from "../lib/auth";
 import { generateUuid } from "../lib/id";
 import {
+  clearWalletShortcutCredentials,
+  saveWalletShortcutCredentials,
+} from "../lib/walletShortcutNative";
+import {
   OfflineMutationQueue,
   applyQueuedMutationsOverlay,
   type ConflictReport,
@@ -519,6 +523,7 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
 
   const signOut = useCallback(async () => {
     if (!supabase) return;
+    await clearWalletShortcutCredentials().catch(() => false);
     try {
       const { error: signOutErr } = await supabase.auth.signOut();
       if (signOutErr) {
@@ -900,13 +905,20 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
     }
     const { token, tokenHash } = await generateIngestTokenPair();
     const res = await repo.rotateMyIngestToken(tokenHash);
+    if (!isDemo && ingestWebhookUrl.toLowerCase().startsWith("https://")) {
+      await saveWalletShortcutCredentials({
+        webhookUrl: ingestWebhookUrl,
+        token,
+        memberName: activeMember.displayName,
+      }).catch(() => undefined);
+    }
     await persistWalletPrefs((prev) => ({
       ...prev,
       tokenRotatedAt: res.rotatedAt,
       updatedAt: res.rotatedAt,
     }));
     return { token, rotatedAt: res.rotatedAt };
-  }, [isDemo, authStatus, activeMember, repo, persistWalletPrefs]);
+  }, [isDemo, authStatus, activeMember, repo, ingestWebhookUrl, persistWalletPrefs]);
 
   const simulateApplePayTap = useMemo(() => {
     if (!repo.simulateApplePayTap || !activeMember) return null;

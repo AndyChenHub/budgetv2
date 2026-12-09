@@ -1,0 +1,8 @@
+{
+  "name": "budget-wallet-shortcut",
+  "version": "1.0.0",
+  "description": "Local iOS Keychain credential bridge for Budget App's native Apple Wallet Shortcuts AppIntent",
+  "license": "UNLICENSED",
+  "author": "Budget App",
+  "private": true
+}

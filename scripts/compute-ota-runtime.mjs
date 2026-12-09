@@ -49,6 +49,21 @@ function collectSwiftFiles(dirPath, rootDir) {
   return out.sort((a, b) => a.path.localeCompare(b.path));
 }
 
+function collectLocalModuleConfigs(modulesDir) {
+  if (!fs.existsSync(modulesDir)) return {};
+  const configs = {};
+  for (const entry of fs.readdirSync(modulesDir, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const cfgPath = path.join(modulesDir, entry.name, "expo-module.config.json");
+    if (fs.existsSync(cfgPath)) {
+      configs[entry.name] = readJson(cfgPath);
+    }
+  }
+  return Object.fromEntries(
+    Object.entries(configs).sort(([a], [b]) => a.localeCompare(b)),
+  );
+}
+
 export function computeOtaRuntimeDescriptor(repoRoot = DEFAULT_ROOT) {
   const mobileDir = path.join(repoRoot, "apps", "mobile");
   const pkg = readJson(path.join(mobileDir, "package.json"));
@@ -62,6 +77,7 @@ export function computeOtaRuntimeDescriptor(repoRoot = DEFAULT_ROOT) {
     nativeDeps[name] = String(version);
   }
 
+  const modulesDir = path.join(mobileDir, "modules");
   const expo = appJson.expo ?? {};
   const nativeConfig = {
     scheme: expo.scheme ?? "",
@@ -70,17 +86,13 @@ export function computeOtaRuntimeDescriptor(repoRoot = DEFAULT_ROOT) {
     bundleIdentifier: expo.ios?.bundleIdentifier ?? "",
     supportsTablet: Boolean(expo.ios?.supportsTablet),
     plugins: expo.plugins ?? [],
-    localModuleConfig: fs.existsSync(
-      path.join(mobileDir, "modules", "github-ota", "expo-module.config.json"),
-    )
-      ? readJson(path.join(mobileDir, "modules", "github-ota", "expo-module.config.json"))
-      : null,
+    localModuleConfigs: collectLocalModuleConfigs(modulesDir),
   };
 
-  const nativeSources = collectSwiftFiles(
-    path.join(mobileDir, "modules", "github-ota", "ios"),
-    mobileDir,
-  );
+  const nativeSources = [
+    ...collectSwiftFiles(modulesDir, mobileDir),
+    ...collectSwiftFiles(path.join(mobileDir, "plugins"), mobileDir),
+  ].sort((a, b) => a.path.localeCompare(b.path));
 
   const payload = {
     schema: 1,

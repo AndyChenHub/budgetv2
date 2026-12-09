@@ -220,7 +220,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/Library/Caches/CocoaPods
-          key: cocoapods-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'apps/mobile/package.json', 'apps/mobile/modules/github-ota/ios/BudgetGithubOta.podspec') }}
+          key: cocoapods-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'apps/mobile/package.json', 'apps/mobile/modules/**/*.podspec') }}
           restore-keys: |
             cocoapods-${{ runner.os }}-
 
@@ -400,6 +400,11 @@ jobs:
             echo "::error::main.jsbundle missing from $APP_PATH — React Native bundle phase did not run!"
             ls -la "$APP_PATH"
             exit 1
+          fi
+          if [ -d "$APP_PATH/Metadata.appintents" ]; then
+            echo "Verified AppIntents metadata extracted at $APP_PATH/Metadata.appintents"
+          else
+            echo "::warning::Metadata.appintents not found inside $APP_PATH — verify LogApplePayTapIntent compiled into the main app target."
           fi
 
           MIN_IOS="$(/usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$APP_PATH/Info.plist" 2>/dev/null || printf '16.4')"

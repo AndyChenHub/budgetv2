@@ -10,7 +10,19 @@ Repeat these steps once on **each household member's iPhone** (about 2 minutes p
   `https://<YOUR_PROJECT_REF>.supabase.co/functions/v1/ingest-apple-pay`
 - Your personal member ingest token (`X-Ingest-Token`) — you can now generate and copy a one-time 256-bit `bg_...` token directly inside the app's **Connect Apple Wallet** popup (shown once on first launch when no Shortcut taps have arrived yet, or anytime under **Settings → Apple Wallet & Shortcuts**). Only the SHA-256 hash is stored in `public.members.ingest_token_hash` via the `auth.uid()`-bound `rotate_my_ingest_token` RPC.
 
-## Fastest Setup (1-Action Automation, ~45 seconds)
+## Easiest Setup — Built-In `Log Apple Pay Tap` Action (`v1.5.0+`, ~20 seconds)
+
+Starting in **`v1.5.0`**, Budget App exposes a native iOS `AppIntent` (**`Log Apple Pay Tap`**) backed by your iPhone's **Keychain** (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`, cleared automatically on Sign Out). **No URL, no token, no headers, and no JSON** needed inside Shortcuts:
+
+1. In Budget App, open **Settings → Apple Wallet & Shortcuts → Connect Apple Wallet** and tap **Generate Personal Token** (automatically saved into your iPhone Keychain).
+2. Open Apple **Shortcuts → Automation → `+` → Transaction** (or **Wallet**), pick your cards, choose **Run Immediately**, tap **Next**, then **New Blank Automation**.
+3. Tap **Add Action**, search **Budget App**, and select **Log Apple Pay Tap**.
+4. Tap **Amount** → `Shortcut Input → Amount`, tap **Merchant** → `Shortcut Input → Merchant` *(optional: expand to connect `Card or Pass` and `Name (Fallback)`)*.
+5. Tap **Done**.
+
+> Note: If you sideload with a free 7-day certificate and let the app expire before refreshing, the built-in action pauses until refreshed. The webhook alternative below runs inside Apple Shortcuts directly so it works even while unsigned/expired.
+
+## Alternative: 1-Action Webhook (`Get Contents of URL`, ~45 seconds)
 
 You only need **one action** (`Get Contents of URL`). Do **not** add `Format Date` or `Content-Type` — the server stamps the exact tap time in `Australia/Sydney` local date automatically, and Shortcuts adds `Content-Type: application/json` automatically for JSON bodies.
 

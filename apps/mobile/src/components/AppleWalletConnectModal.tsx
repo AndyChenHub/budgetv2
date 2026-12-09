@@ -28,6 +28,12 @@ import {
   maskIngestToken,
   type WalletConnectionStatus,
 } from "../lib/walletConnect";
+import {
+  FALLBACK_WALLET_SHORTCUT_STATUS,
+  readWalletShortcutStatus,
+  saveWalletShortcutCredentials,
+  type WalletShortcutNativeStatus,
+} from "../lib/walletShortcutNative";
 import { COLORS, RADIUS, SHADOWS, SPACING } from "../theme";
 import { AnimatedBar, PulsingDot, SpringPressable } from "./Motion";
 
@@ -86,6 +92,11 @@ export function AppleWalletConnectModal({
   const [shortcutNotice, setShortcutNotice] = useState<string | null>(null);
   const [showPromptPreview, setShowPromptPreview] = useState(false);
   const [includeTokenInPrompt, setIncludeTokenInPrompt] = useState(false);
+  const [showWebhookFallback, setShowWebhookFallback] = useState(false);
+  const [nativeShortcut, setNativeShortcut] = useState<WalletShortcutNativeStatus>(
+    FALLBACK_WALLET_SHORTCUT_STATUS,
+  );
+  const [savingKeychain, setSavingKeychain] = useState(false);
   const [testing, setTesting] = useState(false);
   const [checkingIncoming, setCheckingIncoming] = useState(false);
   const [testFeedback, setTestFeedback] = useState<{
@@ -113,12 +124,21 @@ export function AppleWalletConnectModal({
       setShortcutNotice(null);
       setShowPromptPreview(false);
       setIncludeTokenInPrompt(false);
+      setShowWebhookFallback(false);
+      setSavingKeychain(false);
       setTesting(false);
       setCheckingIncoming(false);
       setTestFeedback(null);
       return;
     }
     setBaselineTapCount(connection.shortcutTxCount);
+    let active = true;
+    void readWalletShortcutStatus().then((st) => {
+      if (active) setNativeShortcut(st);
+    });
+    return () => {
+      active = false;
+    };
   }, [visible]);
 
   // Detect live incoming Apple Pay taps delivered while the user switches back from Shortcuts.
@@ -168,6 +188,8 @@ export function AppleWalletConnectModal({
       const res = await onRotateToken();
       setGeneratedToken(res.token);
       setShowPlainToken(false);
+      const updated = await readWalletShortcutStatus();
+      setNativeShortcut(updated);
       await Haptics.notificationAsync(
         Haptics.NotificationFeedbackType.Success,
       ).catch(() => undefined);
@@ -761,8 +783,9 @@ export function AppleWalletConnectModal({
                         </Pressable>
                       </View>
                       <Text style={styles.tokenFootnote}>
-                        Clears from this screen automatically when you close the
-                        popup. Paste it into Apple Shortcuts in the next step.
+                        {nativeShortcut.supported && nativeShortcut.configured
+                          ? `Saved automatically in iPhone Keychain (${nativeShortcut.tokenHint}) for the built-in Log Apple Pay Tap action. Clears from this screen on close.`
+                          : "Clears from this screen automatically when you close the popup. Paste it into Apple Shortcuts in the next step."}
                       </Text>
                     </View>
                   ) : (
@@ -831,17 +854,66 @@ export function AppleWalletConnectModal({
                   ) : null}
 
                   {showManualInput && !generatedToken ? (
-                    <TextInput
-                      value={manualToken}
-                      onChangeText={setManualToken}
-                      placeholder="Paste existing X-Ingest-Token…"
-                      placeholderTextColor={COLORS.inkMuted}
-                      secureTextEntry
-                      autoCapitalize="none"
-                      autoCorrect={false}
-                      style={styles.tokenInput}
-                      accessibilityLabel="Existing X-Ingest-Token"
-                    />
+                    <View style={styles.manualKeyBlock}>
+                      <TextInput
+                        value={manualToken}
+                        onChangeText={setManualToken}
+                        placeholder="Paste existing X-Ingest-Token…"
+                        placeholderTextColor={COLORS.inkMuted}
+                        secureTextEntry
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                        style={styles.tokenInput}
+                        accessibilityLabel="Existing X-Ingest-Token"
+                      />
+                      {nativeShortcut.supported &&
+                      mode === "supabase" &&
+                      manualToken.trim().length > 0 ? (
+                        <Pressable
+                          disabled={savingKeychain}
+                          onPress={() => {
+                            setSavingKeychain(true);
+                            setRotateError(null);
+                            void saveWalletShortcutCredentials({
+                              webhookUrl,
+                              token: manualToken.trim(),
+                              memberName,
+                            })
+                              .then((st) => {
+                                setNativeShortcut(st);
+                                void Haptics.notificationAsync(
+                                  Haptics.NotificationFeedbackType.Success,
+                                ).catch(() => undefined);
+                              })
+                              .catch((err) => {
+                                setRotateError(
+                                  err instanceof Error
+                                    ? err.message
+                                    : "Could not save token to Keychain.",
+                                );
+                              })
+                              .finally(() => setSavingKeychain(false));
+                          }}
+                          style={[
+                            styles.copyTokenBtn,
+                            savingKeychain && styles.btnDisabled,
+                          ]}
+                          accessibilityRole="button"
+                          accessibilityLabel="Save existing token to iPhone Keychain for native Shortcut action"
+                        >
+                          <Ionicons
+                            name="lock-closed-outline"
+                            size={15}
+                            color={COLORS.white}
+                          />
+                          <Text style={styles.copyTokenBtnText}>
+                            {savingKeychain
+                              ? "Saving to Keychain…"
+                              : "Save to Keychain for 1-Action Shortcut"}
+                          </Text>
+                        </Pressable>
+                      ) : null}
+                    </View>
                   ) : null}
                 </View>
               </>
@@ -855,41 +927,99 @@ export function AppleWalletConnectModal({
                 token: activeToken,
                 includeToken: includeTokenInPrompt,
               });
+              const webhookExpanded =
+                showWebhookFallback || !nativeShortcut.configured;
               return (
               <>
+                {/* EASIEST: BUILT-IN NATIVE APPINTENT ACTION (ZERO URL, TOKEN, OR JSON) */}
                 <View style={styles.card}>
                   <View style={styles.cardTitleRow}>
                     <Text style={styles.cardTitle}>
-                      1-Action Wallet Automation
+                      Built-In Shortcut Action
                     </Text>
-                    <View style={styles.tagPill}>
-                      <Text style={styles.tagPillText}>~45 sec</Text>
+                    <View
+                      style={[
+                        styles.tagPill,
+                        nativeShortcut.configured && styles.tagPillOk,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.tagPillText,
+                          nativeShortcut.configured && styles.tagPillTextOk,
+                        ]}
+                      >
+                        {nativeShortcut.configured
+                          ? `Keychain ${nativeShortcut.tokenHint}`
+                          : nativeShortcut.supported
+                            ? "No JSON needed"
+                            : "v1.5.0+ IPA"}
+                      </Text>
                     </View>
                   </View>
                   <Text style={styles.cardSub}>
-                    Only <Text style={styles.bold}>one action</Text> needed —
-                    no Format Date and no Content-Type header (the server stamps
-                    Sydney time automatically).
+                    Uses Budget App&apos;s native{" "}
+                    <Text style={styles.bold}>Log Apple Pay Tap</Text> action —{" "}
+                    <Text style={styles.bold}>
+                      no URL, no token, no headers, and no JSON
+                    </Text>{" "}
+                    to type in Shortcuts.
                   </Text>
 
-                  {sharedIcloudUrl ? (
-                    <SpringPressable
-                      onPress={() => void Linking.openURL(sharedIcloudUrl).catch(() => undefined)}
-                      scaleTo={0.97}
-                      haptic="light"
-                      contentStyle={styles.copyTokenBtn}
-                      accessibilityRole="button"
-                      accessibilityLabel="Install ready-made Apple Shortcut from iCloud"
-                    >
-                      <Ionicons
-                        name="download-outline"
-                        size={17}
-                        color={COLORS.white}
-                      />
-                      <Text style={styles.copyTokenBtnText}>
-                        Install Ready-Made Shortcut (1 Tap)
+                  <View style={styles.recipeRow}>
+                    <View style={styles.recipeBadge}>
+                      <Text style={styles.recipeNum}>1</Text>
+                    </View>
+                    <Text style={styles.recipeText}>
+                      Tap <Text style={styles.bold}>Automation → +</Text> →{" "}
+                      <Text style={styles.bold}>Transaction</Text> (or{" "}
+                      <Text style={styles.bold}>Wallet</Text>) → select your
+                      cards → <Text style={styles.bold}>Run Immediately</Text> →{" "}
+                      <Text style={styles.bold}>New Blank Automation</Text>.
+                    </Text>
+                  </View>
+
+                  <View style={styles.recipeRow}>
+                    <View style={styles.recipeBadge}>
+                      <Text style={styles.recipeNum}>2</Text>
+                    </View>
+                    <Text style={styles.recipeText}>
+                      Search <Text style={styles.bold}>Budget App</Text> and add{" "}
+                      <Text style={styles.bold}>Log Apple Pay Tap</Text>.
+                    </Text>
+                  </View>
+
+                  <View style={styles.recipeRow}>
+                    <View style={styles.recipeBadge}>
+                      <Text style={styles.recipeNum}>3</Text>
+                    </View>
+                    <Text style={styles.recipeText}>
+                      Tap <Text style={styles.bold}>Amount</Text> →{" "}
+                      <Text style={styles.codeInline}>
+                        Shortcut Input → Amount
                       </Text>
-                    </SpringPressable>
+                      , tap <Text style={styles.bold}>Merchant</Text> →{" "}
+                      <Text style={styles.codeInline}>
+                        Shortcut Input → Merchant
+                      </Text>{" "}
+                      (optional: expand for Card &amp; Name fallback). Tap{" "}
+                      <Text style={styles.bold}>Done</Text>.
+                    </Text>
+                  </View>
+
+                  {nativeShortcut.supported && !nativeShortcut.configured ? (
+                    <View style={styles.infoNoteBox}>
+                      <Ionicons
+                        name="key-outline"
+                        size={15}
+                        color={COLORS.info}
+                      />
+                      <Text style={styles.infoNoteText}>
+                        Go back to Step 1 and generate (or save) your token once
+                        so it&apos;s stored in iPhone Keychain for background
+                        taps.
+                      </Text>
+                    </View>
                   ) : null}
 
                   <SpringPressable
@@ -910,6 +1040,30 @@ export function AppleWalletConnectModal({
                     </Text>
                   </SpringPressable>
 
+                  {sharedIcloudUrl ? (
+                    <SpringPressable
+                      onPress={() =>
+                        void Linking.openURL(sharedIcloudUrl).catch(
+                          () => undefined,
+                        )
+                      }
+                      scaleTo={0.97}
+                      haptic="light"
+                      contentStyle={styles.copyTokenBtn}
+                      accessibilityRole="button"
+                      accessibilityLabel="Install ready-made Apple Shortcut from iCloud"
+                    >
+                      <Ionicons
+                        name="download-outline"
+                        size={17}
+                        color={COLORS.white}
+                      />
+                      <Text style={styles.copyTokenBtnText}>
+                        Install Ready-Made Shortcut (1 Tap)
+                      </Text>
+                    </SpringPressable>
+                  ) : null}
+
                   {shortcutNotice ? (
                     <View style={styles.infoNoteBox}>
                       <Ionicons
@@ -920,319 +1074,290 @@ export function AppleWalletConnectModal({
                       <Text style={styles.infoNoteText}>{shortcutNotice}</Text>
                     </View>
                   ) : null}
+                </View>
 
-                  {/* Quick-copy chip bar for fast iPhone app-switching */}
-                  <View style={styles.quickCopyRow}>
-                    <Pressable
-                      onPress={() => void copyText("q-url", webhookUrl)}
-                      style={[
-                        styles.quickChip,
-                        copiedKey === "q-url" && styles.quickChipDone,
-                      ]}
-                      accessibilityRole="button"
-                    >
-                      <Ionicons
-                        name={
-                          copiedKey === "q-url" ? "checkmark" : "link-outline"
-                        }
-                        size={13}
-                        color={
-                          copiedKey === "q-url"
-                            ? COLORS.success
-                            : COLORS.primaryText
-                        }
-                      />
-                      <Text
-                        style={[
-                          styles.quickChipText,
-                          copiedKey === "q-url" && styles.quickChipTextDone,
-                        ]}
-                      >
-                        {copiedKey === "q-url" ? "URL copied" : "Copy URL"}
-                      </Text>
-                    </Pressable>
+                {/* ALTERNATIVE: MANUAL WEBHOOK / AI PROMPT (WORKS EVEN IF APP EXPIRES) */}
+                <View style={styles.card}>
+                  <Pressable
+                    onPress={() => setShowWebhookFallback((v) => !v)}
+                    style={styles.expandToggle}
+                    accessibilityRole="button"
+                    accessibilityState={{ expanded: webhookExpanded }}
+                  >
+                    <Text style={styles.cardTitle}>
+                      Alternative: Webhook / AI Prompt
+                    </Text>
+                    <Ionicons
+                      name={webhookExpanded ? "chevron-up" : "chevron-down"}
+                      size={17}
+                      color={COLORS.inkMuted}
+                    />
+                  </Pressable>
+                  <Text style={styles.cardSub}>
+                    Uses Apple&apos;s built-in{" "}
+                    <Text style={styles.bold}>Get Contents of URL</Text> (2 JSON
+                    fields, no Format Date) — works on older IPAs and keeps
+                    logging even if a sideloaded app expires.
+                  </Text>
 
-                    {activeToken.length > 0 ? (
-                      <Pressable
-                        onPress={() => void copyText("q-tok", activeToken)}
-                        style={[
-                          styles.quickChip,
-                          copiedKey === "q-tok" && styles.quickChipDone,
-                        ]}
-                        accessibilityRole="button"
-                      >
-                        <Ionicons
-                          name={
-                            copiedKey === "q-tok" ? "checkmark" : "key-outline"
-                          }
-                          size={13}
-                          color={
-                            copiedKey === "q-tok"
-                              ? COLORS.success
-                              : COLORS.primaryText
-                          }
-                        />
-                        <Text
+                  {webhookExpanded ? (
+                    <>
+                      {/* Quick-copy chip bar for fast iPhone app-switching */}
+                      <View style={styles.quickCopyRow}>
+                        <Pressable
+                          onPress={() => void copyText("q-url", webhookUrl)}
                           style={[
-                            styles.quickChipText,
-                            copiedKey === "q-tok" && styles.quickChipTextDone,
+                            styles.quickChip,
+                            copiedKey === "q-url" && styles.quickChipDone,
                           ]}
+                          accessibilityRole="button"
                         >
-                          {copiedKey === "q-tok"
-                            ? "Token copied"
-                            : "Copy Token"}
+                          <Ionicons
+                            name={
+                              copiedKey === "q-url"
+                                ? "checkmark"
+                                : "link-outline"
+                            }
+                            size={13}
+                            color={
+                              copiedKey === "q-url"
+                                ? COLORS.success
+                                : COLORS.primaryText
+                            }
+                          />
+                          <Text
+                            style={[
+                              styles.quickChipText,
+                              copiedKey === "q-url" && styles.quickChipTextDone,
+                            ]}
+                          >
+                            {copiedKey === "q-url" ? "URL copied" : "Copy URL"}
+                          </Text>
+                        </Pressable>
+
+                        {activeToken.length > 0 ? (
+                          <Pressable
+                            onPress={() => void copyText("q-tok", activeToken)}
+                            style={[
+                              styles.quickChip,
+                              copiedKey === "q-tok" && styles.quickChipDone,
+                            ]}
+                            accessibilityRole="button"
+                          >
+                            <Ionicons
+                              name={
+                                copiedKey === "q-tok"
+                                  ? "checkmark"
+                                  : "key-outline"
+                              }
+                              size={13}
+                              color={
+                                copiedKey === "q-tok"
+                                  ? COLORS.success
+                                  : COLORS.primaryText
+                              }
+                            />
+                            <Text
+                              style={[
+                                styles.quickChipText,
+                                copiedKey === "q-tok" &&
+                                  styles.quickChipTextDone,
+                              ]}
+                            >
+                              {copiedKey === "q-tok"
+                                ? "Token copied"
+                                : "Copy Token"}
+                            </Text>
+                          </Pressable>
+                        ) : null}
+
+                        <Pressable
+                          onPress={() =>
+                            void copyText("q-hdr", "X-Ingest-Token")
+                          }
+                          style={[
+                            styles.quickChip,
+                            copiedKey === "q-hdr" && styles.quickChipDone,
+                          ]}
+                          accessibilityRole="button"
+                        >
+                          <Ionicons
+                            name={
+                              copiedKey === "q-hdr"
+                                ? "checkmark"
+                                : "code-outline"
+                            }
+                            size={13}
+                            color={
+                              copiedKey === "q-hdr"
+                                ? COLORS.success
+                                : COLORS.primaryText
+                            }
+                          />
+                          <Text
+                            style={[
+                              styles.quickChipText,
+                              copiedKey === "q-hdr" && styles.quickChipTextDone,
+                            ]}
+                          >
+                            {copiedKey === "q-hdr"
+                              ? "Header copied"
+                              : "X-Ingest-Token"}
+                          </Text>
+                        </Pressable>
+
+                        <Pressable
+                          onPress={() => void copyText("q-merch", "merchant")}
+                          style={[
+                            styles.quickChip,
+                            copiedKey === "q-merch" && styles.quickChipDone,
+                          ]}
+                          accessibilityRole="button"
+                        >
+                          <Text
+                            style={[
+                              styles.quickChipText,
+                              copiedKey === "q-merch" &&
+                                styles.quickChipTextDone,
+                            ]}
+                          >
+                            {copiedKey === "q-merch"
+                              ? "merchant ✓"
+                              : "merchant"}
+                          </Text>
+                        </Pressable>
+
+                        <Pressable
+                          onPress={() => void copyText("q-amt", "amount")}
+                          style={[
+                            styles.quickChip,
+                            copiedKey === "q-amt" && styles.quickChipDone,
+                          ]}
+                          accessibilityRole="button"
+                        >
+                          <Text
+                            style={[
+                              styles.quickChipText,
+                              copiedKey === "q-amt" && styles.quickChipTextDone,
+                            ]}
+                          >
+                            {copiedKey === "q-amt" ? "amount ✓" : "amount"}
+                          </Text>
+                        </Pressable>
+                      </View>
+
+                      {activeToken.length > 0 ? (
+                        <Pressable
+                          onPress={() => setIncludeTokenInPrompt((v) => !v)}
+                          style={styles.promptCheckRow}
+                          accessibilityRole="checkbox"
+                          accessibilityState={{ checked: includeTokenInPrompt }}
+                        >
+                          <Ionicons
+                            name={
+                              includeTokenInPrompt
+                                ? "checkbox"
+                                : "square-outline"
+                            }
+                            size={18}
+                            color={
+                              includeTokenInPrompt
+                                ? COLORS.primaryText
+                                : COLORS.inkMuted
+                            }
+                          />
+                          <Text style={styles.promptCheckText}>
+                            Include my token in copied prompt (only for
+                            on-device Apple Shortcuts; leave off for external
+                            chatbots)
+                          </Text>
+                        </Pressable>
+                      ) : null}
+
+                      <View style={styles.tokenActionsRow}>
+                        <SpringPressable
+                          onPress={() => void copyText("ai-prompt", aiPrompt)}
+                          scaleTo={0.96}
+                          haptic="selection"
+                          style={styles.flexOne}
+                          contentStyle={styles.copyTokenBtn}
+                          accessibilityRole="button"
+                          accessibilityLabel="Copy AI prompt for Apple Shortcuts"
+                        >
+                          <Ionicons
+                            name={
+                              copiedKey === "ai-prompt"
+                                ? "checkmark"
+                                : "sparkles-outline"
+                            }
+                            size={15}
+                            color={COLORS.white}
+                          />
+                          <Text style={styles.copyTokenBtnText}>
+                            {copiedKey === "ai-prompt"
+                              ? "Copied Prompt"
+                              : "Copy Shortcut Prompt"}
+                          </Text>
+                        </SpringPressable>
+
+                        <Pressable
+                          onPress={() => setShowPromptPreview((v) => !v)}
+                          style={styles.rotateAgainBtn}
+                          accessibilityRole="button"
+                        >
+                          <Text style={styles.rotateAgainText}>
+                            {showPromptPreview ? "Hide" : "Preview"}
+                          </Text>
+                        </Pressable>
+                      </View>
+
+                      {showPromptPreview ? (
+                        <View style={styles.copyBox}>
+                          <Text style={styles.mono} selectable>
+                            {aiPrompt}
+                          </Text>
+                        </View>
+                      ) : null}
+
+                      <Pressable
+                        onPress={() =>
+                          void copyText("json", SHORTCUT_JSON_TEMPLATE)
+                        }
+                        style={styles.copyBox}
+                        accessibilityRole="button"
+                        accessibilityLabel="Copy minimal JSON payload reference"
+                      >
+                        <View style={styles.copyHeadRow}>
+                          <Text
+                            style={[
+                              styles.copyLabel,
+                              copiedKey === "json" && styles.copyLabelDone,
+                            ]}
+                          >
+                            {copiedKey === "json"
+                              ? "Copied JSON template"
+                              : "POST JSON · 2 required fields (card_label optional)"}
+                          </Text>
+                          <Ionicons
+                            name={
+                              copiedKey === "json"
+                                ? "checkmark-circle"
+                                : "copy-outline"
+                            }
+                            size={15}
+                            color={
+                              copiedKey === "json"
+                                ? COLORS.success
+                                : COLORS.primaryText
+                            }
+                          />
+                        </View>
+                        <Text style={styles.mono}>
+                          {SHORTCUT_JSON_TEMPLATE}
                         </Text>
                       </Pressable>
-                    ) : null}
-
-                    <Pressable
-                      onPress={() => void copyText("q-hdr", "X-Ingest-Token")}
-                      style={[
-                        styles.quickChip,
-                        copiedKey === "q-hdr" && styles.quickChipDone,
-                      ]}
-                      accessibilityRole="button"
-                    >
-                      <Ionicons
-                        name={
-                          copiedKey === "q-hdr" ? "checkmark" : "code-outline"
-                        }
-                        size={13}
-                        color={
-                          copiedKey === "q-hdr"
-                            ? COLORS.success
-                            : COLORS.primaryText
-                        }
-                      />
-                      <Text
-                        style={[
-                          styles.quickChipText,
-                          copiedKey === "q-hdr" && styles.quickChipTextDone,
-                        ]}
-                      >
-                        {copiedKey === "q-hdr"
-                          ? "Header copied"
-                          : "X-Ingest-Token"}
-                      </Text>
-                    </Pressable>
-
-                    <Pressable
-                      onPress={() => void copyText("q-merch", "merchant")}
-                      style={[
-                        styles.quickChip,
-                        copiedKey === "q-merch" && styles.quickChipDone,
-                      ]}
-                      accessibilityRole="button"
-                    >
-                      <Text
-                        style={[
-                          styles.quickChipText,
-                          copiedKey === "q-merch" && styles.quickChipTextDone,
-                        ]}
-                      >
-                        {copiedKey === "q-merch" ? "merchant ✓" : "merchant"}
-                      </Text>
-                    </Pressable>
-
-                    <Pressable
-                      onPress={() => void copyText("q-amt", "amount")}
-                      style={[
-                        styles.quickChip,
-                        copiedKey === "q-amt" && styles.quickChipDone,
-                      ]}
-                      accessibilityRole="button"
-                    >
-                      <Text
-                        style={[
-                          styles.quickChipText,
-                          copiedKey === "q-amt" && styles.quickChipTextDone,
-                        ]}
-                      >
-                        {copiedKey === "q-amt" ? "amount ✓" : "amount"}
-                      </Text>
-                    </Pressable>
-                  </View>
-                </View>
-
-                {/* Ready-to-paste AI / Apple Intelligence Shortcut prompt */}
-                <View style={styles.card}>
-                  <View style={styles.cardTitleRow}>
-                    <View
-                      style={[
-                        styles.benefitIcon,
-                        { backgroundColor: COLORS.primarySoft },
-                      ]}
-                    >
-                      <Ionicons
-                        name="sparkles-outline"
-                        size={16}
-                        color={COLORS.primaryText}
-                      />
-                    </View>
-                    <Text style={styles.cardTitle}>
-                      Or paste an AI prompt
-                    </Text>
-                  </View>
-                  <Text style={styles.cardSub}>
-                    Paste into Apple Shortcuts&apos;{" "}
-                    <Text style={styles.bold}>Describe a Shortcut</Text> (Apple
-                    Intelligence) or ChatGPT to build it for you.
-                  </Text>
-
-                  {activeToken.length > 0 ? (
-                    <Pressable
-                      onPress={() => setIncludeTokenInPrompt((v) => !v)}
-                      style={styles.promptCheckRow}
-                      accessibilityRole="checkbox"
-                      accessibilityState={{ checked: includeTokenInPrompt }}
-                    >
-                      <Ionicons
-                        name={
-                          includeTokenInPrompt
-                            ? "checkbox"
-                            : "square-outline"
-                        }
-                        size={18}
-                        color={
-                          includeTokenInPrompt
-                            ? COLORS.primaryText
-                            : COLORS.inkMuted
-                        }
-                      />
-                      <Text style={styles.promptCheckText}>
-                        Include my token (only for on-device Apple Shortcuts;
-                        leave off for external chatbots)
-                      </Text>
-                    </Pressable>
+                    </>
                   ) : null}
-
-                  <View style={styles.tokenActionsRow}>
-                    <SpringPressable
-                      onPress={() => void copyText("ai-prompt", aiPrompt)}
-                      scaleTo={0.96}
-                      haptic="selection"
-                      style={styles.flexOne}
-                      contentStyle={styles.copyTokenBtn}
-                      accessibilityRole="button"
-                      accessibilityLabel="Copy AI prompt for Apple Shortcuts"
-                    >
-                      <Ionicons
-                        name={
-                          copiedKey === "ai-prompt"
-                            ? "checkmark"
-                            : "copy-outline"
-                        }
-                        size={15}
-                        color={COLORS.white}
-                      />
-                      <Text style={styles.copyTokenBtnText}>
-                        {copiedKey === "ai-prompt"
-                          ? "Copied Prompt"
-                          : "Copy Shortcut Prompt"}
-                      </Text>
-                    </SpringPressable>
-
-                    <Pressable
-                      onPress={() => setShowPromptPreview((v) => !v)}
-                      style={styles.rotateAgainBtn}
-                      accessibilityRole="button"
-                    >
-                      <Text style={styles.rotateAgainText}>
-                        {showPromptPreview ? "Hide" : "Preview"}
-                      </Text>
-                    </Pressable>
-                  </View>
-
-                  {showPromptPreview ? (
-                    <View style={styles.copyBox}>
-                      <Text style={styles.mono} selectable>
-                        {aiPrompt}
-                      </Text>
-                    </View>
-                  ) : null}
-                </View>
-
-                <View style={styles.card}>
-                  <Text style={styles.cardTitle}>3-step manual recipe</Text>
-
-                  <View style={styles.recipeRow}>
-                    <View style={styles.recipeBadge}>
-                      <Text style={styles.recipeNum}>1</Text>
-                    </View>
-                    <Text style={styles.recipeText}>
-                      Tap <Text style={styles.bold}>Automation → +</Text> and
-                      select <Text style={styles.bold}>Transaction</Text>{" "}
-                      (or <Text style={styles.bold}>Wallet</Text>). Pick the
-                      cards you tap with.
-                    </Text>
-                  </View>
-
-                  <View style={styles.recipeRow}>
-                    <View style={styles.recipeBadge}>
-                      <Text style={styles.recipeNum}>2</Text>
-                    </View>
-                    <Text style={styles.recipeText}>
-                      Choose <Text style={styles.bold}>Run Immediately</Text>,
-                      tap <Text style={styles.bold}>Next</Text>, then{" "}
-                      <Text style={styles.bold}>New Blank Automation</Text>.
-                    </Text>
-                  </View>
-
-                  <View style={styles.recipeRow}>
-                    <View style={styles.recipeBadge}>
-                      <Text style={styles.recipeNum}>3</Text>
-                    </View>
-                    <Text style={styles.recipeText}>
-                      Add <Text style={styles.bold}>Get Contents of URL</Text>,
-                      paste your Webhook URL, set Method to{" "}
-                      <Text style={styles.bold}>POST</Text>, add 1 header{" "}
-                      <Text style={styles.codeInline}>X-Ingest-Token</Text>, and
-                      add just <Text style={styles.bold}>2 JSON Text fields</Text>
-                      :
-                    </Text>
-                  </View>
-
-                  <Pressable
-                    onPress={() => void copyText("json", SHORTCUT_JSON_TEMPLATE)}
-                    style={styles.copyBox}
-                    accessibilityRole="button"
-                    accessibilityLabel="Copy minimal JSON payload reference"
-                  >
-                    <View style={styles.copyHeadRow}>
-                      <Text
-                        style={[
-                          styles.copyLabel,
-                          copiedKey === "json" && styles.copyLabelDone,
-                        ]}
-                      >
-                        {copiedKey === "json"
-                          ? "Copied JSON template"
-                          : "Only 2 required JSON fields (card_label optional)"}
-                      </Text>
-                      <Ionicons
-                        name={
-                          copiedKey === "json"
-                            ? "checkmark-circle"
-                            : "copy-outline"
-                        }
-                        size={15}
-                        color={
-                          copiedKey === "json"
-                            ? COLORS.success
-                            : COLORS.primaryText
-                        }
-                      />
-                    </View>
-                    <Text style={styles.mono}>{SHORTCUT_JSON_TEMPLATE}</Text>
-                  </Pressable>
-
-                  <Text style={styles.tokenFootnote}>
-                    Tip for sharing with household members: build it once as a
-                    named Shortcut (&ldquo;Log to Budget App&rdquo;), tap{" "}
-                    <Text style={styles.bold}>Share → Copy iCloud Link</Text>,
-                    and everyone else can install it in 1 tap (Apple blocks raw
-                    unsigned .shortcut files).
-                  </Text>
                 </View>
 
                 {/* Notifications & instant sort alert tip */}
@@ -2264,5 +2389,14 @@ const styles = StyleSheet.create({
     fontSize: 12,
     lineHeight: 16.5,
     color: COLORS.inkSecondary,
+  },
+  manualKeyBlock: {
+    gap: SPACING.sm,
+  },
+  tagPillOk: {
+    backgroundColor: COLORS.successSoft,
+  },
+  tagPillTextOk: {
+    color: COLORS.success,
   },
 });
