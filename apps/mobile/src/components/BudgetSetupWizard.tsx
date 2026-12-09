@@ -20,6 +20,8 @@ import { useEffect, useMemo, useRef, useState, type ComponentRef } from "react";
 import {
   ActivityIndicator,
   Alert,
+  InputAccessoryView,
+  Keyboard,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -27,6 +29,7 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -50,7 +53,10 @@ import {
   computeYearlyCashflow,
   getMemberSummaryColors,
 } from "../lib/summary";
-import { canEditRecurringItem } from "../lib/transactions";
+import {
+  canChangeBudgetScope,
+  canEditRecurringItem,
+} from "../lib/transactions";
 import { COLORS, RADIUS, SHADOWS, SPACING, getCurrencySymbol } from "../theme";
 import { CategoryStylePicker } from "./CategoryManagerCard";
 import {
@@ -100,13 +106,15 @@ const TOTAL_STEPS = STEPS.length;
 const INCOME_PRESETS = ["Salary", "Side Income", "Bonus", "Rental"];
 const EXPENSE_PRESETS = [
   "Rent / Mortgage",
-  "Electricity",
   "Internet",
+  "Electricity",
   "Phone",
-  "Insurance",
   "Gym",
-  "Subscriptions",
 ];
+
+const INCOME_AMOUNT_ACCESSORY_ID = "setup-income-amount-accessory";
+const EXPENSE_AMOUNT_ACCESSORY_ID = "setup-expense-amount-accessory";
+const GOAL_AMOUNT_ACCESSORY_ID = "setup-goal-amount-accessory";
 
 function formatDraft(cents: number): string {
   if (!Number.isSafeInteger(cents) || cents <= 0) return "";
@@ -211,10 +219,16 @@ export function BudgetSetupWizard({
   onClose,
 }: BudgetSetupWizardProps) {
   const reducedMotion = useReducedMotion();
+  const { fontScale } = useWindowDimensions();
+  const stackFormRows = fontScale >= 1.35;
   const scrollRef = useRef<ComponentRef<typeof ScrollView> | null>(null);
+  const incomeNameRef = useRef<ComponentRef<typeof TextInput> | null>(null);
   const incomeAmountRef = useRef<ComponentRef<typeof TextInput> | null>(null);
+  const expenseNameRef = useRef<ComponentRef<typeof TextInput> | null>(null);
   const expenseAmountRef = useRef<ComponentRef<typeof TextInput> | null>(null);
   const goalTargetRef = useRef<ComponentRef<typeof TextInput> | null>(null);
+  const incomePresetOnlyRef = useRef(false);
+  const expensePresetOnlyRef = useRef(false);
   const busyRef = useRef(false);
   const mountedRef = useRef(true);
   const memberIdRef = useRef(activeMember.id);
@@ -288,9 +302,11 @@ export function BudgetSetupWizard({
     setEditingIncomeId(null);
     setIncomeName("");
     setIncomeAmount("");
+    incomePresetOnlyRef.current = false;
     setEditingExpenseId(null);
     setExpenseName("");
     setExpenseAmount("");
+    expensePresetOnlyRef.current = false;
     setCatInput("");
     setError(null);
     setNotice(null);
@@ -349,7 +365,14 @@ export function BudgetSetupWizard({
     if (mountedRef.current) setBusy(next);
   }
 
-  function jumpToStep(next: StepIndex) {
+  function jumpToStep(next: StepIndex, options?: { clearEditing?: boolean }) {
+    if (options?.clearEditing) {
+      if (step === 0 && (editingIncomeId || incomePresetOnlyRef.current)) {
+        clearRecurringDraft("income");
+      } else if (step === 1 && (editingExpenseId || expensePresetOnlyRef.current)) {
+        clearRecurringDraft("expense");
+      }
+    }
     setError(null);
     setNotice(null);
     setStep(next);
@@ -503,10 +526,16 @@ export function BudgetSetupWizard({
 
   const hasUnsavedCurrentStep = useMemo(() => {
     if (step === 0) {
-      return incomeName.trim().length > 0 || incomeAmount.trim().length > 0;
+      return (
+        (!incomePresetOnlyRef.current && incomeName.trim().length > 0) ||
+        incomeAmount.trim().length > 0
+      );
     }
     if (step === 1) {
-      return expenseName.trim().length > 0 || expenseAmount.trim().length > 0;
+      return (
+        (!expensePresetOnlyRef.current && expenseName.trim().length > 0) ||
+        expenseAmount.trim().length > 0
+      );
     }
     if (step === 2) {
       return catInput.trim().length > 0 || hasDirtyBudgets;
@@ -548,10 +577,12 @@ export function BudgetSetupWizard({
       setEditingIncomeId(null);
       setIncomeName("");
       setIncomeAmount("");
+      incomePresetOnlyRef.current = false;
     } else {
       setEditingExpenseId(null);
       setExpenseName("");
       setExpenseAmount("");
+      expensePresetOnlyRef.current = false;
     }
     setError(null);
   }
@@ -562,17 +593,21 @@ export function BudgetSetupWizard({
     setNotice(null);
     const formatted = formatDraft(item.amountCents);
     if (item.kind === "income") {
+      incomePresetOnlyRef.current = false;
       setEditingIncomeId(item.id);
       setIncomeName(item.name);
       setIncomeAmount(formatted);
       setIncomeScope(item.budgetScope);
-      setTimeout(() => incomeAmountRef.current?.focus(), 60);
+      scrollRef.current?.scrollTo({ y: 0, animated: !reducedMotion });
+      setTimeout(() => incomeAmountRef.current?.focus(), 80);
     } else {
+      expensePresetOnlyRef.current = false;
       setEditingExpenseId(item.id);
       setExpenseName(item.name);
       setExpenseAmount(formatted);
       setExpenseScope(item.budgetScope);
-      setTimeout(() => expenseAmountRef.current?.focus(), 60);
+      scrollRef.current?.scrollTo({ y: 0, animated: !reducedMotion });
+      setTimeout(() => expenseAmountRef.current?.focus(), 80);
     }
   }
 
@@ -667,21 +702,44 @@ export function BudgetSetupWizard({
 
   async function saveDraftRecurring(
     kind: RecurringItemKind,
+    options?: { allowEmpty?: boolean; dropPresetOnly?: boolean },
   ): Promise<boolean> {
     if (busyRef.current) return false;
+    const allowEmpty = options?.allowEmpty ?? false;
+    const dropPresetOnly = options?.dropPresetOnly ?? false;
     const editingId = kind === "income" ? editingIncomeId : editingExpenseId;
     const rawName = kind === "income" ? incomeName : expenseName;
     const rawAmount = kind === "income" ? incomeAmount : expenseAmount;
     const scope = kind === "income" ? incomeScope : expenseScope;
+    const presetOnlyRef =
+      kind === "income" ? incomePresetOnlyRef : expensePresetOnlyRef;
+    const nameInputRef = kind === "income" ? incomeNameRef : expenseNameRef;
+    const amountInputRef =
+      kind === "income" ? incomeAmountRef : expenseAmountRef;
     const noun = kind === "income" ? "income" : "bill";
     const cleanName = rawName.trim();
     const cleanAmt = rawAmount.trim();
 
-    if (!cleanName && !cleanAmt) return true;
-    if (!cleanName) {
+    if (dropPresetOnly && !editingId && presetOnlyRef.current && !cleanAmt) {
+      clearRecurringDraft(kind);
+      return true;
+    }
+    if (!cleanName && !cleanAmt) {
+      if (allowEmpty) return true;
       setError(
-        `Enter a name for this monthly ${noun}, or clear the amount to skip.`,
+        `Enter a ${noun} name and monthly amount, then tap Add ${noun}.`,
       );
+      nameInputRef.current?.focus();
+      return false;
+    }
+    if (!cleanName) {
+      setError(`Enter a name for this monthly ${noun}.`);
+      nameInputRef.current?.focus();
+      return false;
+    }
+    if (!cleanAmt) {
+      setError(`Enter a monthly amount for ${cleanName}.`);
+      amountInputRef.current?.focus();
       return false;
     }
     let cents: number;
@@ -691,29 +749,31 @@ export function BudgetSetupWizard({
       setError(
         `Enter a valid monthly amount greater than ${currencySymbol}0.00.`,
       );
+      amountInputRef.current?.focus();
       return false;
     }
     if (cents <= 0) {
       setError(`Monthly amount must be greater than ${currencySymbol}0.00.`);
+      amountInputRef.current?.focus();
       return false;
     }
 
-    if (!editingId) {
-      const duplicate = recurringItems.find(
+    const editingItem = editingId
+      ? recurringItems.find((i) => i.id === editingId) ?? null
+      : null;
+    const safeScope: BudgetScope =
+      editingItem && !canChangeBudgetScope(editingItem, activeMember.id)
+        ? editingItem.budgetScope
+        : scope;
+
+    const hasSameName =
+      !editingId &&
+      recurringItems.some(
         (i) =>
           i.isActive &&
           i.kind === kind &&
-          i.budgetScope === scope &&
-          i.amountCents === cents &&
           i.name.trim().toLowerCase() === cleanName.toLowerCase(),
       );
-      if (duplicate) {
-        setError(
-          `${duplicate.name} (${formatWholeOrExact(cents, currency)}/mo) is already added. Tap it below to edit.`,
-        );
-        return false;
-      }
-    }
 
     setBusySafe(true);
     setError(null);
@@ -722,14 +782,20 @@ export function BudgetSetupWizard({
       await onSaveRecurringItem({
         id: editingId,
         kind,
-        budgetScope: scope,
+        budgetScope: safeScope,
         name: cleanName,
         amountCents: cents,
         isActive: true,
       });
       if (mountedRef.current) {
         clearRecurringDraft(kind);
-        setNotice(editingId ? `Updated ${cleanName}.` : `Saved ${cleanName}.`);
+        setNotice(
+          editingId
+            ? `Updated ${cleanName}.`
+            : hasSameName
+              ? `Saved another ${cleanName}.`
+              : `Saved ${cleanName}.`,
+        );
       }
       void Haptics.notificationAsync(
         Haptics.NotificationFeedbackType.Success,
@@ -841,8 +907,18 @@ export function BudgetSetupWizard({
   }
 
   async function validateAndCommitStep(current: StepIndex): Promise<boolean> {
-    if (current === 0) return saveDraftRecurring("income");
-    if (current === 1) return saveDraftRecurring("expense");
+    if (current === 0) {
+      return saveDraftRecurring("income", {
+        allowEmpty: true,
+        dropPresetOnly: true,
+      });
+    }
+    if (current === 1) {
+      return saveDraftRecurring("expense", {
+        allowEmpty: true,
+        dropPresetOnly: true,
+      });
+    }
     if (current === 2) {
       if (catInput.trim().length > 0) {
         const added = await handleAddCat();
@@ -856,7 +932,7 @@ export function BudgetSetupWizard({
   async function handleStepTabPress(target: StepIndex) {
     if (busyRef.current || target === step) return;
     if (target < step) {
-      jumpToStep(target);
+      jumpToStep(target, { clearEditing: true });
       return;
     }
     const ok = await validateAndCommitStep(step);
@@ -955,121 +1031,569 @@ export function BudgetSetupWizard({
     );
   }
 
+  function renderFeedbackBanner(clearKind?: RecurringItemKind) {
+    const canClearDraft =
+      clearKind !== undefined &&
+      ((clearKind === "income" &&
+        (Boolean(editingIncomeId) ||
+          incomeName.trim().length > 0 ||
+          incomeAmount.trim().length > 0)) ||
+        (clearKind === "expense" &&
+          (Boolean(editingExpenseId) ||
+            expenseName.trim().length > 0 ||
+            expenseAmount.trim().length > 0)));
+    if (error) {
+      return (
+        <View style={styles.errorBox} accessibilityRole="alert">
+          <Ionicons
+            name="alert-circle-outline"
+            size={16}
+            color={COLORS.danger}
+          />
+          <Text style={styles.errorText}>{error}</Text>
+          {canClearDraft && clearKind ? (
+            <Pressable
+              onPress={() => clearRecurringDraft(clearKind)}
+              hitSlop={6}
+              style={({ pressed }) => [
+                styles.bannerActionBtn,
+                pressed && styles.pressed,
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel={`Clear ${clearKind === "income" ? "income" : "bill"} draft`}
+            >
+              <Text style={styles.bannerActionText}>Clear</Text>
+            </Pressable>
+          ) : null}
+        </View>
+      );
+    }
+    if (notice) {
+      return (
+        <View style={styles.noticeBox} accessibilityRole="status">
+          <Ionicons
+            name="checkmark-circle-outline"
+            size={16}
+            color={COLORS.success}
+          />
+          <Text style={styles.noticeText}>{notice}</Text>
+        </View>
+      );
+    }
+    return null;
+  }
+
   function renderRecurringList(
+    kind: RecurringItemKind,
     items: ReadonlyArray<RecurringItem>,
     editingId: string | null,
+    totalCents: number,
   ) {
-    if (items.length === 0) return null;
+    const isIncome = kind === "income";
+    const sectionTitle = isIncome
+      ? `Added income (${items.length})`
+      : `Added bills (${items.length})`;
+    const emptyCopy = isIncome
+      ? "No monthly income added yet — entries you add will appear here."
+      : "No fixed bills added yet — bills you add will appear here.";
+
+    // Number sibling rows only when the exact same name + scope/owner appears more than once.
+    const dupTotals = new Map<string, number>();
+    const dupKeyFor = (item: RecurringItem) =>
+      `${item.budgetScope}:${item.budgetScope === "together" ? "shared" : item.memberId}:${item.name.trim().toLowerCase()}`;
+    for (const item of items) {
+      const k = dupKeyFor(item);
+      dupTotals.set(k, (dupTotals.get(k) ?? 0) + 1);
+    }
+    const dupSeen = new Map<string, number>();
+
     return (
       <View style={styles.section}>
-        <View style={styles.group}>
-          {items.map((item, idx) => {
-            const owner = memberMap.get(item.memberId);
-            const isTogether = item.budgetScope === "together";
-            const editable = canEditRecurringItem(item, activeMember.id);
-            const isEditingRow = editingId === item.id;
-            const accent = isTogether
-              ? TOGETHER_ACCENT
-              : owner
-                ? getMemberSummaryColors(owner)
-                : null;
-            const isLast = idx === items.length - 1;
-            const meta = [
-              isTogether ? "Together" : (owner?.displayName ?? "Personal"),
-              !item.isActive ? "Paused" : null,
-              isEditingRow ? "Editing" : !editable ? "View only" : null,
-            ]
-              .filter(Boolean)
-              .join(" · ");
-
-            return (
-              <View key={item.id}>
-                <View
-                  style={[
-                    styles.listRow,
-                    isEditingRow && styles.listRowEditing,
-                  ]}
-                >
-                  <Pressable
-                    onPress={() => startEditRecurring(item)}
-                    disabled={!editable || busy}
-                    style={({ pressed }) => [
-                      styles.listRowMain,
-                      pressed && editable && styles.rowPressed,
-                    ]}
-                    accessibilityRole={editable ? "button" : "text"}
-                    accessibilityLabel={
-                      editable
-                        ? `Edit ${item.name}, ${formatWholeOrExact(item.amountCents, currency)} per month, ${meta}`
-                        : `${item.name}, ${formatWholeOrExact(item.amountCents, currency)} per month, ${meta}`
-                    }
-                  >
-                    <View
-                      style={[
-                        styles.dot,
-                        { backgroundColor: accent?.color ?? COLORS.inkMuted },
-                      ]}
-                    />
-                    <View style={styles.listMid}>
-                      <Text style={styles.listTitle} numberOfLines={1}>
-                        {item.name}
-                      </Text>
-                      <Text style={styles.listMeta} numberOfLines={1}>
-                        {meta}
-                      </Text>
-                    </View>
-                    <Text
-                      style={[
-                        styles.listAmt,
-                        item.kind === "income" && styles.incomeText,
-                      ]}
-                      numberOfLines={1}
-                    >
-                      {item.kind === "income" ? "+" : "−"}
-                      {formatWholeOrExact(item.amountCents, currency)}
-                    </Text>
-                  </Pressable>
-                  {editable ? (
-                    <Pressable
-                      onPress={() => requestDeleteRecurring(item)}
-                      disabled={busy}
-                      style={({ pressed }) => [
-                        styles.iconDeleteBtn,
-                        pressed && styles.iconBtnPressed,
-                      ]}
-                      accessibilityRole="button"
-                      accessibilityLabel={`Remove ${item.name}`}
-                    >
-                      <Ionicons
-                        name="trash-outline"
-                        size={17}
-                        color={COLORS.inkMuted}
-                      />
-                    </Pressable>
-                  ) : null}
-                </View>
-                {!isLast ? <View style={styles.rowSeparatorDot} /> : null}
-              </View>
-            );
-          })}
+        <View style={styles.listSectionHeader}>
+          <Text style={styles.listSectionTitle}>{sectionTitle}</Text>
+          {totalCents > 0 ? (
+            <Text
+              style={[styles.listSectionTotal, isIncome && styles.incomeText]}
+            >
+              {isIncome ? "+" : "−"}
+              {formatWholeOrExact(totalCents, currency)}/mo
+            </Text>
+          ) : null}
         </View>
-        <Text style={styles.footnote}>Tap any of your entries to edit it.</Text>
+
+        {!isIncome && totalMonthlyIncomeCents > 0 ? (
+          <View style={styles.carryStrip}>
+            <Text style={styles.carryStripLabel}>Left after fixed bills</Text>
+            <Text
+              style={[
+                styles.carryStripVal,
+                leftAfterBillsCents < 0
+                  ? styles.dangerText
+                  : styles.incomeText,
+              ]}
+            >
+              {leftAfterBillsCents < 0 ? "−" : "+"}
+              {formatWholeOrExact(Math.abs(leftAfterBillsCents), currency)}/mo
+            </Text>
+          </View>
+        ) : null}
+
+        {items.length === 0 ? (
+          <View style={styles.emptyListBox}>
+            <Text style={styles.emptyListText}>{emptyCopy}</Text>
+          </View>
+        ) : (
+          <View style={styles.group}>
+            {items.map((item, idx) => {
+              const owner = memberMap.get(item.memberId);
+              const isTogether = item.budgetScope === "together";
+              const editable = canEditRecurringItem(item, activeMember.id);
+              const isEditingRow = editingId === item.id;
+              const accent = isTogether
+                ? TOGETHER_ACCENT
+                : owner
+                  ? getMemberSummaryColors(owner)
+                  : null;
+              const isLast = idx === items.length - 1;
+              const dk = dupKeyFor(item);
+              let repeatLabel: string | null = null;
+              if ((dupTotals.get(dk) ?? 0) > 1) {
+                const nextNum = (dupSeen.get(dk) ?? 0) + 1;
+                dupSeen.set(dk, nextNum);
+                repeatLabel = `#${nextNum}`;
+              }
+              const meta = [
+                isTogether ? "Together" : (owner?.displayName ?? "Personal"),
+                repeatLabel,
+                !item.isActive ? "Paused" : null,
+                isEditingRow ? "Editing" : !editable ? "View only" : null,
+              ]
+                .filter(Boolean)
+                .join(" · ");
+
+              return (
+                <View key={item.id}>
+                  <View
+                    style={[
+                      styles.listRow,
+                      isEditingRow && styles.listRowEditing,
+                    ]}
+                  >
+                    <Pressable
+                      onPress={() => startEditRecurring(item)}
+                      disabled={!editable || busy}
+                      style={({ pressed }) => [
+                        styles.listRowMain,
+                        pressed && editable && styles.rowPressed,
+                      ]}
+                      accessibilityRole={editable ? "button" : "text"}
+                      accessibilityLabel={
+                        editable
+                          ? `Edit ${item.name}, ${formatWholeOrExact(item.amountCents, currency)} per month, ${meta}`
+                          : `${item.name}, ${formatWholeOrExact(item.amountCents, currency)} per month, ${meta}`
+                      }
+                    >
+                      <View
+                        style={[
+                          styles.dot,
+                          { backgroundColor: accent?.color ?? COLORS.inkMuted },
+                        ]}
+                      />
+                      <View style={styles.listMid}>
+                        <Text style={styles.listTitle} numberOfLines={1}>
+                          {item.name}
+                        </Text>
+                        <Text style={styles.listMeta} numberOfLines={1}>
+                          {meta}
+                        </Text>
+                      </View>
+                      <Text
+                        style={[
+                          styles.listAmt,
+                          item.kind === "income" && styles.incomeText,
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {item.kind === "income" ? "+" : "−"}
+                        {formatWholeOrExact(item.amountCents, currency)}
+                      </Text>
+                      {editable ? (
+                        <Ionicons
+                          name="pencil-outline"
+                          size={15}
+                          color={
+                            isEditingRow
+                              ? COLORS.primaryText
+                              : COLORS.inkSubtle
+                          }
+                        />
+                      ) : null}
+                    </Pressable>
+                    {editable ? (
+                      <Pressable
+                        onPress={() => requestDeleteRecurring(item)}
+                        disabled={busy}
+                        style={({ pressed }) => [
+                          styles.iconDeleteBtn,
+                          pressed && styles.iconBtnPressed,
+                        ]}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Remove ${item.name}`}
+                      >
+                        <Ionicons
+                          name="trash-outline"
+                          size={17}
+                          color={COLORS.inkMuted}
+                        />
+                      </Pressable>
+                    ) : null}
+                  </View>
+                  {!isLast ? <View style={styles.rowSeparatorDot} /> : null}
+                </View>
+              );
+            })}
+          </View>
+        )}
       </View>
     );
   }
 
+  function renderRecurringStep(kind: RecurringItemKind) {
+    const isIncome = kind === "income";
+    const items = isIncome ? incomeItems : expenseItems;
+    const totalCents = isIncome
+      ? totalMonthlyIncomeCents
+      : totalMonthlyExpenseCents;
+    const editingId = isIncome ? editingIncomeId : editingExpenseId;
+    const editingItem = editingId
+      ? items.find((i) => i.id === editingId) ?? null
+      : null;
+    const name = isIncome ? incomeName : expenseName;
+    const setName = isIncome ? setIncomeName : setExpenseName;
+    const amount = isIncome ? incomeAmount : expenseAmount;
+    const setAmount = isIncome ? setIncomeAmount : setExpenseAmount;
+    const scope = isIncome ? incomeScope : expenseScope;
+    const setScope = isIncome ? setIncomeScope : setExpenseScope;
+    const presets = isIncome ? INCOME_PRESETS : EXPENSE_PRESETS;
+    const nameRef = isIncome ? incomeNameRef : expenseNameRef;
+    const amountRef = isIncome ? incomeAmountRef : expenseAmountRef;
+    const presetOnlyRef = isIncome ? incomePresetOnlyRef : expensePresetOnlyRef;
+    const accessoryId = isIncome
+      ? INCOME_AMOUNT_ACCESSORY_ID
+      : EXPENSE_AMOUNT_ACCESSORY_ID;
+    const isReady = isIncome ? incomeReady : expenseReady;
+    const noun = isIncome ? "income" : "bill";
+    const scopeLocked = Boolean(
+      editingItem && !canChangeBudgetScope(editingItem, activeMember.id),
+    );
+    const lockedOwnerName = editingItem
+      ? (memberMap.get(editingItem.memberId)?.displayName.trim().split(/\s+/)[0] ??
+        "its creator")
+      : "";
+    const effectiveScope: BudgetScope =
+      scopeLocked && editingItem ? editingItem.budgetScope : scope;
+    const addLabel = editingItem
+      ? "Save changes"
+      : items.length > 0
+        ? `Add another ${noun}`
+        : `Add ${noun}`;
+
+    return (
+      <>
+        <View style={styles.introBlock}>
+          <Text style={styles.heading} numberOfLines={2}>
+            {isIncome
+              ? isRerun
+                ? "Monthly income"
+                : `Welcome, ${firstName}`
+              : "Fixed monthly bills"}
+          </Text>
+          <Text style={styles.sub}>
+            {isIncome
+              ? isRerun
+                ? "Add regular take-home income used for cashflow and your joint yearly goal."
+                : "Takes about a minute — skip anything and tweak it anytime in Settings. Start with your regular monthly take-home pay."
+              : "Add recurring costs one at a time, like rent, internet, phone, or ClassPass. Repeat names are fine — each entry saves separately."}
+          </Text>
+        </View>
+
+        <View style={styles.group}>
+          {editingItem ? (
+            <View style={styles.editBanner}>
+              <Ionicons
+                name="pencil-outline"
+                size={15}
+                color={COLORS.primaryText}
+              />
+              <Text style={styles.editBannerText} numberOfLines={1}>
+                Editing {editingItem.name}
+              </Text>
+            </View>
+          ) : null}
+
+          <View style={styles.stackedField}>
+            <Text style={styles.fieldLabel}>
+              {isIncome ? "Income source" : "Bill name"}
+            </Text>
+            <TextInput
+              ref={nameRef}
+              value={name}
+              onChangeText={(t) => {
+                presetOnlyRef.current = false;
+                setName(t);
+                setError(null);
+              }}
+              placeholder={
+                isIncome
+                  ? "e.g. Salary, Freelance"
+                  : "e.g. Rent, Internet, ClassPass"
+              }
+              placeholderTextColor={COLORS.inkMuted}
+              maxLength={120}
+              clearButtonMode="while-editing"
+              returnKeyType="next"
+              onSubmitEditing={() => amountRef.current?.focus()}
+              style={styles.leftTextInput}
+              accessibilityLabel={
+                isIncome
+                  ? "Monthly income source name"
+                  : "Fixed monthly bill name"
+              }
+            />
+
+            {!editingItem ? (
+              <View style={styles.quickFillWrap}>
+                <Text style={styles.quickFillLabel}>Quick fill</Text>
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  keyboardShouldPersistTaps="handled"
+                  contentContainerStyle={styles.quickFillRow}
+                >
+                  {presets.map((preset) => {
+                    const selected =
+                      name.trim().toLowerCase() === preset.toLowerCase();
+                    return (
+                      <Pressable
+                        key={preset}
+                        onPress={() => {
+                          presetOnlyRef.current = amount.trim().length === 0;
+                          setName(preset);
+                          setError(null);
+                          void Haptics.selectionAsync().catch(() => undefined);
+                          setTimeout(() => amountRef.current?.focus(), 40);
+                        }}
+                        hitSlop={{ top: 3, bottom: 3, left: 2, right: 2 }}
+                        style={({ pressed }) => [
+                          styles.presetChip,
+                          selected && styles.presetChipActive,
+                          pressed && styles.pressed,
+                        ]}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Use ${preset} preset`}
+                      >
+                        <Text
+                          style={[
+                            styles.presetChipText,
+                            selected && styles.presetChipTextActive,
+                          ]}
+                        >
+                          {preset}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
+              </View>
+            ) : null}
+          </View>
+
+          <View style={styles.insetSeparator} />
+
+          <View
+            style={[styles.formRow, stackFormRows && styles.formRowStacked]}
+          >
+            <Text style={styles.fieldLabel}>Monthly amount ({currency})</Text>
+            <View
+              style={[
+                styles.composerMoneyBox,
+                stackFormRows && styles.composerMoneyBoxStacked,
+              ]}
+            >
+              <Text style={styles.moneyPrefix}>{currencySymbol}</Text>
+              <TextInput
+                ref={amountRef}
+                value={amount}
+                onChangeText={(t) => {
+                  presetOnlyRef.current = false;
+                  setAmount(t);
+                  setError(null);
+                }}
+                placeholder="0"
+                placeholderTextColor={COLORS.inkMuted}
+                keyboardType="decimal-pad"
+                returnKeyType="done"
+                inputAccessoryViewID={
+                  Platform.OS === "ios" ? accessoryId : undefined
+                }
+                onSubmitEditing={() => {
+                  if (isReady) void saveDraftRecurring(kind);
+                }}
+                style={[
+                  styles.composerMoneyInput,
+                  stackFormRows && styles.moneyInputStacked,
+                ]}
+                accessibilityLabel={
+                  isIncome
+                    ? `Monthly income amount in ${currency}`
+                    : `Fixed monthly bill amount in ${currency}`
+                }
+              />
+            </View>
+          </View>
+
+          <View style={styles.insetSeparator} />
+
+          <View style={styles.scopeField}>
+            <Text style={styles.fieldLabel}>
+              {isIncome ? "Counts under" : "Who pays"}
+            </Text>
+            {scopeLocked ? (
+              <View style={styles.lockedScopeWrap}>
+                <View style={styles.lockedScopePill}>
+                  <View
+                    style={[
+                      styles.dot,
+                      { backgroundColor: TOGETHER_ACCENT.color },
+                    ]}
+                  />
+                  <Text style={styles.lockedScopeText}>Together</Text>
+                  <Ionicons
+                    name="lock-closed-outline"
+                    size={14}
+                    color={COLORS.inkMuted}
+                  />
+                </View>
+                <Text style={styles.fieldHint}>
+                  Only {lockedOwnerName} can move this shared {noun} back to
+                  Personal.
+                </Text>
+              </View>
+            ) : (
+              <SlidingSegmentedControl
+                options={[
+                  {
+                    key: "personal",
+                    label: firstName,
+                    dotColor: personalColor,
+                  },
+                  {
+                    key: "together",
+                    label: "Together",
+                    dotColor: TOGETHER_ACCENT.color,
+                  },
+                ]}
+                selectedKey={effectiveScope}
+                onSelect={(next) => {
+                  setScope(next as BudgetScope);
+                  setError(null);
+                }}
+              />
+            )}
+          </View>
+
+          <View style={styles.composerFooter}>
+            {editingItem ? (
+              <Pressable
+                onPress={() => clearRecurringDraft(kind)}
+                disabled={busy}
+                style={({ pressed }) => [
+                  styles.composerSecondaryBtn,
+                  pressed && styles.rowPressed,
+                ]}
+                accessibilityRole="button"
+                accessibilityLabel="Cancel edit"
+              >
+                <Text style={styles.composerSecondaryText}>Cancel</Text>
+              </Pressable>
+            ) : null}
+            <Pressable
+              onPress={() => void saveDraftRecurring(kind)}
+              disabled={busy}
+              style={({ pressed }) => [
+                styles.composerSubmitBtn,
+                isReady
+                  ? styles.composerSubmitBtnReady
+                  : styles.composerSubmitBtnIdle,
+                pressed && !busy && styles.pressed,
+                busy && styles.disabled,
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel={
+                editingItem
+                  ? `Save ${noun} changes`
+                  : items.length > 0
+                    ? `Add another monthly ${noun}`
+                    : `Add monthly ${noun}`
+              }
+            >
+              <Ionicons
+                name={editingItem ? "checkmark" : "add"}
+                size={19}
+                color={isReady ? COLORS.white : COLORS.primaryText}
+              />
+              <Text
+                style={[
+                  styles.composerSubmitText,
+                  isReady
+                    ? styles.composerSubmitTextReady
+                    : styles.composerSubmitTextIdle,
+                ]}
+              >
+                {addLabel}
+              </Text>
+            </Pressable>
+          </View>
+        </View>
+
+        {renderFeedbackBanner(kind)}
+
+        <Text style={styles.footnote}>
+          {isIncome
+            ? "Use the monthly equivalent for weekly or fortnightly pay."
+            : "Use the monthly equivalent for weekly/fortnightly bills · assign categories anytime in Settings → Recurring."}
+        </Text>
+
+        {renderRecurringList(kind, items, editingId, totalCents)}
+      </>
+    );
+  }
+
+  const incomeReady =
+    !busy && incomeName.trim().length > 0 && incomeAmount.trim().length > 0;
+  const expenseReady =
+    !busy && expenseName.trim().length > 0 && expenseAmount.trim().length > 0;
+  const hasManualIncomeDraft =
+    Boolean(editingIncomeId) ||
+    incomeAmount.trim().length > 0 ||
+    (!incomePresetOnlyRef.current && incomeName.trim().length > 0);
+  const hasManualExpenseDraft =
+    Boolean(editingExpenseId) ||
+    expenseAmount.trim().length > 0 ||
+    (!expensePresetOnlyRef.current && expenseName.trim().length > 0);
+
+  const footerUsesSecondaryTone =
+    (step === 0 && (hasManualIncomeDraft || incomeItems.length === 0)) ||
+    (step === 1 && (hasManualExpenseDraft || expenseItems.length === 0));
+
   const primaryCtaLabel = (() => {
     if (step === 0) {
-      if (incomeName.trim() || incomeAmount.trim()) {
-        return "Save & continue";
-      }
-      return incomeItems.length === 0 ? "Skip for now" : "Continue";
+      if (incomeReady) return "Save & next: Bills";
+      return incomeItems.length === 0 ? "Skip for now" : "Next: Bills";
     }
     if (step === 1) {
-      if (expenseName.trim() || expenseAmount.trim()) {
-        return "Save & continue";
-      }
-      return expenseItems.length === 0 ? "Skip for now" : "Continue";
+      if (expenseReady) return "Save & next: Budgets";
+      return expenseItems.length === 0 ? "Skip for now" : "Next: Budgets";
     }
     if (step === 2) {
       return hasDirtyBudgets || catInput.trim().length > 0
@@ -1079,10 +1603,6 @@ export function BudgetSetupWizard({
     return isRerun ? "Save & done" : "Finish setup";
   })();
 
-  const incomeCanSubmit =
-    !busy && incomeName.trim().length > 0 && incomeAmount.trim().length > 0;
-  const expenseCanSubmit =
-    !busy && expenseName.trim().length > 0 && expenseAmount.trim().length > 0;
   const catCanAdd =
     !busy &&
     catInput.trim().length > 0 &&
@@ -1173,351 +1693,9 @@ export function BudgetSetupWizard({
           keyboardDismissMode="interactive"
           showsVerticalScrollIndicator={false}
         >
-          {step === 0 ? (
-            <>
-              <View style={styles.introBlock}>
-                <Text style={styles.heading} numberOfLines={2}>
-                  {isRerun ? "Monthly income" : `Welcome, ${firstName}`}
-                </Text>
-                <Text style={styles.sub}>
-                  {isRerun
-                    ? "Update regular take-home income used to calculate cashflow and your joint yearly goal."
-                    : "Takes about a minute — skip anything and tweak it anytime in Settings. Start with your regular monthly take-home pay."}
-                </Text>
-              </View>
+          {step === 0 ? renderRecurringStep("income") : null}
 
-              <View style={styles.presetRow}>
-                {INCOME_PRESETS.map((preset) => {
-                  const selected =
-                    incomeName.trim().toLowerCase() === preset.toLowerCase();
-                  return (
-                    <Pressable
-                      key={preset}
-                      onPress={() => {
-                        setIncomeName(preset);
-                        setError(null);
-                        setTimeout(() => incomeAmountRef.current?.focus(), 40);
-                      }}
-                      hitSlop={4}
-                      style={({ pressed }) => [
-                        styles.presetChip,
-                        selected && styles.presetChipActive,
-                        pressed && styles.pressed,
-                      ]}
-                      accessibilityRole="button"
-                      accessibilityLabel={`Use ${preset} preset`}
-                    >
-                      <Text
-                        style={[
-                          styles.presetChipText,
-                          selected && styles.presetChipTextActive,
-                        ]}
-                      >
-                        {preset}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
-
-              <SlidingSegmentedControl
-                options={[
-                  {
-                    key: "personal",
-                    label: firstName,
-                    dotColor: personalColor,
-                  },
-                  {
-                    key: "together",
-                    label: "Together",
-                    dotColor: TOGETHER_ACCENT.color,
-                  },
-                ]}
-                selectedKey={incomeScope}
-                onSelect={(next) => setIncomeScope(next as BudgetScope)}
-              />
-
-              <View style={styles.group}>
-                <View style={styles.formRow}>
-                  <Text style={styles.formLabel}>Source</Text>
-                  <TextInput
-                    value={incomeName}
-                    onChangeText={(t) => {
-                      setIncomeName(t);
-                      setError(null);
-                    }}
-                    placeholder="Salary"
-                    placeholderTextColor={COLORS.inkMuted}
-                    maxLength={120}
-                    returnKeyType="next"
-                    onSubmitEditing={() => incomeAmountRef.current?.focus()}
-                    style={styles.formInput}
-                    accessibilityLabel="Monthly income source name"
-                  />
-                </View>
-                <View style={styles.insetSeparator} />
-                <View style={styles.formRow}>
-                  <Text style={styles.formLabel}>Monthly ({currency})</Text>
-                  <View style={styles.moneyWrap}>
-                    <Text style={styles.moneyPrefix}>{currencySymbol}</Text>
-                    <TextInput
-                      ref={incomeAmountRef}
-                      value={incomeAmount}
-                      onChangeText={(t) => {
-                        setIncomeAmount(t);
-                        setError(null);
-                      }}
-                      placeholder="0"
-                      placeholderTextColor={COLORS.inkMuted}
-                      keyboardType="decimal-pad"
-                      returnKeyType="done"
-                      onSubmitEditing={() => {
-                        if (incomeCanSubmit) void saveDraftRecurring("income");
-                      }}
-                      style={styles.moneyInput}
-                      accessibilityLabel={`Monthly income amount in ${currency}`}
-                    />
-                  </View>
-                </View>
-                <View style={styles.insetSeparator} />
-                <View style={styles.actionRowWrap}>
-                  {editingIncomeId ? (
-                    <Pressable
-                      onPress={() => clearRecurringDraft("income")}
-                      disabled={busy}
-                      style={({ pressed }) => [
-                        styles.cancelEditBtn,
-                        pressed && styles.rowPressed,
-                      ]}
-                      accessibilityRole="button"
-                    >
-                      <Text style={styles.cancelEditText}>Cancel</Text>
-                    </Pressable>
-                  ) : null}
-                  <Pressable
-                    onPress={() => void saveDraftRecurring("income")}
-                    disabled={!incomeCanSubmit}
-                    style={({ pressed }) => [
-                      styles.addRowBtn,
-                      pressed && incomeCanSubmit && styles.rowPressed,
-                    ]}
-                    accessibilityRole="button"
-                    accessibilityLabel={
-                      editingIncomeId
-                        ? "Save income changes"
-                        : "Add monthly income"
-                    }
-                  >
-                    <Ionicons
-                      name={editingIncomeId ? "checkmark" : "add"}
-                      size={20}
-                      color={COLORS.primaryText}
-                      style={!incomeCanSubmit ? styles.disabled : undefined}
-                    />
-                    <Text
-                      style={[
-                        styles.addRowText,
-                        !incomeCanSubmit && styles.disabled,
-                      ]}
-                    >
-                      {editingIncomeId ? "Save change" : "Add income"}
-                    </Text>
-                  </Pressable>
-                </View>
-              </View>
-
-              {totalMonthlyIncomeCents > 0 ? (
-                <View style={styles.summaryStrip}>
-                  <Text style={styles.summaryStripLabel}>
-                    Household monthly income
-                  </Text>
-                  <Text style={[styles.summaryStripVal, styles.incomeText]}>
-                    +{formatWholeOrExact(totalMonthlyIncomeCents, currency)}/mo
-                  </Text>
-                </View>
-              ) : null}
-
-              {renderRecurringList(incomeItems, editingIncomeId)}
-            </>
-          ) : null}
-
-          {step === 1 ? (
-            <>
-              <View style={styles.introBlock}>
-                <Text style={styles.heading}>Fixed monthly bills</Text>
-                <Text style={styles.sub}>
-                  Add regular bills like rent, internet, phone, or
-                  subscriptions. Mark shared costs as Together so both of you
-                  see them.
-                </Text>
-              </View>
-
-              <View style={styles.presetRow}>
-                {EXPENSE_PRESETS.map((preset) => {
-                  const selected =
-                    expenseName.trim().toLowerCase() === preset.toLowerCase();
-                  return (
-                    <Pressable
-                      key={preset}
-                      onPress={() => {
-                        setExpenseName(preset);
-                        setError(null);
-                        setTimeout(() => expenseAmountRef.current?.focus(), 40);
-                      }}
-                      hitSlop={4}
-                      style={({ pressed }) => [
-                        styles.presetChip,
-                        selected && styles.presetChipActive,
-                        pressed && styles.pressed,
-                      ]}
-                      accessibilityRole="button"
-                      accessibilityLabel={`Use ${preset} preset`}
-                    >
-                      <Text
-                        style={[
-                          styles.presetChipText,
-                          selected && styles.presetChipTextActive,
-                        ]}
-                      >
-                        {preset}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
-
-              <SlidingSegmentedControl
-                options={[
-                  {
-                    key: "together",
-                    label: "Together",
-                    dotColor: TOGETHER_ACCENT.color,
-                  },
-                  {
-                    key: "personal",
-                    label: firstName,
-                    dotColor: personalColor,
-                  },
-                ]}
-                selectedKey={expenseScope}
-                onSelect={(next) => setExpenseScope(next as BudgetScope)}
-              />
-
-              <View style={styles.group}>
-                <View style={styles.formRow}>
-                  <Text style={styles.formLabel}>Bill</Text>
-                  <TextInput
-                    value={expenseName}
-                    onChangeText={(t) => {
-                      setExpenseName(t);
-                      setError(null);
-                    }}
-                    placeholder="Rent, Internet"
-                    placeholderTextColor={COLORS.inkMuted}
-                    maxLength={120}
-                    returnKeyType="next"
-                    onSubmitEditing={() => expenseAmountRef.current?.focus()}
-                    style={styles.formInput}
-                    accessibilityLabel="Fixed monthly bill name"
-                  />
-                </View>
-                <View style={styles.insetSeparator} />
-                <View style={styles.formRow}>
-                  <Text style={styles.formLabel}>Monthly ({currency})</Text>
-                  <View style={styles.moneyWrap}>
-                    <Text style={styles.moneyPrefix}>{currencySymbol}</Text>
-                    <TextInput
-                      ref={expenseAmountRef}
-                      value={expenseAmount}
-                      onChangeText={(t) => {
-                        setExpenseAmount(t);
-                        setError(null);
-                      }}
-                      placeholder="0"
-                      placeholderTextColor={COLORS.inkMuted}
-                      keyboardType="decimal-pad"
-                      returnKeyType="done"
-                      onSubmitEditing={() => {
-                        if (expenseCanSubmit) {
-                          void saveDraftRecurring("expense");
-                        }
-                      }}
-                      style={styles.moneyInput}
-                      accessibilityLabel={`Fixed monthly bill amount in ${currency}`}
-                    />
-                  </View>
-                </View>
-                <View style={styles.insetSeparator} />
-                <View style={styles.actionRowWrap}>
-                  {editingExpenseId ? (
-                    <Pressable
-                      onPress={() => clearRecurringDraft("expense")}
-                      disabled={busy}
-                      style={({ pressed }) => [
-                        styles.cancelEditBtn,
-                        pressed && styles.rowPressed,
-                      ]}
-                      accessibilityRole="button"
-                    >
-                      <Text style={styles.cancelEditText}>Cancel</Text>
-                    </Pressable>
-                  ) : null}
-                  <Pressable
-                    onPress={() => void saveDraftRecurring("expense")}
-                    disabled={!expenseCanSubmit}
-                    style={({ pressed }) => [
-                      styles.addRowBtn,
-                      pressed && expenseCanSubmit && styles.rowPressed,
-                    ]}
-                    accessibilityRole="button"
-                    accessibilityLabel={
-                      editingExpenseId ? "Save bill changes" : "Add monthly bill"
-                    }
-                  >
-                    <Ionicons
-                      name={editingExpenseId ? "checkmark" : "add"}
-                      size={20}
-                      color={COLORS.primaryText}
-                      style={!expenseCanSubmit ? styles.disabled : undefined}
-                    />
-                    <Text
-                      style={[
-                        styles.addRowText,
-                        !expenseCanSubmit && styles.disabled,
-                      ]}
-                    >
-                      {editingExpenseId ? "Save change" : "Add bill"}
-                    </Text>
-                  </Pressable>
-                </View>
-              </View>
-
-              {totalMonthlyIncomeCents > 0 || totalMonthlyExpenseCents > 0 ? (
-                <View style={styles.summaryStrip}>
-                  <Text style={styles.summaryStripLabel}>
-                    {totalMonthlyIncomeCents > 0
-                      ? "Left after fixed bills"
-                      : "Total fixed bills"}
-                  </Text>
-                  <Text
-                    style={[
-                      styles.summaryStripVal,
-                      totalMonthlyIncomeCents > 0 &&
-                        (leftAfterBillsCents < 0
-                          ? styles.dangerText
-                          : styles.incomeText),
-                    ]}
-                  >
-                    {totalMonthlyIncomeCents > 0
-                      ? `${leftAfterBillsCents < 0 ? "−" : "+"}${formatWholeOrExact(Math.abs(leftAfterBillsCents), currency)}/mo`
-                      : `−${formatWholeOrExact(totalMonthlyExpenseCents, currency)}/mo`}
-                  </Text>
-                </View>
-              ) : null}
-
-              {renderRecurringList(expenseItems, editingExpenseId)}
-            </>
-          ) : null}
+          {step === 1 ? renderRecurringStep("expense") : null}
 
           {step === 2 ? (
             <>
@@ -1909,6 +2087,7 @@ export function BudgetSetupWizard({
                         hitSlop={4}
                         style={({ pressed }) => [
                           styles.presetChip,
+                          styles.goalPresetChip,
                           active && styles.presetChipActive,
                           pressed && styles.pressed,
                         ]}
@@ -1930,7 +2109,12 @@ export function BudgetSetupWizard({
               ) : null}
 
               <View style={styles.group}>
-                <View style={styles.formRow}>
+                <View
+                  style={[
+                    styles.formRow,
+                    stackFormRows && styles.formRowStacked,
+                  ]}
+                >
                   <Text style={styles.formLabel}>Name</Text>
                   <TextInput
                     value={goalName}
@@ -1943,14 +2127,27 @@ export function BudgetSetupWizard({
                     maxLength={60}
                     returnKeyType="next"
                     onSubmitEditing={() => goalTargetRef.current?.focus()}
-                    style={styles.formInput}
+                    style={[
+                      styles.formInput,
+                      stackFormRows && styles.moneyInputStacked,
+                    ]}
                     accessibilityLabel="Joint yearly savings goal name"
                   />
                 </View>
                 <View style={styles.insetSeparator} />
-                <View style={styles.formRow}>
+                <View
+                  style={[
+                    styles.formRow,
+                    stackFormRows && styles.formRowStacked,
+                  ]}
+                >
                   <Text style={styles.formLabel}>Target ({currency})</Text>
-                  <View style={styles.moneyWrap}>
+                  <View
+                    style={[
+                      styles.moneyWrap,
+                      stackFormRows && styles.moneyWrapStacked,
+                    ]}
+                  >
                     <Text style={styles.moneyPrefix}>{currencySymbol}</Text>
                     <TextInput
                       ref={goalTargetRef}
@@ -1962,7 +2159,15 @@ export function BudgetSetupWizard({
                       placeholder="12000"
                       placeholderTextColor={COLORS.inkMuted}
                       keyboardType="decimal-pad"
-                      style={styles.moneyInput}
+                      inputAccessoryViewID={
+                        Platform.OS === "ios"
+                          ? GOAL_AMOUNT_ACCESSORY_ID
+                          : undefined
+                      }
+                      style={[
+                        styles.moneyInput,
+                        stackFormRows && styles.moneyInputStacked,
+                      ]}
                       accessibilityLabel={`Joint yearly savings target in ${currency}`}
                     />
                   </View>
@@ -1999,6 +2204,11 @@ export function BudgetSetupWizard({
                           placeholder="0"
                           placeholderTextColor={COLORS.inkMuted}
                           keyboardType="decimal-pad"
+                          inputAccessoryViewID={
+                            Platform.OS === "ios"
+                              ? GOAL_AMOUNT_ACCESSORY_ID
+                              : undefined
+                          }
                           style={styles.moneyInput}
                           accessibilityLabel={`Amount saved so far in ${currentYear} in ${currency}`}
                         />
@@ -2023,32 +2233,16 @@ export function BudgetSetupWizard({
             </>
           ) : null}
 
-          {error ? (
-            <View style={styles.errorBox} accessibilityRole="alert">
-              <Ionicons
-                name="alert-circle-outline"
-                size={16}
-                color={COLORS.danger}
-              />
-              <Text style={styles.errorText}>{error}</Text>
-            </View>
-          ) : notice ? (
-            <View style={styles.noticeBox} accessibilityRole="status">
-              <Ionicons
-                name="checkmark-circle-outline"
-                size={16}
-                color={COLORS.success}
-              />
-              <Text style={styles.noticeText}>{notice}</Text>
-            </View>
-          ) : null}
+          {step >= 2 ? renderFeedbackBanner() : null}
         </ScrollView>
 
         <View style={styles.footer}>
           <View style={styles.footerInner}>
             {step > 0 ? (
               <Pressable
-                onPress={() => jumpToStep((step - 1) as StepIndex)}
+                onPress={() =>
+                  jumpToStep((step - 1) as StepIndex, { clearEditing: true })
+                }
                 disabled={busy}
                 style={({ pressed }) => [
                   styles.backBtn,
@@ -2065,20 +2259,119 @@ export function BudgetSetupWizard({
               disabled={busy}
               style={({ pressed }) => [
                 styles.primaryBtn,
-                pressed && styles.pressed,
+                footerUsesSecondaryTone && styles.footerNavBtn,
+                pressed &&
+                  (footerUsesSecondaryTone
+                    ? styles.rowPressed
+                    : styles.pressed),
                 busy && styles.disabled,
               ]}
               accessibilityRole="button"
               accessibilityLabel={primaryCtaLabel}
             >
               {busy ? (
-                <ActivityIndicator size="small" color={COLORS.white} />
+                <ActivityIndicator
+                  size="small"
+                  color={
+                    footerUsesSecondaryTone ? COLORS.primaryText : COLORS.white
+                  }
+                />
               ) : (
-                <Text style={styles.primaryBtnText}>{primaryCtaLabel}</Text>
+                <View style={styles.footerCtaRow}>
+                  <Text
+                    style={[
+                      styles.primaryBtnText,
+                      footerUsesSecondaryTone && styles.footerNavBtnText,
+                    ]}
+                  >
+                    {primaryCtaLabel}
+                  </Text>
+                  {footerUsesSecondaryTone ? (
+                    <Ionicons
+                      name="chevron-forward"
+                      size={16}
+                      color={COLORS.primaryText}
+                    />
+                  ) : null}
+                </View>
               )}
             </Pressable>
           </View>
         </View>
+
+        {Platform.OS === "ios" ? (
+          <>
+            <InputAccessoryView nativeID={INCOME_AMOUNT_ACCESSORY_ID}>
+              <View style={styles.kbBar}>
+                <Pressable
+                  onPress={() => Keyboard.dismiss()}
+                  style={styles.kbBtn}
+                  accessibilityRole="button"
+                  accessibilityLabel="Dismiss keyboard"
+                >
+                  <Text style={styles.kbDismissText}>Done</Text>
+                </Pressable>
+                {incomeReady ? (
+                  <Pressable
+                    onPress={() => void saveDraftRecurring("income")}
+                    style={styles.kbBtn}
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      editingIncomeId
+                        ? "Save income changes"
+                        : "Add monthly income"
+                    }
+                  >
+                    <Text style={styles.kbActionText}>
+                      {editingIncomeId ? "Save changes" : "Add income"}
+                    </Text>
+                  </Pressable>
+                ) : null}
+              </View>
+            </InputAccessoryView>
+            <InputAccessoryView nativeID={EXPENSE_AMOUNT_ACCESSORY_ID}>
+              <View style={styles.kbBar}>
+                <Pressable
+                  onPress={() => Keyboard.dismiss()}
+                  style={styles.kbBtn}
+                  accessibilityRole="button"
+                  accessibilityLabel="Dismiss keyboard"
+                >
+                  <Text style={styles.kbDismissText}>Done</Text>
+                </Pressable>
+                {expenseReady ? (
+                  <Pressable
+                    onPress={() => void saveDraftRecurring("expense")}
+                    style={styles.kbBtn}
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      editingExpenseId
+                        ? "Save bill changes"
+                        : "Add monthly bill"
+                    }
+                  >
+                    <Text style={styles.kbActionText}>
+                      {editingExpenseId ? "Save changes" : "Add bill"}
+                    </Text>
+                  </Pressable>
+                ) : null}
+              </View>
+            </InputAccessoryView>
+            <InputAccessoryView nativeID={GOAL_AMOUNT_ACCESSORY_ID}>
+              <View style={styles.kbBar}>
+                <View />
+                <Pressable
+                  onPress={() => Keyboard.dismiss()}
+                  style={styles.kbBtn}
+                  accessibilityRole="button"
+                  accessibilityLabel="Dismiss keyboard"
+                >
+                  <Text style={styles.kbActionText}>Done</Text>
+                </Pressable>
+              </View>
+            </InputAccessoryView>
+          </>
+        ) : null}
       </KeyboardAvoidingView>
     </SafeAreaView>
   );
@@ -2184,15 +2477,33 @@ const styles = StyleSheet.create({
   presetRow: {
     flexDirection: "row",
     flexWrap: "wrap",
+    gap: 10,
+  },
+  quickFillWrap: {
+    gap: 6,
+    marginTop: 2,
+  },
+  quickFillLabel: {
+    fontSize: 12.5,
+    fontWeight: "500",
+    color: COLORS.inkMuted,
+  },
+  quickFillRow: {
+    flexDirection: "row",
+    alignItems: "center",
     gap: SPACING.sm,
+    paddingRight: SPACING.md,
   },
   presetChip: {
-    minHeight: 36,
+    minHeight: 38,
     paddingHorizontal: 13,
     paddingVertical: 8,
     borderRadius: RADIUS.pill,
-    backgroundColor: COLORS.surface,
+    backgroundColor: COLORS.surfaceMuted,
     justifyContent: "center",
+  },
+  goalPresetChip: {
+    backgroundColor: COLORS.surface,
   },
   presetChipActive: {
     backgroundColor: COLORS.primarySoft,
@@ -2207,13 +2518,153 @@ const styles = StyleSheet.create({
     color: COLORS.primaryText,
     fontWeight: "600",
   },
+  editBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: SPACING.sm,
+    backgroundColor: COLORS.primarySoft,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: COLORS.primaryBorder,
+    paddingHorizontal: SPACING.lg,
+    minHeight: 40,
+  },
+  editBannerText: {
+    flex: 1,
+    minWidth: 0,
+    fontSize: 13.5,
+    fontWeight: "600",
+    color: COLORS.primaryText,
+  },
+  stackedField: {
+    paddingHorizontal: SPACING.lg,
+    paddingTop: SPACING.md,
+    paddingBottom: 10,
+    gap: 2,
+  },
+  composerMoneyBox: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: COLORS.surfaceMuted,
+    borderRadius: RADIUS.sm,
+    paddingHorizontal: 10,
+    width: 124,
+    minHeight: 40,
+    marginVertical: 6,
+  },
+  composerMoneyBoxStacked: {
+    width: "100%",
+  },
+  composerMoneyInput: {
+    flex: 1,
+    minWidth: 0,
+    minHeight: 40,
+    fontSize: 16,
+    fontWeight: "500",
+    color: COLORS.ink,
+    textAlign: "right",
+    fontVariant: ["tabular-nums"],
+  },
+  fieldLabel: {
+    fontSize: 14,
+    fontWeight: "500",
+    color: COLORS.inkSecondary,
+  },
+  fieldHint: {
+    fontSize: 12.5,
+    lineHeight: 17,
+    color: COLORS.inkMuted,
+  },
+  leftTextInput: {
+    minHeight: 44,
+    fontSize: 16,
+    color: COLORS.ink,
+    textAlign: "left",
+    paddingVertical: 6,
+  },
+  scopeField: {
+    paddingHorizontal: SPACING.lg,
+    paddingTop: 10,
+    paddingBottom: 10,
+    gap: 6,
+  },
+  lockedScopeWrap: {
+    gap: 6,
+  },
+  lockedScopePill: {
+    flexDirection: "row",
+    alignItems: "center",
+    alignSelf: "flex-start",
+    gap: SPACING.sm,
+    backgroundColor: COLORS.surfaceMuted,
+    borderRadius: RADIUS.md,
+    paddingHorizontal: SPACING.md,
+    minHeight: 38,
+  },
+  lockedScopeText: {
+    fontSize: 14.5,
+    fontWeight: "500",
+    color: COLORS.inkSecondary,
+  },
+  composerFooter: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: SPACING.sm,
+    paddingHorizontal: SPACING.lg,
+    paddingTop: 4,
+    paddingBottom: SPACING.md,
+  },
+  composerSecondaryBtn: {
+    minHeight: 46,
+    paddingHorizontal: SPACING.lg,
+    borderRadius: RADIUS.md,
+    backgroundColor: COLORS.surfaceSubtle,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  composerSecondaryText: {
+    fontSize: 15.5,
+    fontWeight: "500",
+    color: COLORS.inkSecondary,
+  },
+  composerSubmitBtn: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    minHeight: 46,
+    paddingHorizontal: SPACING.lg,
+    borderRadius: RADIUS.md,
+  },
+  composerSubmitBtnReady: {
+    backgroundColor: COLORS.primary,
+  },
+  composerSubmitBtnIdle: {
+    backgroundColor: COLORS.primarySoft,
+  },
+  composerSubmitText: {
+    fontSize: 15.5,
+    fontWeight: "600",
+  },
+  composerSubmitTextReady: {
+    color: COLORS.white,
+  },
+  composerSubmitTextIdle: {
+    color: COLORS.primaryText,
+  },
   formRow: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
     gap: SPACING.md,
     paddingHorizontal: SPACING.lg,
-    minHeight: 50,
+    minHeight: 52,
+  },
+  formRowStacked: {
+    flexDirection: "column",
+    alignItems: "stretch",
+    paddingVertical: SPACING.sm,
+    gap: 2,
   },
   formLabel: {
     fontSize: 16,
@@ -2232,6 +2683,9 @@ const styles = StyleSheet.create({
     justifyContent: "flex-end",
     minWidth: 96,
   },
+  moneyWrapStacked: {
+    justifyContent: "flex-start",
+  },
   moneyPrefix: {
     fontSize: 16,
     color: COLORS.inkMuted,
@@ -2246,6 +2700,11 @@ const styles = StyleSheet.create({
     textAlign: "right",
     fontVariant: ["tabular-nums"],
   },
+  moneyInputStacked: {
+    flex: 1,
+    maxWidth: undefined,
+    textAlign: "left",
+  },
   moneyInputDirty: {
     color: COLORS.primaryText,
     fontWeight: "600",
@@ -2254,33 +2713,55 @@ const styles = StyleSheet.create({
     color: COLORS.danger,
     fontWeight: "600",
   },
-  actionRowWrap: {
+  listSectionHeader: {
     flexDirection: "row",
     alignItems: "center",
-  },
-  cancelEditBtn: {
-    minHeight: 50,
-    paddingHorizontal: SPACING.lg,
-    justifyContent: "center",
-    borderRightWidth: StyleSheet.hairlineWidth,
-    borderRightColor: COLORS.divider,
-  },
-  cancelEditText: {
-    fontSize: 16,
-    color: COLORS.inkMuted,
-  },
-  addRowBtn: {
-    flex: 1,
-    flexDirection: "row",
-    alignItems: "center",
+    justifyContent: "space-between",
     gap: SPACING.sm,
     paddingHorizontal: SPACING.lg,
-    minHeight: 50,
+    marginTop: SPACING.xs,
   },
-  addRowText: {
-    fontSize: 16,
-    fontWeight: "500",
-    color: COLORS.primaryText,
+  listSectionTitle: {
+    fontSize: 14,
+    fontWeight: "600",
+    color: COLORS.inkSecondary,
+  },
+  listSectionTotal: {
+    fontSize: 14,
+    fontWeight: "600",
+    color: COLORS.ink,
+    fontVariant: ["tabular-nums"],
+  },
+  carryStrip: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: SPACING.sm,
+    paddingHorizontal: SPACING.lg,
+    marginTop: -2,
+  },
+  carryStripLabel: {
+    fontSize: 13.5,
+    color: COLORS.inkMuted,
+  },
+  carryStripVal: {
+    fontSize: 13.5,
+    fontWeight: "600",
+    color: COLORS.ink,
+    fontVariant: ["tabular-nums"],
+  },
+  emptyListBox: {
+    backgroundColor: COLORS.surfaceTinted,
+    borderRadius: RADIUS.lg,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: COLORS.border,
+    paddingHorizontal: SPACING.lg,
+    paddingVertical: SPACING.lg,
+  },
+  emptyListText: {
+    fontSize: 14,
+    lineHeight: 20,
+    color: COLORS.inkMuted,
   },
   summaryStrip: {
     flexDirection: "row",
@@ -2449,7 +2930,7 @@ const styles = StyleSheet.create({
   catChipBox: {
     flexDirection: "row",
     flexWrap: "wrap",
-    gap: SPACING.sm,
+    gap: 10,
     padding: SPACING.lg,
   },
   catPill: {
@@ -2564,6 +3045,16 @@ const styles = StyleSheet.create({
     color: COLORS.danger,
     lineHeight: 18,
   },
+  bannerActionBtn: {
+    minHeight: 32,
+    paddingHorizontal: SPACING.sm,
+    justifyContent: "center",
+  },
+  bannerActionText: {
+    fontSize: 13.5,
+    fontWeight: "600",
+    color: COLORS.danger,
+  },
   noticeBox: {
     flexDirection: "row",
     alignItems: "center",
@@ -2620,6 +3111,44 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: "600",
     color: COLORS.white,
+  },
+  footerNavBtn: {
+    backgroundColor: COLORS.surface,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: COLORS.border,
+  },
+  footerNavBtnText: {
+    color: COLORS.primaryText,
+  },
+  footerCtaRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 4,
+  },
+  kbBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    backgroundColor: COLORS.surfaceMuted,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: COLORS.separator,
+    paddingHorizontal: SPACING.md,
+    minHeight: 44,
+  },
+  kbBtn: {
+    minHeight: 44,
+    paddingHorizontal: SPACING.sm,
+    justifyContent: "center",
+  },
+  kbDismissText: {
+    fontSize: 16,
+    color: COLORS.inkSecondary,
+  },
+  kbActionText: {
+    fontSize: 16,
+    fontWeight: "600",
+    color: COLORS.primaryText,
   },
   rowPressed: {
     backgroundColor: COLORS.surfaceMuted,
