@@ -31,9 +31,7 @@ import {
 } from "../../lib/appUpdate";
 import { formatShortSha } from "../../lib/otaUpdate";
 import { getCategoryVisual } from "../../lib/categories";
-import { getCurrentMonthKey } from "../../lib/id";
 import { MIN_GOAL_CENTS } from "../../lib/savingsGoal";
-import { getMemberMonthTabLabel } from "../../lib/transactions";
 import {
   SHORTCUT_JSON_TEMPLATE,
   formatLastTapDate,
@@ -78,9 +76,6 @@ export default function SettingsScreen() {
     queuedMutations,
     syncingQueue,
     flushOfflineQueue,
-    pullingSheets,
-    lastSheetPull,
-    pullFromSheets,
     setCategoryBudget,
     savingsGoal,
     updateSavingsGoal,
@@ -319,20 +314,6 @@ export default function SettingsScreen() {
     }
   }
   const [signingOut, setSigningOut] = useState(false);
-  const [pullError, setPullError] = useState<string | null>(null);
-
-  async function handlePullSheets() {
-    setPullError(null);
-    try {
-      await pullFromSheets();
-    } catch (err) {
-      setPullError(
-        err instanceof Error
-          ? err.message
-          : "Could not pull historical rows from Google Sheets.",
-      );
-    }
-  }
 
   async function executeSignOut() {
     setSigningOut(true);
@@ -396,12 +377,6 @@ export default function SettingsScreen() {
     ]);
   }
 
-  const cfg = household.sheetConfig;
-  const activeTabLabel = getMemberMonthTabLabel(
-    cfg,
-    getCurrentMonthKey(),
-    activeMember?.sheetCode,
-  );
   const installedLabel = runningOta
     ? `v${runningOta.version} · OTA #${formatShortSha(runningOta.sha)}`
     : formatVersionLabel(
@@ -468,8 +443,8 @@ export default function SettingsScreen() {
                   <View style={styles.accountMeta}>
                     <Text style={styles.memberName}>
                       {activeMember.displayName}
-                      {activeMember.sheetCode
-                        ? ` (${activeMember.sheetCode})`
+                      {activeMember.memberCode
+                        ? ` (${activeMember.memberCode})`
                         : ""}
                     </Text>
                     {authUser?.email ? (
@@ -538,7 +513,7 @@ export default function SettingsScreen() {
                       </View>
                       <Text style={styles.memberName}>
                         {m.displayName}
-                        {m.sheetCode ? ` (${m.sheetCode})` : ""}
+                        {m.memberCode ? ` (${m.memberCode})` : ""}
                       </Text>
                     </View>
                     {selected ? (
@@ -850,92 +825,6 @@ export default function SettingsScreen() {
 
         <View style={styles.card}>
           <View style={styles.updateHeaderRow}>
-            <Text style={styles.cardTitle}>Google Sheets History</Text>
-            {lastSheetPull ? (
-              <Text style={styles.authPill}>
-                {lastSheetPull.summary.months.length} month
-                {lastSheetPull.summary.months.length === 1 ? "" : "s"}
-              </Text>
-            ) : null}
-          </View>
-          <Text style={styles.cardSub}>
-            Pulls past rows from every monthly member tab (
-            <Text style={styles.codeInline}>J:M</Text>). Any edits you make to
-            your own historical rows sync back in place without duplicating
-            rows or touching workbook formulas.
-          </Text>
-
-          <Pressable
-            onPress={() => void handlePullSheets()}
-            disabled={pullingSheets}
-            style={[
-              styles.actionBtn,
-              pullingSheets && styles.actionBtnDisabled,
-            ]}
-            accessibilityRole="button"
-            accessibilityLabel="Pull historical months from Google Sheets"
-          >
-            {pullingSheets ? (
-              <View style={styles.btnInner}>
-                <ActivityIndicator size="small" color={COLORS.white} />
-                <Text style={styles.actionBtnText}>
-                  Pulling from Google Sheets…
-                </Text>
-              </View>
-            ) : (
-              <View style={styles.btnInner}>
-                <Ionicons
-                  name="sync-outline"
-                  size={18}
-                  color={COLORS.white}
-                />
-                <Text style={styles.actionBtnText}>
-                  Pull History from Google Sheets
-                </Text>
-              </View>
-            )}
-          </Pressable>
-
-          {lastSheetPull ? (
-            <View style={styles.okBox}>
-              <Ionicons
-                name="checkmark-circle-outline"
-                size={16}
-                color={COLORS.success}
-              />
-              <Text style={styles.okText}>
-                {`Checked ${lastSheetPull.summary.tabsScanned} tab(s) · ${lastSheetPull.summary.activeImported} sheet row(s) active (+${lastSheetPull.summary.inserted + lastSheetPull.summary.restored} added, −${lastSheetPull.summary.removed} removed, ${lastSheetPull.summary.skippedAppTagged} app-synced skipped).`}
-              </Text>
-            </View>
-          ) : null}
-
-          {lastSheetPull && lastSheetPull.summary.warnings.length > 0 ? (
-            <View style={styles.infoBox}>
-              <Ionicons
-                name="information-circle-outline"
-                size={16}
-                color={COLORS.info}
-              />
-              <Text style={styles.infoText}>
-                {lastSheetPull.summary.warnings.join(" ")}
-              </Text>
-            </View>
-          ) : null}
-
-          {pullError ? (
-            <View style={styles.warnBox}>
-              <Ionicons
-                name="alert-circle-outline"
-                size={16}
-                color={COLORS.warning}
-              />
-              <Text style={styles.warnText}>{pullError}</Text>
-            </View>
-          ) : null}
-        </View>
-
-        <View style={styles.card}>
-          <View style={styles.updateHeaderRow}>
             <Text style={styles.cardTitle}>App Updates (Auto OTA)</Text>
             <Text
               style={
@@ -1089,64 +978,6 @@ export default function SettingsScreen() {
             Full .ipa reinstalls via FlareStore, SideStore, or AltStore are only
             needed when native iOS packages change.
           </Text>
-        </View>
-
-        <View style={styles.card}>
-          <Text style={styles.cardTitle}>Google Sheet Target</Text>
-          <Text style={styles.kv}>
-            Routing:{" "}
-            {cfg.tabRoutingMode === "monthly_member"
-              ? "Monthly per-member tab ({Mmm}{YY} {code}, space-tolerant)"
-              : `Fixed tab · ${cfg.tabName} (gid ${cfg.sheetGid})`}
-          </Text>
-          {activeMember ? (
-            <Text style={styles.kv}>
-              Your current tab: {activeMember.displayName} → {activeTabLabel}
-            </Text>
-          ) : null}
-          <Text style={styles.kv} numberOfLines={1}>
-            ID: {cfg.spreadsheetId}
-          </Text>
-          <Text style={styles.kv}>
-            Columns: {cfg.columns.date}=DATE · {cfg.columns.transaction}
-            =TRANSACTION · {cfg.columns.type}=CATEGORY · {cfg.columns.amount}
-            =ACTUAL
-          </Text>
-          <Text style={styles.kv}>
-            Bounds: &ldquo;{cfg.headerMarker}&rdquo; → &ldquo;{cfg.footerMarker}
-            &rdquo; ·{" "}
-            {cfg.autoInsertAboveTotal ? "auto-insert above Total" : "fixed rows"}
-          </Text>
-          <Text style={styles.kv}>
-            Tracking: {cfg.trackingMode} · Delete: {cfg.deleteMode}
-          </Text>
-
-          {!cfg.verifiedLayout ? (
-            <View style={styles.warnBox}>
-              <Ionicons
-                name="shield-checkmark-outline"
-                size={16}
-                color={COLORS.warning}
-              />
-              <Text style={styles.warnText}>
-                Sync safety gate active: confirm exact column letters on tab
-                &ldquo;{cfg.tabName}&rdquo; and set verifiedLayout=true in
-                households.sheet_config before running live sync.
-              </Text>
-            </View>
-          ) : (
-            <View style={styles.okBox}>
-              <Ionicons
-                name="checkmark-circle-outline"
-                size={16}
-                color={COLORS.success}
-              />
-              <Text style={styles.okText}>
-                Verified workbook layout active (header marker &ldquo;
-                {cfg.headerMarker}&rdquo; required before every write).
-              </Text>
-            </View>
-          )}
         </View>
 
         <View style={styles.card}>

@@ -185,7 +185,6 @@ describe("OfflineMutationQueue (AC-008)", () => {
       [
         {
           id: "tx-1",
-          sheetSeq: 1,
           householdId: "h1",
           memberId: "m1",
           source: "apple_pay_shortcut",
@@ -198,14 +197,11 @@ describe("OfflineMutationQueue (AC-008)", () => {
           amountCents: 500,
           cardLabel: "Visa",
           version: 1,
-          syncStatus: "not_synced",
-          syncError: null,
           createdAt: "2026-12-08T00:00:00Z",
           updatedAt: "2026-12-08T00:00:00Z",
         },
         {
           id: "tx-2",
-          sheetSeq: 2,
           householdId: "h1",
           memberId: "m1",
           source: "apple_pay_shortcut",
@@ -218,8 +214,6 @@ describe("OfflineMutationQueue (AC-008)", () => {
           amountCents: 100,
           cardLabel: "Visa",
           version: 1,
-          syncStatus: "not_synced",
-          syncError: null,
           createdAt: "2026-12-08T00:00:00Z",
           updatedAt: "2026-12-08T00:00:00Z",
         },
@@ -300,7 +294,6 @@ describe("OfflineMutationQueue (AC-008)", () => {
     expect(overlaid[0]).toMatchObject({
       id: "offline:k0",
       description: "Offline Lunch",
-      syncStatus: "pending",
     });
     expect(overlaid[1]).toMatchObject({
       id: "tx-1",
@@ -308,7 +301,6 @@ describe("OfflineMutationQueue (AC-008)", () => {
       description: "Morning Coffee + Pastry",
       amountCents: 950,
       version: 3,
-      syncStatus: "pending",
     });
   });
 
@@ -595,7 +587,6 @@ describe("OfflineMutationQueue (AC-008)", () => {
 
     const baseRow: BudgetTransaction = {
       id: "00000000-0000-4000-8000-000000000001",
-      sheetSeq: 1,
       householdId: "h1",
       memberId: "m1",
       source: "apple_pay_shortcut",
@@ -608,8 +599,6 @@ describe("OfflineMutationQueue (AC-008)", () => {
       amountCents: 4200,
       cardLabel: "Visa",
       version: 1,
-      syncStatus: "not_synced",
-      syncError: null,
       createdAt: "2026-12-09T01:00:00Z",
       updatedAt: "2026-12-09T01:00:00Z",
     };
@@ -621,12 +610,11 @@ describe("OfflineMutationQueue (AC-008)", () => {
         status: "logged",
         categoryType: "GROCERIES",
         version: 2,
-        syncStatus: undefined as unknown as BudgetTransaction["syncStatus"],
       },
       "approve_inbox",
     );
     expect(approved).toHaveLength(1);
-    expect(approved[0]?.syncStatus).toBe("pending");
+    expect(approved[0]?.status).toBe("logged");
     expect(approved[0]?.version).toBe(2);
 
     const added = mergeServerTransaction(
@@ -636,7 +624,6 @@ describe("OfflineMutationQueue (AC-008)", () => {
         id: "00000000-0000-4000-8000-000000000002",
         status: "logged",
         txDate: "2026-12-10",
-        syncStatus: "pending",
       },
       "create_manual",
     );

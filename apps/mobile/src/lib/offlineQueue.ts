@@ -197,12 +197,7 @@ export function mergeServerTransaction(
     return base.filter((t) => t.id !== saved.id);
   }
 
-  const normalized: BudgetTransaction = {
-    ...saved,
-    syncStatus:
-      saved.syncStatus ??
-      (saved.status === "logged" ? "pending" : "not_synced"),
-  };
+  const normalized: BudgetTransaction = { ...saved };
 
   let replaced = false;
   const next = base.map((t) => {
@@ -243,7 +238,6 @@ export function applyQueuedMutationsOverlay(
       const syntheticId = `${OFFLINE_ID_PREFIX}${cmd.payload.clientMutationId}`;
       map.set(syntheticId, {
         id: syntheticId,
-        sheetSeq: 0,
         householdId: cmd.payload.householdId,
         memberId: cmd.payload.memberId,
         source: "manual",
@@ -256,8 +250,6 @@ export function applyQueuedMutationsOverlay(
         amountCents: cmd.payload.amountCents,
         cardLabel: cmd.payload.cardLabel ?? null,
         version: 1,
-        syncStatus: "pending",
-        syncError: null,
         createdAt: item.enqueuedAt,
         updatedAt: item.enqueuedAt,
       });
@@ -272,8 +264,6 @@ export function applyQueuedMutationsOverlay(
           categoryType: cmd.payload.categoryType,
           amountCents: cmd.payload.amountCents,
           version: existing.version + 1,
-          syncStatus: "pending",
-          syncError: null,
           updatedAt: item.enqueuedAt,
         });
       }
@@ -287,8 +277,6 @@ export function applyQueuedMutationsOverlay(
           categoryType: cmd.payload.categoryType,
           amountCents: cmd.payload.amountCents,
           version: existing.version + 1,
-          syncStatus: "pending",
-          syncError: null,
           updatedAt: item.enqueuedAt,
         });
       }

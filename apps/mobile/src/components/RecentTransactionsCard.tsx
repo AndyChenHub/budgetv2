@@ -82,7 +82,6 @@ export function RecentTransactionsCard({
             const vis = getCategoryVisual(tx.categoryType);
             const displayMerchant = formatMerchantDisplayName(tx.description);
             const subtitle = formatRecentTransactionTimestamp(tx, todayIso);
-            const isFailed = tx.syncStatus === "failed";
             const isLast = idx === visible.length - 1;
 
             return (
@@ -99,7 +98,7 @@ export function RecentTransactionsCard({
                     <Ionicons
                       name={vis.icon}
                       size={20}
-                      color={isFailed ? COLORS.danger : vis.color}
+                      color={vis.color}
                     />
                   </View>
 
@@ -108,7 +107,6 @@ export function RecentTransactionsCard({
                       {displayMerchant}
                     </Text>
                     <View style={styles.subRow}>
-                      {isFailed ? <View style={styles.failedDot} /> : null}
                       <Text style={styles.subtitle} numberOfLines={1}>
                         {subtitle}
                       </Text>

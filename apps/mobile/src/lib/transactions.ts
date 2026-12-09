@@ -1,9 +1,4 @@
-import {
-  formatCanonicalMonthTab,
-  isValidIsoDate,
-  type BudgetTransaction,
-  type SheetConfig,
-} from "@budget-app/shared";
+import { isValidIsoDate, type BudgetTransaction } from "@budget-app/shared";
 
 export type TransactionFilter = "all" | "unsorted" | "logged";
 
@@ -293,11 +288,10 @@ function getCalendarDateInTimeZone(dt: Date, timeZone?: string): string {
  *
  * Omits the clock time (returning just `"Today"`, `"Yesterday"`, `"Jun 28"`, or
  * `"Jun 28, 2025"`) when no meaningful local time exists for `tx.txDate`:
- * - unedited Google Sheets imports (`source === "sheet_import"`),
  * - date-only `occurredAt` strings (`YYYY-MM-DD`),
- * - promoted Google Sheets rows (`source === "manual"` whose placeholder `occurredAt`
- *   remains exact UTC midnight `00:00:00.000Z`, which otherwise renders as e.g. `"11:00"`
- *   in `Australia/Sydney` AEDT / `UTC+11:00`),
+ * - imported historical or manual rows whose placeholder `occurredAt`
+ *   remains exact UTC midnight `00:00:00.000Z` (which would otherwise render as
+ *   e.g. `"11:00"` in `Australia/Sydney` AEDT / `UTC+11:00`),
  * - date-edited or backdated entries whose `txDate` differs from `occurredAt`'s local day.
  */
 export function formatRecentTransactionTimestamp(
@@ -320,11 +314,7 @@ export function formatRecentTransactionTimestamp(
   }
 
   const rawOccurredAt = tx.occurredAt?.trim() ?? "";
-  if (
-    tx.source === "sheet_import" ||
-    !rawOccurredAt ||
-    DATE_ONLY_ISO_PATTERN.test(rawOccurredAt)
-  ) {
+  if (!rawOccurredAt || DATE_ONLY_ISO_PATTERN.test(rawOccurredAt)) {
     return dayLabel;
   }
 
@@ -413,22 +403,4 @@ export function sortRecentTransactions(
     if (occCmp !== 0) return occCmp;
     return (b.createdAt || "").localeCompare(a.createdAt || "");
   });
-}
-
-/** Formats the target Google Sheet tab label for a member and `YYYY-MM` month key. */
-export function getMemberMonthTabLabel(
-  sheetConfig: SheetConfig,
-  monthKey: string,
-  memberSheetCode: string | null | undefined,
-): string {
-  const code = memberSheetCode?.trim() ?? "";
-  const sampleDate = `${monthKey}-01`;
-  if (
-    sheetConfig.tabRoutingMode === "monthly_member" &&
-    code.length > 0 &&
-    isValidIsoDate(sampleDate)
-  ) {
-    return formatCanonicalMonthTab(sampleDate, code);
-  }
-  return sheetConfig.tabName;
 }

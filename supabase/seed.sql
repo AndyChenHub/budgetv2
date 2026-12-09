@@ -28,27 +28,7 @@ values (
     'AUTO',
     'UNCATEGORISED'
   ],
-  '{
-    "spreadsheetId": "1MKB4Z9grRqxhlQsW4uMg8wGWnQU_-A0idoMVQaFt1gs",
-    "tabRoutingMode": "monthly_member",
-    "sheetGid": 1364416681,
-    "tabName": "budget",
-    "headerRowCount": 37,
-    "headerMarker": "DATE",
-    "footerMarker": "Total",
-    "autoInsertAboveTotal": true,
-    "columns": {
-      "date": "J",
-      "transaction": "K",
-      "type": "L",
-      "amount": "M"
-    },
-    "dateMode": "serial",
-    "amountSign": "positive",
-    "trackingMode": "developer_metadata",
-    "deleteMode": "clear_mapped_cells",
-    "verifiedLayout": true
-  }'::jsonb
+  '{}'::jsonb
 )
 on conflict (id) do nothing;
 

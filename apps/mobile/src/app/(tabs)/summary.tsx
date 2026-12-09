@@ -7,7 +7,6 @@ import * as Haptics from "expo-haptics";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  ActivityIndicator,
   Animated,
   Modal,
   Platform,
@@ -73,12 +72,9 @@ export default function SummaryScreen() {
     myUnsortedCount,
     refreshing,
     refresh,
-    pullingSheets,
-    pullFromSheets,
     reopenTriageDeck,
     editLogged,
     deleteTransaction,
-    retrySync,
   } = useBudget();
 
   const reducedMotion = useReducedMotion();
@@ -370,27 +366,6 @@ export default function SummaryScreen() {
     router.push("/(tabs)/settings");
   }
 
-  async function handlePullSheets() {
-    if (pullingSheets) return;
-    try {
-      const res = await pullFromSheets();
-      await Haptics.notificationAsync(
-        Haptics.NotificationFeedbackType.Success,
-      ).catch(() => undefined);
-      const changed = res.inserted + res.restored + res.removed;
-      showToast(
-        changed > 0
-          ? `Synced ${res.months.length} month(s) · ${res.inserted + res.restored} imported`
-          : `All ${res.tabsScanned} Sheet tab(s) already up to date`,
-      );
-    } catch (err) {
-      showToast(
-        err instanceof Error ? err.message : "Could not pull from Google Sheets.",
-        "err",
-      );
-    }
-  }
-
   const hasAnyBudget = summary.totalBudgetCents > 0;
   const overallOver = hasAnyBudget && summary.leftToSpendCents < 0;
   const overallPct = hasAnyBudget
@@ -479,31 +454,6 @@ export default function SummaryScreen() {
               </Text>
             </Animated.View>
           </View>
-        </View>
-        <View style={styles.headerRight}>
-          <SpringPressable
-            onPress={() => void handlePullSheets()}
-            disabled={pullingSheets}
-            hitSlop={4}
-            scaleTo={0.94}
-            haptic="light"
-            contentStyle={styles.syncPill}
-            accessibilityRole="button"
-            accessibilityLabel="Pull historical data from Google Sheets"
-          >
-            {pullingSheets ? (
-              <ActivityIndicator size="small" color={COLORS.primary} />
-            ) : (
-              <Ionicons
-                name="cloud-download-outline"
-                size={15}
-                color={COLORS.primaryText}
-              />
-            )}
-            <Text style={styles.syncPillText}>
-              {pullingSheets ? "Syncing…" : "Pull sheets"}
-            </Text>
-          </SpringPressable>
         </View>
       </View>
 
@@ -971,12 +921,7 @@ export default function SummaryScreen() {
             legendMembers={memberScope === "all" ? trendLegendMembers : undefined}
           />
         ) : (
-          <Pressable
-            onPress={() => void handlePullSheets()}
-            disabled={pullingSheets}
-            style={styles.historyPrompt}
-            accessibilityRole="button"
-          >
+          <View style={styles.historyPrompt}>
             <View style={styles.historyPromptIcon}>
               <Ionicons
                 name="bar-chart-outline"
@@ -986,19 +931,14 @@ export default function SummaryScreen() {
             </View>
             <View style={styles.historyPromptBody}>
               <Text style={styles.historyPromptTitle}>
-                Unlock historical month trends
+                Monthly trends build automatically
               </Text>
               <Text style={styles.historyPromptSub}>
-                Pull past tabs from Google Sheets to compare spending across all
-                months.
+                Log transactions across two or more months to compare spending
+                trends side by side.
               </Text>
             </View>
-            <Ionicons
-              name="chevron-forward"
-              size={18}
-              color={COLORS.inkMuted}
-            />
-          </Pressable>
+          </View>
         )}
 
         <View style={styles.section}>
@@ -1316,7 +1256,7 @@ export default function SummaryScreen() {
                         <Text style={styles.barName}>
                           {row.displayName}{" "}
                           <Text style={styles.barCount}>
-                            {row.sheetCode ? `${row.sheetCode} · ` : ""}
+                            {row.memberCode ? `${row.memberCode} · ` : ""}
                             {row.count}
                           </Text>
                         </Text>
@@ -1862,7 +1802,6 @@ export default function SummaryScreen() {
                             currencyCode={household.currencyCode}
                             onSort={startEditFromBreakdown}
                             onEdit={startEditFromBreakdown}
-                            onRetrySync={(id) => void retrySync(id)}
                             grouped
                             isFirst={idx === 0}
                             isLast={idx === group.data.length - 1}
@@ -1891,14 +1830,14 @@ export default function SummaryScreen() {
           void Haptics.notificationAsync(
             Haptics.NotificationFeedbackType.Success,
           ).catch(() => undefined);
-          showToast("Updated & queued Sheet sync");
+          showToast("Transaction updated");
         }}
         onDelete={async (tx) => {
           await deleteTransaction(tx);
           void Haptics.notificationAsync(
             Haptics.NotificationFeedbackType.Success,
           ).catch(() => undefined);
-          showToast("Deleted & queued Sheet clear");
+          showToast("Transaction deleted");
         }}
       />
     </SafeAreaView>

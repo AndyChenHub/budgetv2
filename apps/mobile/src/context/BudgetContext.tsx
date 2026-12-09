@@ -1,11 +1,9 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import {
   DEFAULT_CATEGORIES,
-  DEFAULT_SHEET_CONFIG,
   type BudgetTransaction,
   type Household,
   type Member,
-  type SheetPullSummary,
 } from "@budget-app/shared";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
@@ -117,10 +115,6 @@ interface BudgetContextValue {
     categoryType: string,
     budgetCents: number,
   ) => Promise<void>;
-  retrySync: (transactionId: string) => Promise<void>;
-  pullingSheets: boolean;
-  lastSheetPull: { at: string; summary: SheetPullSummary } | null;
-  pullFromSheets: (months?: string[]) => Promise<SheetPullSummary>;
   /** Full-screen Tinder triage gate state shown before Home when pending taps exist. */
   triageGateDismissed: boolean;
   triageSessionStats: { count: number; totalCents: number };
@@ -156,7 +150,6 @@ const FALLBACK_HOUSEHOLD: Household = {
   name: "Household Budget",
   currencyCode: "AUD",
   categories: [...DEFAULT_CATEGORIES],
-  sheetConfig: { ...DEFAULT_SHEET_CONFIG },
   createdAt: new Date(0).toISOString(),
 };
 
@@ -209,11 +202,6 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
   >([]);
   const [queuedMutations, setQueuedMutations] = useState<QueuedMutation[]>([]);
   const [syncingQueue, setSyncingQueue] = useState(false);
-  const [pullingSheets, setPullingSheets] = useState(false);
-  const [lastSheetPull, setLastSheetPull] = useState<{
-    at: string;
-    summary: SheetPullSummary;
-  } | null>(null);
   const [triageGateDismissed, setTriageGateDismissed] = useState(false);
   const [triageSessionStats, setTriageSessionStats] = useState<{
     count: number;
@@ -234,7 +222,6 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
   const goalEpochRef = useRef(0);
   const walletEpochRef = useRef(0);
   const prevAuthUidRef = useRef<string | null>(null);
-  const pullInFlightRef = useRef<Promise<SheetPullSummary> | null>(null);
   const drainPromiseRef = useRef<Promise<void> | null>(null);
   const syncingQueueRef = useRef(false);
   const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -285,7 +272,6 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
           sessionEpochRef.current += 1;
           goalEpochRef.current += 1;
           walletEpochRef.current += 1;
-          pullInFlightRef.current = null;
           setLoading(true);
           setRefreshing(false);
           setHousehold(FALLBACK_HOUSEHOLD);
@@ -300,8 +286,6 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
             clearTimeout(retryTimerRef.current);
             retryTimerRef.current = null;
           }
-          setLastSheetPull(null);
-          setPullingSheets(false);
           setTriageGateDismissed(false);
           setTriageSessionStats({ count: 0, totalCents: 0 });
           setSavingsGoal(DEFAULT_SAVINGS_GOAL);
@@ -324,7 +308,6 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
         sessionEpochRef.current += 1;
         goalEpochRef.current += 1;
         walletEpochRef.current += 1;
-        pullInFlightRef.current = null;
         setAuthUser(null);
         setAuthStatus("signed_out");
         setHousehold(FALLBACK_HOUSEHOLD);
@@ -339,8 +322,6 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
           clearTimeout(retryTimerRef.current);
           retryTimerRef.current = null;
         }
-        setLastSheetPull(null);
-        setPullingSheets(false);
         setTriageGateDismissed(false);
         setTriageSessionStats({ count: 0, totalCents: 0 });
         setSavingsGoal(DEFAULT_SAVINGS_GOAL);
@@ -956,58 +937,6 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
     [transactions, activeMember],
   );
 
-  const retrySync = useCallback(
-    async (transactionId: string) => {
-      if (!activeMember || !myTransactions.some((t) => t.id === transactionId)) {
-        setError("You can only retry sync for your own transactions.");
-        return;
-      }
-      try {
-        setError(null);
-        await repo.retrySync(transactionId);
-        await fetchLatestTransactions();
-      } catch (err) {
-        setError(
-          err instanceof Error
-            ? err.message
-            : "Failed to retry Google Sheets sync.",
-        );
-      }
-    },
-    [activeMember, myTransactions, repo, fetchLatestTransactions],
-  );
-
-  const pullFromSheets = useCallback(
-    async (months?: string[]): Promise<SheetPullSummary> => {
-      if (pullInFlightRef.current) {
-        return pullInFlightRef.current;
-      }
-      if (!isDemo && authStatus !== "signed_in") {
-        throw new Error("Sign in first to sync historical months from Google Sheets.");
-      }
-      const epoch = sessionEpochRef.current;
-      setPullingSheets(true);
-      const run = (async () => {
-        try {
-          const summary = await repo.pullFromSheets(months);
-          if (epoch === sessionEpochRef.current) {
-            setLastSheetPull({ at: new Date().toISOString(), summary });
-            await fetchLatestTransactions();
-          }
-          return summary;
-        } finally {
-          pullInFlightRef.current = null;
-          if (epoch === sessionEpochRef.current) {
-            setPullingSheets(false);
-          }
-        }
-      })();
-      pullInFlightRef.current = run;
-      return run;
-    },
-    [isDemo, authStatus, repo, fetchLatestTransactions],
-  );
-
   const dismissTriageGate = useCallback(() => {
     setTriageGateDismissed(true);
     setTriageSessionStats({ count: 0, totalCents: 0 });
@@ -1176,8 +1105,8 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
       const res = await sendApplePayTestTap({
         webhookUrl: ingestWebhookUrl,
         token: token ?? "",
-        cardLabel: activeMember?.sheetCode
-          ? `Apple Wallet (${activeMember.sheetCode})`
+        cardLabel: activeMember?.memberCode
+          ? `Apple Wallet (${activeMember.memberCode})`
           : "Apple Wallet",
       });
       if (!res.ok) {
@@ -1200,7 +1129,7 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
       isDemo,
       simulateApplePayTap,
       ingestWebhookUrl,
-      activeMember?.sheetCode,
+      activeMember?.memberCode,
       fetchLatestTransactions,
       persistWalletPrefs,
     ],
@@ -1242,10 +1171,6 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
       editLogged,
       deleteTransaction,
       setCategoryBudget,
-      retrySync,
-      pullingSheets,
-      lastSheetPull,
-      pullFromSheets,
       triageGateDismissed,
       triageSessionStats,
       dismissTriageGate,
@@ -1291,10 +1216,6 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
       editLogged,
       deleteTransaction,
       setCategoryBudget,
-      retrySync,
-      pullingSheets,
-      lastSheetPull,
-      pullFromSheets,
       triageGateDismissed,
       triageSessionStats,
       dismissTriageGate,

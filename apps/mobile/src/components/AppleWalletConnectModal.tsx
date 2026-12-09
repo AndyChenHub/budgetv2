@@ -613,11 +613,11 @@ export function AppleWalletConnectModal({
                       </View>
                       <View style={styles.benefitCopy}>
                         <Text style={styles.benefitTitle}>
-                          3. Swipe to sort &amp; mirror to Sheets
+                          3. Swipe to sort in one tap
                         </Text>
                         <Text style={styles.benefitSub}>
                           Every tap waits in your card deck next time you open
-                          the app — approved items sync to your monthly tab.
+                          the app and saves to your household budget.
                         </Text>
                       </View>
                     </View>

@@ -44,9 +44,9 @@ export const ANDREW_ACCENT: MemberAccentPalette = {
  * - Any additional member → falls back cleanly to their stored `avatarColor`.
  */
 export function getMemberSummaryColors(
-  member: Pick<Member, "displayName" | "sheetCode" | "avatarColor">,
+  member: Pick<Member, "displayName" | "memberCode" | "avatarColor">,
 ): MemberAccentPalette {
-  const code = (member.sheetCode ?? "").trim().toUpperCase();
+  const code = (member.memberCode ?? "").trim().toUpperCase();
   const name = (member.displayName ?? "").trim().toLowerCase();
   if (code === "AQ" || name === "annie" || name.startsWith("annie ")) {
     return ANNIE_ACCENT;
@@ -69,7 +69,7 @@ export function getMemberSummaryColors(
 export interface MemberSpendSlice {
   memberId: string;
   displayName: string;
-  sheetCode: string;
+  memberCode: string;
   avatarColor: string;
   totalCents: number;
   count: number;
@@ -93,7 +93,7 @@ export interface CategoryBreakdown {
 export interface MemberBreakdown {
   memberId: string;
   displayName: string;
-  sheetCode: string;
+  memberCode: string;
   avatarColor: string;
   budgetCents: number;
   totalCents: number;
@@ -341,7 +341,7 @@ export function computeMonthlyTrend(
         return {
           memberId: m.id,
           displayName: m.displayName,
-          sheetCode: m.sheetCode ?? "",
+          memberCode: m.memberCode ?? "",
           avatarColor: getMemberSummaryColors(m).color,
           totalCents: mAgg?.totalCents ?? 0,
           count: mAgg?.count ?? 0,
@@ -492,7 +492,7 @@ export function computeMonthlySummary(
           return {
             memberId: m.id,
             displayName: m.displayName,
-            sheetCode: m.sheetCode ?? "",
+            memberCode: m.memberCode ?? "",
             avatarColor: getMemberSummaryColors(m).color,
             totalCents: mAgg?.totalCents ?? 0,
             count: mAgg?.count ?? 0,
@@ -540,7 +540,7 @@ export function computeMonthlySummary(
       return {
         memberId,
         displayName: m?.displayName ?? "Member",
-        sheetCode: m?.sheetCode ?? "",
+        memberCode: m?.memberCode ?? "",
         avatarColor: m
           ? getMemberSummaryColors(m).color
           : "#64748B",
@@ -572,7 +572,7 @@ export function computeMonthlySummary(
 export interface CategoryMemberSplit {
   memberId: string;
   displayName: string;
-  sheetCode: string;
+  memberCode: string;
   avatarColor: string;
   totalCents: number;
   grossSpendCents: number;
@@ -750,7 +750,7 @@ export function computeCategoryDetailBreakdown(
       return {
         memberId,
         displayName: m?.displayName ?? "Member",
-        sheetCode: m?.sheetCode ?? "",
+        memberCode: m?.memberCode ?? "",
         avatarColor: m ? getMemberSummaryColors(m).color : "#64748B",
         totalCents: agg.totalCents,
         grossSpendCents: agg.grossSpendCents,

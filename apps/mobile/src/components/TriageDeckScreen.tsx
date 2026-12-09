@@ -426,7 +426,7 @@ export function TriageDeckScreen({
               <Text style={styles.doneTitle}>All caught up</Text>
               <Text style={styles.doneBody}>
                 {classifiedThisSession > 0
-                  ? `${classifiedThisSession} transaction${classifiedThisSession === 1 ? "" : "s"} (${formatCents(classifiedTotalCents, currencyCode)}) categorized and queued for Google Sheets.`
+                  ? `${classifiedThisSession} transaction${classifiedThisSession === 1 ? "" : "s"} (${formatCents(classifiedTotalCents, currencyCode)}) categorized and saved.`
                   : "No pending transactions waiting to sort."}
               </Text>
 

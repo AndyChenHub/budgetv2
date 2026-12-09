@@ -23,7 +23,6 @@ describe("DemoBudgetRepository (AC-004, AC-005)", () => {
     expect(approved.status).toBe("logged");
     expect(approved.version).toBe(inboxItem.version + 1);
     expect(approved.categoryType).toBe("Dining");
-    expect(approved.syncStatus).toBe("synced");
 
     // Replaying exact same idempotencyKey returns committed row (NOT false 409!).
     const replay = await repo.approveInboxTx(input);
@@ -94,7 +93,7 @@ describe("DemoBudgetRepository (AC-004, AC-005)", () => {
     expect(matches).toHaveLength(1);
   });
 
-  it("dismisses inbox item without marking synced, and soft-deletes logged item", async () => {
+  it("dismisses inbox item and soft-deletes logged item", async () => {
     const repo = new DemoBudgetRepository();
     const list = await repo.listTransactions();
     const inbox = list.find((t) => t.status === "inbox")!;
@@ -104,7 +103,6 @@ describe("DemoBudgetRepository (AC-004, AC-005)", () => {
       idempotencyKey: "00000000-0000-4000-8000-000000009030",
     });
     expect(dismissed.status).toBe("dismissed");
-    expect(dismissed.syncStatus).toBe("not_synced");
 
     const logged = list.find((t) => t.status === "logged")!;
     const deleted = await repo.deleteTx({
@@ -115,10 +113,10 @@ describe("DemoBudgetRepository (AC-004, AC-005)", () => {
     expect(deleted.status).toBe("deleted");
   });
 
-  it("edits logged tx with version check, retries failed sync, and simulates Apple Pay tap", async () => {
+  it("edits logged tx with version check and simulates Apple Pay tap", async () => {
     const repo = new DemoBudgetRepository();
     const members = await repo.listMembers();
-    expect(members.map((m) => m.sheetCode)).toEqual(["AQ", "AC"]);
+    expect(members.map((m) => m.memberCode)).toEqual(["AQ", "AC"]);
     const updatedBudgetMember = await repo.setCategoryBudget({
       memberId: members[0]!.id,
       categoryType: "TRAVEL",
@@ -131,26 +129,24 @@ describe("DemoBudgetRepository (AC-004, AC-005)", () => {
     expect(tapped.source).toBe("apple_pay_shortcut");
 
     const list = await repo.listTransactions();
-    const failed = list.find((t) => t.syncStatus === "failed")!;
-    expect(await repo.retrySync(failed.id)).toBe(true);
-    expect(await repo.retrySync(failed.id)).toBe(false);
+    const existing = list.find((t) => t.status === "logged")!;
 
     const edited = await repo.editLoggedTx({
-      transactionId: failed.id,
-      expectedVersion: failed.version,
+      transactionId: existing.id,
+      expectedVersion: existing.version,
       txDate: "2026-12-06",
       description: "Updated Dinner",
       categoryType: "Dining",
       amountCents: 8100,
       idempotencyKey: "00000000-0000-4000-8000-000000009040",
     });
-    expect(edited.version).toBe(failed.version + 1);
+    expect(edited.version).toBe(existing.version + 1);
     expect(edited.amountCents).toBe(8100);
 
     // Exact retry returns committed row
     const replay = await repo.editLoggedTx({
-      transactionId: failed.id,
-      expectedVersion: failed.version,
+      transactionId: existing.id,
+      expectedVersion: existing.version,
       txDate: "2026-12-06",
       description: "Updated Dinner",
       categoryType: "Dining",
@@ -162,8 +158,8 @@ describe("DemoBudgetRepository (AC-004, AC-005)", () => {
     // Stale version with new key throws conflict
     await expect(
       repo.editLoggedTx({
-        transactionId: failed.id,
-        expectedVersion: failed.version,
+        transactionId: existing.id,
+        expectedVersion: existing.version,
         txDate: "2026-12-06",
         description: "Stale Edit",
         categoryType: "Dining",
@@ -194,40 +190,33 @@ describe("DemoBudgetRepository (AC-004, AC-005)", () => {
     });
     expect(refund.amountCents).toBe(-1599);
 
-    // Imported historical sheet rows can be edited & deleted; pullFromSheets is idempotent.
-    const pulledFirst = await repo.pullFromSheets();
-    expect(pulledFirst.inserted).toBe(1);
-    expect(pulledFirst.months.length).toBeGreaterThanOrEqual(5);
-    const pulledSecond = await repo.pullFromSheets();
-    expect(pulledSecond.inserted).toBe(0);
-
-    const sheetRow = (await repo.listTransactions()).find(
-      (t) => t.source === "sheet_import",
+    const historyRow = (await repo.listTransactions()).find(
+      (t) => t.source === "manual" && t.id !== refund.id,
     )!;
-    expect(sheetRow).toBeDefined();
-    const editedSheet = await repo.editLoggedTx({
-      transactionId: sheetRow.id,
-      expectedVersion: sheetRow.version,
+    expect(historyRow).toBeDefined();
+    const editedHistory = await repo.editLoggedTx({
+      transactionId: historyRow.id,
+      expectedVersion: historyRow.version,
       txDate: "2026-08-19",
       description: "Edited Historical Entry",
       categoryType: "GROCERIES",
       amountCents: 4250,
       idempotencyKey: "00000000-0000-4000-8000-000000009098",
     });
-    expect(editedSheet.source).toBe("manual");
-    expect(editedSheet.txDate).toBe("2026-08-19");
-    expect(editedSheet.description).toBe("Edited Historical Entry");
-    expect(editedSheet.categoryType).toBe("GROCERIES");
-    expect(editedSheet.amountCents).toBe(4250);
-    expect(editedSheet.version).toBe(sheetRow.version + 1);
+    expect(editedHistory.source).toBe("manual");
+    expect(editedHistory.txDate).toBe("2026-08-19");
+    expect(editedHistory.description).toBe("Edited Historical Entry");
+    expect(editedHistory.categoryType).toBe("GROCERIES");
+    expect(editedHistory.amountCents).toBe(4250);
+    expect(editedHistory.version).toBe(historyRow.version + 1);
 
-    const deletedSheet = await repo.deleteTx({
-      transactionId: editedSheet.id,
-      expectedVersion: editedSheet.version,
+    const deletedHistory = await repo.deleteTx({
+      transactionId: editedHistory.id,
+      expectedVersion: editedHistory.version,
       idempotencyKey: "00000000-0000-4000-8000-000000009097",
     });
-    expect(deletedSheet.status).toBe("deleted");
-    expect(deletedSheet.version).toBe(editedSheet.version + 1);
+    expect(deletedHistory.status).toBe("deleted");
+    expect(deletedHistory.version).toBe(editedHistory.version + 1);
   });
 });
 
@@ -238,7 +227,6 @@ import { getAppEnv, getSupabaseClient } from "../supabase";
 
 const SAMPLE_RPC_ROW = {
   id: "00000000-0000-4000-8000-000000001111",
-  sheet_seq: 7,
   household_id: "00000000-0000-4000-8000-000000000001",
   member_id: "00000000-0000-4000-8000-000000000010",
   source: "apple_pay_shortcut",
@@ -251,8 +239,6 @@ const SAMPLE_RPC_ROW = {
   amount_cents: "1450",
   card_label: "Visa",
   version: 2,
-  sync_status: "pending",
-  sync_error: null,
   created_at: "2026-12-08T01:00:00Z",
   updated_at: "2026-12-08T01:01:00Z",
 };
@@ -314,7 +300,6 @@ describe("SupabaseBudgetRepository contract & env detection", () => {
                   name: "Home",
                   currency_code: "AUD",
                   categories: ["Dining"],
-                  sheet_config: { tabName: "budget" },
                   created_at: "2026-12-01T00:00:00Z",
                 },
                 error: null,
@@ -390,7 +375,8 @@ describe("SupabaseBudgetRepository contract & env detection", () => {
       amountCents: 1450,
       clientMutationId: "00000000-0000-4000-8000-000000009100",
     });
-    expect(created.syncStatus).toBe("pending");
+    expect(created.status).toBe("logged");
+    expect(created.amountCents).toBe(1450);
 
     await repo.approveInboxTx({
       transactionId: SAMPLE_RPC_ROW.id,
@@ -443,53 +429,13 @@ describe("SupabaseBudgetRepository contract & env detection", () => {
       categoryType: "GROCERIES",
       budgetCents: 45000,
     });
-    expect(budgeted.sheetCode).toBe("AQ");
+    expect(budgeted.memberCode).toBe("AQ");
     expect(budgeted.categoryBudgets.GROCERIES).toBe(45000);
-    expect(await repo.retrySync(SAMPLE_RPC_ROW.id)).toBe(true);
-    await expect(repo.retrySync("not-a-uuid")).rejects.toThrow("UUID");
 
     const unsub = repo.subscribe(() => undefined);
     unsub();
     expect(removeChannel).toHaveBeenCalledOnce();
-  });
-
-  it("invokes pull-sheets edge function and validates summary shape", async () => {
-    const invoke = vi
-      .fn()
-      .mockResolvedValueOnce({
-        data: {
-          tabsScanned: 12,
-          tabsSkipped: 0,
-          months: ["2026-12", "2026-11"],
-          inserted: 15,
-          restored: 0,
-          removed: 1,
-          activeImported: 14,
-          skippedAppTagged: 2,
-          warnings: [],
-        },
-        error: null,
-      })
-      .mockResolvedValueOnce({
-        data: null,
-        error: { message: "Forbidden" },
-      });
-
-    const client = {
-      functions: { invoke },
-    } as unknown as SupabaseClient;
-
-    const repo = new SupabaseBudgetRepository(
-      client,
-      "00000000-0000-4000-8000-000000000001",
-    );
-    const res = await repo.pullFromSheets(["2026-12"]);
-    expect(res.tabsScanned).toBe(12);
-    expect(res.inserted).toBe(15);
-    expect(invoke).toHaveBeenCalledWith("pull-sheets", {
-      body: { months: ["2026-12"] },
-    });
-    await expect(repo.pullFromSheets()).rejects.toThrow("Forbidden");
+    expect(from).toHaveBeenCalledWith("transactions");
   });
 
   it("returns null from getHousehold when RLS yields zero rows", async () => {

@@ -32,7 +32,6 @@ import {
   type SegmentedOption,
 } from "../../components/Motion";
 import { RecentTransactionsCard } from "../../components/RecentTransactionsCard";
-import { SyncBadge } from "../../components/SyncBadge";
 import {
   TransactionEditorModal,
   type EditorMode,
@@ -53,7 +52,6 @@ import {
 } from "../../lib/summary";
 import {
   getMemberAvailableMonths,
-  getMemberMonthTabLabel,
   groupTransactionsByDate,
   sortRecentTransactions,
 } from "../../lib/transactions";
@@ -88,9 +86,6 @@ export default function FinanceDashboardScreen() {
     dismissInbox,
     editLogged,
     deleteTransaction,
-    retrySync,
-    pullingSheets,
-    pullFromSheets,
     reopenTriageDeck,
     savingsGoal,
     walletConnection,
@@ -197,16 +192,6 @@ export default function FinanceDashboardScreen() {
     : currentMonth;
   const monthIdx = Math.max(0, months.indexOf(effectiveMonth));
   const prevMonthKey = months[monthIdx + 1] ?? null;
-
-  const targetTabLabel = useMemo(
-    () =>
-      getMemberMonthTabLabel(
-        household.sheetConfig,
-        effectiveMonth,
-        activeMember?.sheetCode,
-      ),
-    [household.sheetConfig, effectiveMonth, activeMember?.sheetCode],
-  );
 
   const summary = useMemo(
     () =>
@@ -328,11 +313,6 @@ export default function FinanceDashboardScreen() {
     [myTransactions, effectiveMonth],
   );
 
-  const myFailedMonthRows = useMemo(
-    () => myMonthLogged.filter((t) => t.syncStatus === "failed"),
-    [myMonthLogged],
-  );
-
   const drawerItems = useMemo(() => {
     if (!drawerCategory) return [];
     const q = drawerQuery.trim().toLowerCase();
@@ -366,29 +346,6 @@ export default function FinanceDashboardScreen() {
     setSelectedTx(tx);
     setEditorMode("edit");
     setEditorVisible(true);
-  }
-
-  async function handlePullSheets() {
-    if (pullingSheets) return;
-    try {
-      const res = await pullFromSheets();
-      await Haptics.notificationAsync(
-        Haptics.NotificationFeedbackType.Success,
-      ).catch(() => undefined);
-      const changed = res.inserted + res.restored + res.removed;
-      showToast(
-        changed > 0
-          ? `Synced ${res.months.length} month(s) · +${res.inserted + res.restored} imported`
-          : `All ${res.tabsScanned} Sheet tab(s) up to date`,
-      );
-    } catch (err) {
-      showToast(
-        err instanceof Error
-          ? err.message
-          : "Could not pull from Google Sheets.",
-        "err",
-      );
-    }
   }
 
   async function handleSimulateCard() {
@@ -501,27 +458,6 @@ export default function FinanceDashboardScreen() {
         </View>
 
         <View style={styles.headerActions}>
-          <SpringPressable
-            onPress={() => void handlePullSheets()}
-            disabled={pullingSheets}
-            hitSlop={4}
-            scaleTo={0.91}
-            haptic="light"
-            contentStyle={styles.iconBtn}
-            accessibilityRole="button"
-            accessibilityLabel="Pull historical months from Google Sheets"
-          >
-            {pullingSheets ? (
-              <ActivityIndicator size="small" color={COLORS.tint} />
-            ) : (
-              <Ionicons
-                name="cloud-download-outline"
-                size={19}
-                color={COLORS.primaryText}
-              />
-            )}
-          </SpringPressable>
-
           <SpringPressable
             onPress={openQuickAdd}
             hitSlop={4}
@@ -803,13 +739,11 @@ export default function FinanceDashboardScreen() {
                 </View>
                 <View style={styles.metricDivider} />
                 <View style={styles.metricItemRight}>
-                  <Text style={styles.metricLabel}>Sheet</Text>
+                  <Text style={styles.metricLabel}>Month</Text>
                   <Text style={styles.metricVal} numberOfLines={1}>
-                    {scope === "all"
-                      ? formatMonthShortLabel(effectiveMonth, {
-                          includeYear: true,
-                        })
-                      : targetTabLabel}
+                    {formatMonthShortLabel(effectiveMonth, {
+                      includeYear: true,
+                    })}
                   </Text>
                 </View>
               </View>
@@ -974,16 +908,6 @@ export default function FinanceDashboardScreen() {
                         })}
                         .
                       </Text>
-                      <Pressable
-                        onPress={() => void handlePullSheets()}
-                        disabled={pullingSheets}
-                        style={styles.pullMiniBtn}
-                        accessibilityRole="button"
-                      >
-                        <Text style={styles.pullMiniText}>
-                          {pullingSheets ? "Syncing…" : "Pull sheets"}
-                        </Text>
-                      </Pressable>
                     </View>
                   ) : (
                     <>
@@ -1109,34 +1033,6 @@ export default function FinanceDashboardScreen() {
               </View>
             </Pressable>
           </View>
-
-          {/* Inline failed-sync alert (sibling Retry button — zero nested <button>s!) */}
-          {myFailedMonthRows.map((tx) => (
-            <View key={tx.id} style={styles.failedCard}>
-              <Pressable
-                onPress={() => openEdit(tx)}
-                style={styles.failedInfo}
-                accessibilityRole="button"
-                accessibilityLabel={`Edit failed sync transaction ${tx.description}`}
-              >
-                <Ionicons
-                  name="warning-outline"
-                  size={16}
-                  color={COLORS.danger}
-                />
-                <View style={styles.failedTextCol}>
-                  <Text style={styles.failedTitle} numberOfLines={1}>
-                    {tx.description} ·{" "}
-                    {formatCents(tx.amountCents, household.currencyCode)}
-                  </Text>
-                  <Text style={styles.failedSub} numberOfLines={1}>
-                    {tx.syncError ?? "Google Sheets sync failed"}
-                  </Text>
-                </View>
-              </Pressable>
-              <SyncBadge status="failed" onRetry={() => void retrySync(tx.id)} />
-            </View>
-          ))}
 
           {/* 4. RECENT TRANSACTIONS (clean minimalist feed with View All) */}
           <RecentTransactionsCard
@@ -1386,7 +1282,6 @@ export default function FinanceDashboardScreen() {
                       currencyCode={household.currencyCode}
                       onSort={(t) => transitionDrawerToEditor("approve", t)}
                       onEdit={(t) => transitionDrawerToEditor("edit", t)}
-                      onRetrySync={(id) => void retrySync(id)}
                       grouped
                       isFirst={idx === 0}
                       isLast={idx === group.data.length - 1}
@@ -1413,10 +1308,10 @@ export default function FinanceDashboardScreen() {
             showToast(`Logged to ${formatCategoryLabel(values.categoryType)}`);
           } else if (editorMode === "edit" && selectedTx) {
             await editLogged(selectedTx, values);
-            showToast("Updated & queued Sheet sync");
+            showToast("Transaction updated");
           } else {
             await createManual(values);
-            showToast("Logged & syncing to Sheet");
+            showToast("Transaction logged");
           }
           void Haptics.notificationAsync(
             Haptics.NotificationFeedbackType.Success,
@@ -1428,7 +1323,7 @@ export default function FinanceDashboardScreen() {
         }}
         onDelete={async (tx) => {
           await deleteTransaction(tx);
-          showToast("Deleted & cleared in Sheet");
+          showToast("Transaction deleted");
         }}
       />
     </SafeAreaView>

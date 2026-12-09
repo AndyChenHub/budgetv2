@@ -102,7 +102,7 @@ describe("walletConnect helpers", () => {
     const fresh = deriveWalletConnectionStatus(
       [
         {
-          source: "sheet_import",
+          source: "manual",
           status: "logged",
           occurredAt: "2026-12-01T00:00:00Z",
         },

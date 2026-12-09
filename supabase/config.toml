@@ -16,9 +16,3 @@ enabled = true
 
 [functions.ingest-apple-pay]
 verify_jwt = false
-
-[functions.sync-sheets]
-verify_jwt = false
-
-[functions.pull-sheets]
-verify_jwt = false

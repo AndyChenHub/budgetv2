@@ -62,9 +62,6 @@ export function TransactionEditorModal({
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
-  const isSheetImport =
-    mode === "edit" && transaction?.source === "sheet_import";
-
   useEffect(() => {
     if (!visible) return;
     setError(null);
@@ -99,7 +96,7 @@ export function TransactionEditorModal({
 
   const primaryLabel =
     mode === "approve"
-      ? "Approve & Sync to Sheet"
+      ? "Approve & Log"
       : mode === "edit"
         ? "Save Changes"
         : isRefund
@@ -175,8 +172,7 @@ export function TransactionEditorModal({
 
   function confirmDelete() {
     if (!transaction || !onDelete) return;
-    const msg =
-      "This removes the entry from the app and clears its J:M cells in Google Sheets.";
+    const msg = "This removes the entry from your household budget.";
     if (Platform.OS === "web") {
       const ok =
         typeof (globalThis as { confirm?: (m: string) => boolean }).confirm ===
@@ -253,20 +249,6 @@ export function TransactionEditorModal({
               />
               <Text style={styles.metaText}>
                 Apple Pay · {transaction.cardLabel}
-              </Text>
-            </View>
-          ) : null}
-
-          {isSheetImport ? (
-            <View style={styles.metaPill}>
-              <Ionicons
-                name="document-text-outline"
-                size={14}
-                color={COLORS.primaryText}
-              />
-              <Text style={styles.metaText}>
-                Google Sheets
-                {transaction?.cardLabel ? ` · ${transaction.cardLabel}` : ""}
               </Text>
             </View>
           ) : null}
@@ -375,11 +357,6 @@ export function TransactionEditorModal({
                   maxLength={10}
                   accessibilityLabel="Transaction date"
                 />
-                {mode === "edit" ? (
-                  <Text style={styles.fieldHint}>
-                    Updates sync to Google Sheets (J:M). Changing the month moves the row to that month&apos;s tab.
-                  </Text>
-                ) : null}
               </View>
 
               <View style={styles.field}>

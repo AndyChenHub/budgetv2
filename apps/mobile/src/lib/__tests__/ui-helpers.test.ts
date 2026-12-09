@@ -33,9 +33,9 @@ const MEMBERS: Member[] = [
     householdId: "h1",
     authUserId: "u1",
     displayName: "Annie",
-    sheetCode: "AQ",
+    memberCode: "AQ",
     categoryBudgets: { GROCERIES: 30000, SHOPPING: 20000 },
-    avatarColor: "#0F766E",
+    avatarColor: "#0066D6",
     isActive: true,
     createdAt: "2026-01-01T00:00:00Z",
   },
@@ -44,10 +44,9 @@ const MEMBERS: Member[] = [
 function makeTx(overrides: Partial<BudgetTransaction>): BudgetTransaction {
   return {
     id: "tx-1",
-    sheetSeq: 1,
     householdId: "h1",
     memberId: "m1",
-    source: "sheet_import",
+    source: "manual",
     status: "logged",
     txDate: "2026-12-08",
     occurredAt: "2026-12-08T00:00:00Z",
@@ -55,10 +54,8 @@ function makeTx(overrides: Partial<BudgetTransaction>): BudgetTransaction {
     description: "Grocer",
     categoryType: "GROCERIES",
     amountCents: 10000,
-    cardLabel: "Dec26 AQ",
+    cardLabel: null,
     version: 1,
-    syncStatus: "synced",
-    syncError: null,
     createdAt: "2026-12-08T00:00:00Z",
     updatedAt: "2026-12-08T00:00:00Z",
     ...overrides,
@@ -301,21 +298,21 @@ describe("UI & analytics helpers", () => {
       ),
     ).toBe("Jun 28, 10:22");
 
-    // Imported Google Sheets rows omit fake 00:00 times and include prior year.
+    // Historical rows at UTC midnight omit fake 00:00 times and include prior year.
     expect(
       formatRecentTransactionTimestamp(
         {
           txDate: "2025-11-14",
           occurredAt: "2025-11-14T00:00:00Z",
-          source: "sheet_import",
+          source: "manual",
         },
         "2026-12-08",
         { timeZone: "UTC" },
       ),
     ).toBe("Nov 14, 2025");
 
-    // Edited/promoted Google Sheets rows (source promoted to "manual", occurredAt still
-    // exact UTC midnight) must NOT render a fake local timezone offset like "11:00" in AEDT.
+    // Manual/historical rows at exact UTC midnight must NOT render a fake local timezone
+    // offset like "11:00" in AEDT.
     expect(
       formatRecentTransactionTimestamp(
         {

@@ -131,7 +131,7 @@ const source = {
       developerName: owner,
       subtitle: "Personal Transactions & Household Summary",
       localizedDescription:
-        "Captures Apple Pay NFC taps via iOS Shortcuts, keeps Transactions personal, displays a shared household Summary with category budgets, and mirrors approved rows one-way to Google Sheets.",
+        "Captures Apple Pay NFC taps via iOS Shortcuts, keeps Transactions personal, and displays a shared household Summary with category budgets backed by Supabase.",
       iconURL,
       tintColor: "#0066D6",
       category: "finance",

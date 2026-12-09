@@ -18,7 +18,7 @@ const MEMBERS: Member[] = [
     householdId: "h1",
     authUserId: null,
     displayName: "Annie",
-    sheetCode: "AQ",
+    memberCode: "AQ",
     categoryBudgets: { GROCERIES: 40000, SHOPPING: 20000, "DINING OUT": 1000 },
     avatarColor: "#0F766E",
     isActive: true,
@@ -29,7 +29,7 @@ const MEMBERS: Member[] = [
     householdId: "h1",
     authUserId: null,
     displayName: "Andrew",
-    sheetCode: "AC",
+    memberCode: "AC",
     categoryBudgets: { GROCERIES: 40000, SHOPPING: 0, "DINING OUT": 2000 },
     avatarColor: "#2563EB",
     isActive: true,
@@ -40,7 +40,6 @@ const MEMBERS: Member[] = [
 function tx(partial: Partial<BudgetTransaction>): BudgetTransaction {
   return {
     id: "t",
-    sheetSeq: 1,
     householdId: "h1",
     memberId: "m1",
     source: "apple_pay_shortcut",
@@ -53,8 +52,6 @@ function tx(partial: Partial<BudgetTransaction>): BudgetTransaction {
     amountCents: 1000,
     cardLabel: "Visa",
     version: 2,
-    syncStatus: "synced",
-    syncError: null,
     createdAt: "2026-12-08T01:00:00Z",
     updatedAt: "2026-12-08T01:00:00Z",
     ...partial,
@@ -215,7 +212,7 @@ describe("summary helpers", () => {
     expect(
       getMemberSummaryColors({
         displayName: "Guest",
-        sheetCode: "GS",
+        memberCode: "GS",
         avatarColor: "#8B5CF6",
       }).color,
     ).toBe("#8B5CF6");
@@ -237,7 +234,7 @@ describe("summary helpers", () => {
       {
         memberId: "m1",
         displayName: "Annie",
-        sheetCode: "AQ",
+        memberCode: "AQ",
         avatarColor: ANNIE_ACCENT.color,
         totalCents: 6000,
         count: 1,
@@ -245,7 +242,7 @@ describe("summary helpers", () => {
       {
         memberId: "m2",
         displayName: "Andrew",
-        sheetCode: "AC",
+        memberCode: "AC",
         avatarColor: ANDREW_ACCENT.color,
         totalCents: 4000,
         count: 1,

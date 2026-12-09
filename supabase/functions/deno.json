@@ -1,6 +1,5 @@
 {
   "imports": {
-    "jose": "npm:jose@5.9.6",
     "@supabase/supabase-js": "npm:@supabase/supabase-js@2.49.4"
   }
 }

@@ -1,28 +1,11 @@
-import type { SheetConfig } from "./schemas";
-
-export type TransactionSource = "apple_pay_shortcut" | "manual" | "sheet_import";
-
-export interface SheetPullSummary {
-  tabsScanned: number;
-  tabsSkipped: number;
-  months: string[];
-  inserted: number;
-  restored: number;
-  removed: number;
-  activeImported: number;
-  skippedAppTagged: number;
-  warnings: string[];
-}
+export type TransactionSource = "apple_pay_shortcut" | "manual";
 export type TransactionStatus = "inbox" | "logged" | "dismissed" | "deleted";
-export type SyncStatus = "not_synced" | "pending" | "processing" | "synced" | "failed";
-export type OutboxOp = "insert" | "update" | "delete";
 
 export interface Household {
   id: string;
   name: string;
   currencyCode: string;
   categories: string[];
-  sheetConfig: SheetConfig;
   createdAt: string;
 }
 
@@ -31,8 +14,8 @@ export interface Member {
   householdId: string;
   authUserId: string | null;
   displayName: string;
-  /** Short suffix used to route monthly Google Sheet tabs (e.g. "AQ", "AC"). */
-  sheetCode: string;
+  /** Short member initials/code (e.g. "AQ", "AC"). */
+  memberCode: string;
   /** Monthly category budget caps in integer cents (e.g. { GROCERIES: 40000 }). */
   categoryBudgets: Record<string, number>;
   avatarColor: string;
@@ -42,7 +25,6 @@ export interface Member {
 
 export interface BudgetTransaction {
   id: string;
-  sheetSeq: number;
   householdId: string;
   memberId: string;
   source: TransactionSource;
@@ -55,8 +37,6 @@ export interface BudgetTransaction {
   amountCents: number;
   cardLabel: string | null;
   version: number;
-  syncStatus: SyncStatus;
-  syncError: string | null;
   createdAt: string;
   updatedAt: string;
 }

@@ -1,11 +1,5 @@
 import { z } from "zod";
-import { isValidIsoDate } from "./sheets";
-
-const columnLetterSchema = z
-  .string()
-  .trim()
-  .regex(/^[A-Za-z]{1,3}$/, "Must be a valid A1 column letter")
-  .transform((v) => v.toUpperCase());
+import { isValidIsoDate } from "./date";
 
 const isoDateSchema = z
   .string()
@@ -38,92 +32,6 @@ export const DEFAULT_CATEGORIES = [
   "AUTO",
   "UNCATEGORISED",
 ] as const;
-
-export const sheetConfigSchema = z
-  .object({
-    spreadsheetId: nonEmptyTrimmed("spreadsheetId", 128),
-    tabRoutingMode: z
-      .enum(["monthly_member", "fixed"])
-      .default("monthly_member"),
-    sheetGid: z.number().int().nonnegative(),
-    tabName: nonEmptyTrimmed("tabName", 100),
-    headerRowCount: z.number().int().min(0).max(200).default(37),
-    headerMarker: z.string().trim().max(40).default("DATE"),
-    footerMarker: z.string().trim().max(40).default("Total"),
-    autoInsertAboveTotal: z.boolean().default(true),
-    autoCreateMonthlyTab: z.boolean().default(true),
-    columns: z.object({
-      date: columnLetterSchema,
-      transaction: columnLetterSchema,
-      type: columnLetterSchema,
-      amount: columnLetterSchema,
-    }),
-    dateMode: z.enum(["serial", "iso_string"]).default("serial"),
-    amountSign: z.enum(["positive", "negative"]).default("positive"),
-    trackingMode: z
-      .enum(["developer_metadata", "hidden_column"])
-      .default("developer_metadata"),
-    trackingColumn: columnLetterSchema.optional(),
-    deleteMode: z
-      .enum(["clear_mapped_cells", "delete_row"])
-      .default("clear_mapped_cells"),
-    verifiedLayout: z.boolean().default(false),
-  })
-  .superRefine((cfg, ctx) => {
-    const used = new Set<string>();
-    const entries: Array<[string, string]> = [
-      ["date", cfg.columns.date],
-      ["transaction", cfg.columns.transaction],
-      ["type", cfg.columns.type],
-      ["amount", cfg.columns.amount],
-    ];
-    if (cfg.trackingMode === "hidden_column") {
-      if (!cfg.trackingColumn) {
-        ctx.addIssue({
-          code: "custom",
-          message: "trackingColumn is required when trackingMode is hidden_column",
-          path: ["trackingColumn"],
-        });
-      } else {
-        entries.push(["trackingColumn", cfg.trackingColumn]);
-      }
-    }
-    for (const [field, col] of entries) {
-      if (used.has(col)) {
-        ctx.addIssue({
-          code: "custom",
-          message: `Duplicate column letter "${col}"`,
-          path: ["columns", field],
-        });
-      }
-      used.add(col);
-    }
-  });
-
-export type SheetConfig = z.infer<typeof sheetConfigSchema>;
-
-export const DEFAULT_SHEET_CONFIG: SheetConfig = {
-  spreadsheetId: "1MKB4Z9grRqxhlQsW4uMg8wGWnQU_-A0idoMVQaFt1gs",
-  tabRoutingMode: "monthly_member",
-  sheetGid: 1364416681,
-  tabName: "budget",
-  headerRowCount: 37,
-  headerMarker: "DATE",
-  footerMarker: "Total",
-  autoInsertAboveTotal: true,
-  autoCreateMonthlyTab: true,
-  columns: {
-    date: "J",
-    transaction: "K",
-    type: "L",
-    amount: "M",
-  },
-  dateMode: "serial",
-  amountSign: "positive",
-  trackingMode: "developer_metadata",
-  deleteMode: "clear_mapped_cells",
-  verifiedLayout: true,
-};
 
 export const applePayIngestSchema = z.object({
   merchant: nonEmptyTrimmed("merchant", 200),
@@ -188,7 +96,10 @@ export const createManualTxSchema = z
     clientMutationId: z.guid(),
   })
   .superRefine((val, ctx) => {
-    if (val.status === "logged" && (!val.categoryType || val.categoryType.length === 0)) {
+    if (
+      val.status === "logged" &&
+      (!val.categoryType || val.categoryType.length === 0)
+    ) {
       ctx.addIssue({
         code: "custom",
         message: "categoryType is required when creating a logged transaction",

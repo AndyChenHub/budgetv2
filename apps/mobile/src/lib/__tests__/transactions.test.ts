@@ -1,22 +1,16 @@
 import { describe, expect, it } from "vitest";
-import {
-  DEFAULT_SHEET_CONFIG,
-  type BudgetTransaction,
-  type SheetConfig,
-} from "@budget-app/shared";
+import type { BudgetTransaction } from "@budget-app/shared";
 import {
   buildTransactionSections,
   countAllUnsorted,
   countUnsortedForMember,
   filterMemberTransactions,
   getMemberAvailableMonths,
-  getMemberMonthTabLabel,
 } from "../transactions";
 
 function makeTx(partial: Partial<BudgetTransaction>): BudgetTransaction {
   return {
     id: "tx-1",
-    sheetSeq: 1,
     householdId: "h1",
     memberId: "m1",
     source: "apple_pay_shortcut",
@@ -29,8 +23,6 @@ function makeTx(partial: Partial<BudgetTransaction>): BudgetTransaction {
     amountCents: 1500,
     cardLabel: "Visa Debit",
     version: 1,
-    syncStatus: "synced",
-    syncError: null,
     createdAt: "2026-12-08T01:00:00Z",
     updatedAt: "2026-12-08T01:00:00Z",
     ...partial,
@@ -47,7 +39,6 @@ const SAMPLE_TXS: BudgetTransaction[] = [
     categoryType: null,
     amountCents: 650,
     cardLabel: "Everyday Visa",
-    syncStatus: "not_synced",
   }),
   makeTx({
     id: "annie-unsorted-nov",
@@ -58,7 +49,6 @@ const SAMPLE_TXS: BudgetTransaction[] = [
     categoryType: null,
     amountCents: 2000,
     cardLabel: "Apple Card",
-    syncStatus: "not_synced",
   }),
   makeTx({
     id: "annie-logged-groceries",
@@ -104,7 +94,6 @@ const SAMPLE_TXS: BudgetTransaction[] = [
     description: "Andrew Coffee",
     categoryType: null,
     amountCents: 550,
-    syncStatus: "not_synced",
   }),
   makeTx({
     id: "andrew-logged-dec",
@@ -250,27 +239,5 @@ describe("transactions personal scoping & filtering helpers", () => {
     expect(byCatText.unsorted).toEqual([]);
     expect(byCatText.logged.map((t) => t.id)).toEqual(["annie-logged-refund"]);
     expect(byCatText.loggedNetTotalCents).toBe(-1950);
-  });
-
-  it("formats canonical monthly sheet tab label for monthly_member routing with safe fallbacks", () => {
-    expect(getMemberMonthTabLabel(DEFAULT_SHEET_CONFIG, "2026-12", "AQ")).toBe(
-      "Dec26 AQ",
-    );
-    expect(getMemberMonthTabLabel(DEFAULT_SHEET_CONFIG, "2026-07", " AC ")).toBe(
-      "Jul26 AC",
-    );
-    expect(getMemberMonthTabLabel(DEFAULT_SHEET_CONFIG, "2026-12", "")).toBe(
-      DEFAULT_SHEET_CONFIG.tabName,
-    );
-    expect(getMemberMonthTabLabel(DEFAULT_SHEET_CONFIG, "bad-month", "AQ")).toBe(
-      DEFAULT_SHEET_CONFIG.tabName,
-    );
-
-    const fixedCfg: SheetConfig = {
-      ...DEFAULT_SHEET_CONFIG,
-      tabRoutingMode: "fixed",
-      tabName: "budget",
-    };
-    expect(getMemberMonthTabLabel(fixedCfg, "2026-12", "AQ")).toBe("budget");
   });
 });

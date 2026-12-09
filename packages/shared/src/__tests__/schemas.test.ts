@@ -1,13 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   DEFAULT_CATEGORIES,
-  DEFAULT_SHEET_CONFIG,
   applePayIngestSchema,
   approveInboxTxSchema,
   createManualTxSchema,
   editLoggedTxSchema,
   setCategoryBudgetSchema,
-  sheetConfigSchema,
 } from "../schemas";
 
 describe("applePayIngestSchema", () => {
@@ -149,8 +147,8 @@ describe("createManualTxSchema, editLoggedTxSchema & setCategoryBudgetSchema", (
   });
 });
 
-describe("sheetConfigSchema", () => {
-  it("provides verified workbook defaults (monthly_member routing, J:M columns, 8 uppercase categories)", () => {
+describe("DEFAULT_CATEGORIES", () => {
+  it("provides the 8 default uppercase budget categories", () => {
     expect(DEFAULT_CATEGORIES).toEqual([
       "SHOPPING",
       "GROCERIES",
@@ -161,35 +159,5 @@ describe("sheetConfigSchema", () => {
       "AUTO",
       "UNCATEGORISED",
     ]);
-    expect(DEFAULT_SHEET_CONFIG.tabRoutingMode).toBe("monthly_member");
-    expect(DEFAULT_SHEET_CONFIG.columns).toEqual({
-      date: "J",
-      transaction: "K",
-      type: "L",
-      amount: "M",
-    });
-    expect(DEFAULT_SHEET_CONFIG.headerRowCount).toBe(37);
-    expect(DEFAULT_SHEET_CONFIG.headerMarker).toBe("DATE");
-    expect(DEFAULT_SHEET_CONFIG.footerMarker).toBe("Total");
-    expect(DEFAULT_SHEET_CONFIG.autoInsertAboveTotal).toBe(true);
-    expect(DEFAULT_SHEET_CONFIG.deleteMode).toBe("clear_mapped_cells");
-    expect(DEFAULT_SHEET_CONFIG.trackingMode).toBe("developer_metadata");
-    expect(DEFAULT_SHEET_CONFIG.verifiedLayout).toBe(true);
-  });
-
-  it("rejects duplicate column mappings", () => {
-    const res = sheetConfigSchema.safeParse({
-      ...DEFAULT_SHEET_CONFIG,
-      columns: { date: "J", transaction: "J", type: "L", amount: "M" },
-    });
-    expect(res.success).toBe(false);
-  });
-
-  it("requires trackingColumn when trackingMode is hidden_column", () => {
-    const res = sheetConfigSchema.safeParse({
-      ...DEFAULT_SHEET_CONFIG,
-      trackingMode: "hidden_column",
-    });
-    expect(res.success).toBe(false);
   });
 });
