@@ -3,10 +3,10 @@ import { formatCents, type BudgetTransaction } from "@budget-app/shared";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AccessibilityInfo,
-  ActivityIndicator,
   Animated,
   Easing,
   PanResponder,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -33,6 +33,8 @@ interface TriageDeckScreenProps {
   todayIso: string;
   classifiedThisSession: number;
   classifiedTotalCents: number;
+  queuedCount?: number;
+  syncingQueue?: boolean;
   onApprove: (tx: BudgetTransaction, category: string) => Promise<void>;
   onDismiss: (tx: BudgetTransaction) => Promise<void>;
   onEditDetails: (tx: BudgetTransaction) => void;
@@ -40,8 +42,17 @@ interface TriageDeckScreenProps {
   onSimulateTap?: (() => Promise<void>) | null;
 }
 
-const SWIPE_THRESHOLD = 88;
-const FLY_OUT_MS = 185;
+interface ExitingCardState {
+  tx: BudgetTransaction;
+  kind: "approve" | "ignore";
+  label: string;
+  startX: number;
+  startY: number;
+}
+
+const SWIPE_THRESHOLD = 84;
+const FLY_OUT_MS = 145;
+const USE_NATIVE_CARD_DRIVER = Platform.OS !== "web";
 
 /**
  * Full-screen sequential transaction card deck presented on launch whenever
@@ -60,6 +71,8 @@ export function TriageDeckScreen({
   todayIso,
   classifiedThisSession,
   classifiedTotalCents,
+  queuedCount = 0,
+  syncingQueue = false,
   onApprove,
   onDismiss,
   onEditDetails,
@@ -70,15 +83,15 @@ export function TriageDeckScreen({
   const screenW = Math.min(windowWidth || 390, 440);
   const compactHeight = windowHeight > 0 && windowHeight < 720;
 
-  const [busy, setBusy] = useState(false);
   const [reduceMotion, setReduceMotion] = useState(false);
-  const [activeStamp, setActiveStamp] = useState<{
-    kind: "approve" | "ignore";
-    label: string;
-  } | null>(null);
+  const [exitingCard, setExitingCard] = useState<ExitingCardState | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const pan = useRef(new Animated.ValueXY()).current;
+  const panOffsetRef = useRef({ x: 0, y: 0 });
+  const exitAnim = useRef(new Animated.Value(0)).current;
+  const exitSeqRef = useRef(0);
+  const committedIdsRef = useRef<Set<string>>(new Set());
   const progressAnim = useRef(new Animated.Value(0)).current;
   const topCard = pendingItems[0] ?? null;
   const secondCard = pendingItems[1] ?? null;
@@ -110,14 +123,24 @@ export function TriageDeckScreen({
     return () => {
       mountedRef.current = false;
       pan.stopAnimation();
+      exitAnim.stopAnimation();
       progressAnim.stopAnimation();
       sub?.remove?.();
     };
-  }, [pan, progressAnim]);
+  }, [pan, exitAnim, progressAnim]);
+
+  useEffect(() => {
+    const activeIds = new Set(pendingItems.map((item) => item.id));
+    for (const id of committedIdsRef.current) {
+      if (!activeIds.has(id)) {
+        committedIdsRef.current.delete(id);
+      }
+    }
+  }, [pendingItems]);
 
   useEffect(() => {
     pan.setValue({ x: 0, y: 0 });
-    setActiveStamp(null);
+    panOffsetRef.current = { x: 0, y: 0 };
     setErrorMsg(null);
   }, [topCard?.id, pan]);
 
@@ -145,7 +168,6 @@ export function TriageDeckScreen({
     }).start();
   }, [targetProgress, reduceMotion, progressAnim]);
 
-  const busyRef = useRef(busy);
   const topCardRef = useRef(topCard);
   topCardRef.current = topCard;
   const dragCardIdRef = useRef<string | null>(null);
@@ -156,115 +178,89 @@ export function TriageDeckScreen({
   const reduceMotionRef = useRef(reduceMotion);
   reduceMotionRef.current = reduceMotion;
 
-  const flyAndApprove = useCallback(
-    async (category: string) => {
-      const tx = topCardRef.current;
-      if (!tx || busyRef.current) return;
-      busyRef.current = true;
-      const vis = getCategoryVisual(category);
-      setBusy(true);
-      setErrorMsg(null);
-      setActiveStamp({ kind: "approve", label: vis.shortLabel });
-
-      if (!reduceMotionRef.current) {
-        await new Promise<void>((resolve) => {
-          Animated.timing(pan, {
-            toValue: { x: screenWRef.current * 1.25, y: 18 },
-            duration: FLY_OUT_MS,
-            easing: Easing.out(Easing.cubic),
-            useNativeDriver: false,
-          }).start(() => resolve());
-        });
-      }
-
-      if (!mountedRef.current) {
-        busyRef.current = false;
+  const launchExitOverlay = useCallback(
+    (
+      tx: BudgetTransaction,
+      kind: "approve" | "ignore",
+      label: string,
+      startX: number,
+      startY: number,
+    ) => {
+      if (reduceMotionRef.current) {
+        setExitingCard(null);
         return;
       }
-      try {
-        await onApprove(tx, category);
-      } catch (err) {
-        if (!mountedRef.current) return;
-        if (topCardRef.current?.id === tx.id) {
-          if (reduceMotionRef.current) {
-            pan.setValue({ x: 0, y: 0 });
-          } else {
-            Animated.spring(pan, {
-              toValue: { x: 0, y: 0 },
-              useNativeDriver: false,
-              friction: 8,
-              tension: 80,
-            }).start();
-          }
-          setActiveStamp(null);
+      const seq = ++exitSeqRef.current;
+      exitAnim.stopAnimation();
+      exitAnim.setValue(0);
+      setExitingCard({ tx, kind, label, startX, startY });
+      Animated.timing(exitAnim, {
+        toValue: 1,
+        duration: FLY_OUT_MS,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: USE_NATIVE_CARD_DRIVER,
+      }).start(({ finished }) => {
+        if (finished && mountedRef.current && exitSeqRef.current === seq) {
+          setExitingCard(null);
+        }
+      });
+    },
+    [exitAnim],
+  );
+
+  const flyAndApprove = useCallback(
+    (category: string) => {
+      const tx = topCardRef.current;
+      if (!tx || committedIdsRef.current.has(tx.id)) return;
+      committedIdsRef.current.add(tx.id);
+      const vis = getCategoryVisual(category);
+      const { x: startX, y: startY } = panOffsetRef.current;
+      pan.stopAnimation();
+      pan.setValue({ x: 0, y: 0 });
+      panOffsetRef.current = { x: 0, y: 0 };
+      setErrorMsg(null);
+      launchExitOverlay(tx, "approve", vis.shortLabel, startX, startY);
+
+      void Promise.resolve()
+        .then(() => onApprove(tx, category))
+        .catch((err) => {
+          committedIdsRef.current.delete(tx.id);
+          if (!mountedRef.current) return;
+          setExitingCard((cur) => (cur?.tx.id === tx.id ? null : cur));
           setErrorMsg(
             err instanceof Error
               ? err.message
               : "Could not categorize transaction. Try again.",
           );
-        }
-      } finally {
-        busyRef.current = false;
-        if (mountedRef.current) {
-          setBusy(false);
-        }
-      }
+        });
     },
-    [onApprove, pan],
+    [launchExitOverlay, onApprove, pan],
   );
 
-  const flyAndDismiss = useCallback(async () => {
+  const flyAndDismiss = useCallback(() => {
     const tx = topCardRef.current;
-    if (!tx || busyRef.current) return;
-    busyRef.current = true;
-    setBusy(true);
+    if (!tx || committedIdsRef.current.has(tx.id)) return;
+    committedIdsRef.current.add(tx.id);
+    const { x: startX, y: startY } = panOffsetRef.current;
+    pan.stopAnimation();
+    pan.setValue({ x: 0, y: 0 });
+    panOffsetRef.current = { x: 0, y: 0 };
     setErrorMsg(null);
-    setActiveStamp({ kind: "ignore", label: "Ignored" });
+    launchExitOverlay(tx, "ignore", "Ignored", startX, startY);
 
-    if (!reduceMotionRef.current) {
-      await new Promise<void>((resolve) => {
-        Animated.timing(pan, {
-          toValue: { x: -screenWRef.current * 1.25, y: 18 },
-          duration: FLY_OUT_MS,
-          easing: Easing.out(Easing.cubic),
-          useNativeDriver: false,
-        }).start(() => resolve());
-      });
-    }
-
-    if (!mountedRef.current) {
-      busyRef.current = false;
-      return;
-    }
-    try {
-      await onDismiss(tx);
-    } catch (err) {
-      if (!mountedRef.current) return;
-      if (topCardRef.current?.id === tx.id) {
-        if (reduceMotionRef.current) {
-          pan.setValue({ x: 0, y: 0 });
-        } else {
-          Animated.spring(pan, {
-            toValue: { x: 0, y: 0 },
-            useNativeDriver: false,
-            friction: 8,
-            tension: 80,
-          }).start();
-        }
-        setActiveStamp(null);
+    void Promise.resolve()
+      .then(() => onDismiss(tx))
+      .catch((err) => {
+        committedIdsRef.current.delete(tx.id);
+        if (!mountedRef.current) return;
+        setExitingCard((cur) => (cur?.tx.id === tx.id ? null : cur));
         setErrorMsg(
           err instanceof Error
             ? err.message
             : "Could not ignore transaction. Try again.",
         );
-      }
-    } finally {
-      busyRef.current = false;
-      if (mountedRef.current) {
-        setBusy(false);
-      }
-    }
-  }, [onDismiss, pan]);
+      });
+  }, [launchExitOverlay, onDismiss, pan]);
 
   const flyAndApproveRef = useRef(flyAndApprove);
   flyAndApproveRef.current = flyAndApprove;
@@ -275,7 +271,6 @@ export function TriageDeckScreen({
     () =>
       PanResponder.create({
         onMoveShouldSetPanResponder: (_, g) =>
-          !busyRef.current &&
           topCardRef.current !== null &&
           Math.abs(g.dx) > 10 &&
           Math.abs(g.dx) > Math.abs(g.dy),
@@ -283,7 +278,9 @@ export function TriageDeckScreen({
           dragCardIdRef.current = topCardRef.current?.id ?? null;
         },
         onPanResponderMove: (_, g) => {
-          pan.setValue({ x: g.dx, y: g.dy * 0.2 });
+          const nextY = g.dy * 0.2;
+          panOffsetRef.current = { x: g.dx, y: nextY };
+          pan.setValue({ x: g.dx, y: nextY });
         },
         onPanResponderRelease: (_, g) => {
           const sameCard =
@@ -292,32 +289,37 @@ export function TriageDeckScreen({
           dragCardIdRef.current = null;
           if (!sameCard) {
             pan.setValue({ x: 0, y: 0 });
+            panOffsetRef.current = { x: 0, y: 0 };
             return;
           }
           if (g.dx > SWIPE_THRESHOLD) {
-            void flyAndApproveRef.current(suggestedRef.current);
+            flyAndApproveRef.current(suggestedRef.current);
           } else if (g.dx < -SWIPE_THRESHOLD) {
-            void flyAndDismissRef.current();
+            flyAndDismissRef.current();
           } else if (reduceMotionRef.current) {
             pan.setValue({ x: 0, y: 0 });
+            panOffsetRef.current = { x: 0, y: 0 };
           } else {
+            panOffsetRef.current = { x: 0, y: 0 };
             Animated.spring(pan, {
               toValue: { x: 0, y: 0 },
               friction: 7,
-              tension: 76,
-              useNativeDriver: false,
+              tension: 92,
+              useNativeDriver: USE_NATIVE_CARD_DRIVER,
             }).start();
           }
         },
         onPanResponderTerminate: () => {
           dragCardIdRef.current = null;
+          panOffsetRef.current = { x: 0, y: 0 };
           if (reduceMotionRef.current) {
             pan.setValue({ x: 0, y: 0 });
           } else {
             Animated.spring(pan, {
               toValue: { x: 0, y: 0 },
               friction: 7,
-              useNativeDriver: false,
+              tension: 92,
+              useNativeDriver: USE_NATIVE_CARD_DRIVER,
             }).start();
           }
         },
@@ -382,6 +384,20 @@ export function TriageDeckScreen({
                 {isDemo ? (
                   <View style={styles.demoTag}>
                     <Text style={styles.demoTagText}>Demo</Text>
+                  </View>
+                ) : null}
+                {queuedCount > 0 ? (
+                  <View style={styles.queuePill}>
+                    <Ionicons
+                      name={syncingQueue ? "sync-outline" : "cloud-offline-outline"}
+                      size={11}
+                      color={COLORS.info}
+                    />
+                    <Text style={styles.queuePillText}>
+                      {syncingQueue
+                        ? `Syncing ${queuedCount}`
+                        : `${queuedCount} queued`}
+                    </Text>
                   </View>
                 ) : null}
               </View>
@@ -474,19 +490,30 @@ export function TriageDeckScreen({
                   <Text style={styles.demoTagText}>Demo</Text>
                 </View>
               ) : null}
+              {queuedCount > 0 ? (
+                <View style={styles.queuePill}>
+                  <Ionicons
+                    name={syncingQueue ? "sync-outline" : "cloud-offline-outline"}
+                    size={11}
+                    color={COLORS.info}
+                  />
+                  <Text style={styles.queuePillText}>
+                    {syncingQueue
+                      ? `Syncing ${queuedCount}`
+                      : `${queuedCount} queued`}
+                  </Text>
+                </View>
+              ) : null}
             </View>
 
             <Pressable
               onPress={onProceedToHome}
-              disabled={busy}
               style={({ pressed }) => [
                 styles.skipBtn,
-                busy && styles.dimmed,
                 pressed && styles.pressedFade,
               ]}
               accessibilityRole="button"
               accessibilityLabel="Skip sorting and open Home"
-              accessibilityState={{ disabled: busy }}
             >
               <Text style={styles.skipText}>Skip</Text>
             </Pressable>
@@ -608,15 +635,12 @@ export function TriageDeckScreen({
                 styles.stamp,
                 styles.stampApprove,
                 {
-                  opacity:
-                    activeStamp?.kind === "approve" ? 1 : rightStampOpacity,
+                  opacity: rightStampOpacity,
                 },
               ]}
             >
               <Text style={styles.stampApproveText}>
-                {activeStamp?.kind === "approve"
-                  ? activeStamp.label
-                  : suggestedVis.shortLabel}
+                {suggestedVis.shortLabel}
               </Text>
             </Animated.View>
 
@@ -626,8 +650,7 @@ export function TriageDeckScreen({
                 styles.stamp,
                 styles.stampIgnore,
                 {
-                  opacity:
-                    activeStamp?.kind === "ignore" ? 1 : leftStampOpacity,
+                  opacity: leftStampOpacity,
                 },
               ]}
             >
@@ -668,6 +691,97 @@ export function TriageDeckScreen({
               {isRefund ? " · Refund" : ""}
             </Text>
           </Animated.View>
+
+          {/* Non-blocking native fly-out overlay so the next card is interactive at 0ms */}
+          {exitingCard ? (() => {
+            const exitIsRefund = exitingCard.tx.amountCents < 0;
+            const exitAmt = exitIsRefund
+              ? `+${formatCents(Math.abs(exitingCard.tx.amountCents), currencyCode)}`
+              : formatCents(exitingCard.tx.amountCents, currencyCode);
+            const exitCat = suggestCategoryForMerchant(
+              exitingCard.tx.description,
+              categories,
+            );
+            const exitVis = getCategoryVisual(exitCat);
+            const dir = exitingCard.kind === "approve" ? 1 : -1;
+            const targetX = dir * screenW * 1.18;
+            const exitTranslateX = exitAnim.interpolate({
+              inputRange: [0, 1],
+              outputRange: [exitingCard.startX, targetX],
+            });
+            const exitTranslateY = exitAnim.interpolate({
+              inputRange: [0, 1],
+              outputRange: [exitingCard.startY, 22],
+            });
+            const exitRotate = exitAnim.interpolate({
+              inputRange: [0, 1],
+              outputRange: [
+                `${Math.max(-11, Math.min(11, (exitingCard.startX / screenW) * 11)).toFixed(2)}deg`,
+                dir > 0 ? "11deg" : "-11deg",
+              ],
+            });
+            const exitOpacity = exitAnim.interpolate({
+              inputRange: [0, 0.72, 1],
+              outputRange: [1, 0.92, 0],
+            });
+            return (
+              <Animated.View
+                key={`exit-${exitingCard.tx.id}`}
+                pointerEvents="none"
+                style={[
+                  styles.cardBase,
+                  styles.frontCard,
+                  styles.exitingCard,
+                  {
+                    opacity: exitOpacity,
+                    transform: [
+                      { translateX: exitTranslateX },
+                      { translateY: exitTranslateY },
+                      { rotate: exitRotate },
+                    ],
+                  },
+                ]}
+              >
+                <View
+                  style={[
+                    styles.stamp,
+                    exitingCard.kind === "approve"
+                      ? styles.stampApprove
+                      : styles.stampIgnore,
+                  ]}
+                >
+                  <Text
+                    style={
+                      exitingCard.kind === "approve"
+                        ? styles.stampApproveText
+                        : styles.stampIgnoreText
+                    }
+                  >
+                    {exitingCard.label}
+                  </Text>
+                </View>
+                <View
+                  style={[styles.iconCircle, { backgroundColor: exitVis.bg }]}
+                >
+                  <Ionicons name={exitVis.icon} size={24} color={exitVis.color} />
+                </View>
+                <Text
+                  style={[
+                    styles.amount,
+                    exitAmt.length > 8 && styles.amountLong,
+                    exitIsRefund && styles.refundText,
+                  ]}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                >
+                  {exitAmt}
+                </Text>
+                <Text style={styles.merchant} numberOfLines={2}>
+                  {formatMerchantDisplayName(exitingCard.tx.description)}
+                </Text>
+              </Animated.View>
+            );
+          })() : null}
         </View>
         </View>
 
@@ -693,8 +807,7 @@ export function TriageDeckScreen({
                   return (
                     <Pressable
                       key={cat}
-                      onPress={() => void flyAndApprove(cat)}
-                      disabled={busy}
+                      onPress={() => flyAndApprove(cat)}
                       style={({ pressed }) => [
                         styles.chip,
                         isSuggested && styles.chipActive,
@@ -702,12 +815,10 @@ export function TriageDeckScreen({
                           (isSuggested
                             ? styles.chipActivePressed
                             : styles.chipPressed),
-                        busy && styles.dimmed,
                       ]}
                       accessibilityRole="button"
                       accessibilityLabel={`Categorize as ${vis.label}${isSuggested ? ", suggested" : ""}`}
                       accessibilityState={{
-                        disabled: busy,
                         selected: isSuggested,
                       }}
                     >
@@ -734,31 +845,25 @@ export function TriageDeckScreen({
 
           <View style={styles.dock}>
             <Pressable
-              onPress={() => void flyAndDismiss()}
-              disabled={busy}
+              onPress={flyAndDismiss}
               style={({ pressed }) => [
                 styles.dockBtn,
                 pressed && styles.dockBtnPressed,
-                busy && styles.dimmed,
               ]}
               accessibilityRole="button"
               accessibilityLabel="Ignore pending transaction"
-              accessibilityState={{ disabled: busy }}
             >
               <Ionicons name="close" size={23} color={COLORS.inkMuted} />
             </Pressable>
 
             <Pressable
               onPress={() => onEditDetails(topCard)}
-              disabled={busy}
               style={({ pressed }) => [
                 styles.dockBtn,
                 pressed && styles.dockBtnPressed,
-                busy && styles.dimmed,
               ]}
               accessibilityRole="button"
               accessibilityLabel="Edit transaction details"
-              accessibilityState={{ disabled: busy }}
             >
               <Ionicons
                 name="create-outline"
@@ -768,23 +873,16 @@ export function TriageDeckScreen({
             </Pressable>
 
             <Pressable
-              onPress={() => void flyAndApprove(suggestedCategory)}
-              disabled={busy}
+              onPress={() => flyAndApprove(suggestedCategory)}
               style={({ pressed }) => [
                 styles.dockBtn,
                 styles.dockApprove,
                 pressed && styles.dockApprovePressed,
-                busy && styles.dimmed,
               ]}
               accessibilityRole="button"
               accessibilityLabel={`Approve as ${suggestedVis.label}`}
-              accessibilityState={{ disabled: busy }}
             >
-              {busy ? (
-                <ActivityIndicator size="small" color={COLORS.white} />
-              ) : (
-                <Ionicons name="checkmark" size={25} color={COLORS.white} />
-              )}
+              <Ionicons name="checkmark" size={25} color={COLORS.white} />
             </Pressable>
           </View>
         </View>
@@ -844,6 +942,21 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: "600",
     color: COLORS.inkSecondary,
+  },
+  queuePill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: RADIUS.pill,
+    backgroundColor: COLORS.infoSoft,
+  },
+  queuePillText: {
+    fontSize: 11,
+    fontWeight: "600",
+    color: COLORS.info,
+    fontVariant: ["tabular-nums"],
   },
   skipBtn: {
     minWidth: 48,
@@ -916,6 +1029,10 @@ const styles = StyleSheet.create({
     ...SHADOWS.card,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: "rgba(0, 0, 0, 0.06)",
+  },
+  exitingCard: {
+    zIndex: 10,
+    elevation: 10,
   },
   iconCircle: {
     width: 52,

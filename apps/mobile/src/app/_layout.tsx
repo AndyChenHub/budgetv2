@@ -47,6 +47,8 @@ function RootNavigator() {
     activeMember,
     memberLinkStatus,
     myTransactions,
+    queuedMutations,
+    syncingQueue,
     triageGateDismissed,
     triageSessionStats,
     dismissTriageGate,
@@ -156,6 +158,8 @@ function RootNavigator() {
           todayIso={getLocalTodayIso()}
           classifiedThisSession={triageSessionStats.count}
           classifiedTotalCents={triageSessionStats.totalCents}
+          queuedCount={queuedMutations.length}
+          syncingQueue={syncingQueue}
           onApprove={async (tx, category) => {
             await approveInbox(tx, {
               txDate: tx.txDate,
@@ -164,13 +168,13 @@ function RootNavigator() {
               amountCents: tx.amountCents,
             });
             recordTriageClassified(tx.amountCents);
-            await Haptics.notificationAsync(
+            void Haptics.notificationAsync(
               Haptics.NotificationFeedbackType.Success,
             ).catch(() => undefined);
           }}
           onDismiss={async (tx) => {
             await dismissInbox(tx);
-            await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(
+            void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(
               () => undefined,
             );
           }}
@@ -190,7 +194,7 @@ function RootNavigator() {
             if (!editingTx) return;
             await approveInbox(editingTx, values);
             recordTriageClassified(values.amountCents);
-            await Haptics.notificationAsync(
+            void Haptics.notificationAsync(
               Haptics.NotificationFeedbackType.Success,
             ).catch(() => undefined);
           }}

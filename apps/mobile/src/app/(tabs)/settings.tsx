@@ -76,6 +76,7 @@ export default function SettingsScreen() {
     activeMember,
     setActiveMemberId,
     queuedMutations,
+    syncingQueue,
     flushOfflineQueue,
     pullingSheets,
     lastSheetPull,
@@ -1149,11 +1150,13 @@ export default function SettingsScreen() {
         </View>
 
         <View style={styles.card}>
-          <Text style={styles.cardTitle}>Offline Mutation Queue</Text>
+          <Text style={styles.cardTitle}>Background Sync Queue</Text>
           <Text style={styles.cardSub}>
             {queuedMutations.length === 0
               ? "All device edits are synced."
-              : `${queuedMutations.length} change(s) waiting to replay safely with UUID idempotency keys.`}
+              : syncingQueue
+                ? `Syncing ${queuedMutations.length} change(s) in the background…`
+                : `${queuedMutations.length} change(s) queued to replay safely with UUID idempotency keys.`}
           </Text>
           {queuedMutations.length > 0 ? (
             <Pressable
@@ -1161,7 +1164,9 @@ export default function SettingsScreen() {
               style={styles.actionBtn}
               accessibilityRole="button"
             >
-              <Text style={styles.actionBtnText}>Retry Queue Now</Text>
+              <Text style={styles.actionBtnText}>
+                {syncingQueue ? "Syncing…" : "Retry Queue Now"}
+              </Text>
             </Pressable>
           ) : null}
         </View>

@@ -80,6 +80,8 @@ export default function FinanceDashboardScreen() {
     myTransactions,
     myUnsortedCount,
     queuedMutations,
+    syncingQueue,
+    flushOfflineQueue,
     refresh,
     createManual,
     approveInbox,
@@ -589,19 +591,39 @@ export default function FinanceDashboardScreen() {
             </Pressable>
           ) : null}
 
-          {queuedMutations.length > 0 ? (
-            <View style={styles.infoBanner}>
-              <Ionicons
-                name="cloud-offline-outline"
-                size={14}
-                color={COLORS.info}
-              />
-              <Text style={styles.infoText}>
-                {queuedMutations.length} offline edit
-                {queuedMutations.length === 1 ? "" : "s"} queued — pull to sync
-              </Text>
-            </View>
-          ) : null}
+          {queuedMutations.length > 0 ? (() => {
+            const hasDeferred = queuedMutations.some((q) => q.attempts > 0);
+            const activelySyncing = syncingQueue || !hasDeferred;
+            const n = queuedMutations.length;
+            return activelySyncing ? (
+              <View style={styles.infoBanner}>
+                <Ionicons
+                  name="sync-outline"
+                  size={14}
+                  color={COLORS.info}
+                />
+                <Text style={styles.infoText}>
+                  Syncing {n} update{n === 1 ? "" : "s"} in background…
+                </Text>
+              </View>
+            ) : (
+              <Pressable
+                onPress={() => void flushOfflineQueue()}
+                style={styles.infoBanner}
+                accessibilityRole="button"
+                accessibilityLabel={`Retry syncing ${n} queued updates`}
+              >
+                <Ionicons
+                  name="cloud-offline-outline"
+                  size={14}
+                  color={COLORS.info}
+                />
+                <Text style={styles.infoText}>
+                  {n} update{n === 1 ? "" : "s"} queued offline — tap to retry
+                </Text>
+              </Pressable>
+            );
+          })() : null}
 
           {error ? (
             <View style={styles.errBanner} accessibilityRole="alert">
@@ -1396,7 +1418,7 @@ export default function FinanceDashboardScreen() {
             await createManual(values);
             showToast("Logged & syncing to Sheet");
           }
-          await Haptics.notificationAsync(
+          void Haptics.notificationAsync(
             Haptics.NotificationFeedbackType.Success,
           ).catch(() => undefined);
         }}

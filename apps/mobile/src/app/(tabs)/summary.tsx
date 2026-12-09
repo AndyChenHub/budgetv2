@@ -1888,14 +1888,14 @@ export default function SummaryScreen() {
         onSubmit={async (values) => {
           if (!editingTx) return;
           await editLogged(editingTx, values);
-          await Haptics.notificationAsync(
+          void Haptics.notificationAsync(
             Haptics.NotificationFeedbackType.Success,
           ).catch(() => undefined);
           showToast("Updated & queued Sheet sync");
         }}
         onDelete={async (tx) => {
           await deleteTransaction(tx);
-          await Haptics.notificationAsync(
+          void Haptics.notificationAsync(
             Haptics.NotificationFeedbackType.Success,
           ).catch(() => undefined);
           showToast("Deleted & queued Sheet clear");
