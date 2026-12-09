@@ -8,6 +8,7 @@ import {
   computeMonthlySummary,
   computeMonthlyTrend,
   computeYearlyCashflow,
+  computeYearlyMonthlySavings,
   formatMonthLabel,
   getAvailableMonths,
   getMemberSummaryColors,
@@ -383,5 +384,70 @@ describe("summary helpers", () => {
     });
     expect(detail.isOverBudget).toBe(true);
     expect(detail.leftToSpendCents).toBe(-1);
+  });
+
+  it("computes chronological monthly savings and running YTD cumulative balance across a year", () => {
+    const txs = [
+      tx({ id: "y1", memberId: "m1", budgetScope: "personal", txDate: "2026-01-10", amountCents: 100000 }),
+      tx({ id: "y2", memberId: "m2", budgetScope: "together", txDate: "2026-02-14", amountCents: 350000 }),
+      tx({ id: "y3", memberId: "m2", budgetScope: "personal", txDate: "2026-02-20", amountCents: -20000 }),
+      tx({ id: "y4", memberId: "m1", budgetScope: "personal", txDate: "2025-12-30", amountCents: 999999 }),
+      tx({ id: "y5", memberId: "m1", budgetScope: "personal", txDate: "2026-04-02", amountCents: 50000 }),
+    ];
+    const recurring: RecurringItem[] = [
+      {
+        id: "ri1",
+        householdId: "h1",
+        memberId: "m1",
+        kind: "income",
+        budgetScope: "personal",
+        name: "Salary",
+        categoryType: null,
+        amountCents: 500000,
+        isActive: true,
+        createdAt: "2026-01-01T00:00:00Z",
+        updatedAt: "2026-01-01T00:00:00Z",
+      },
+      {
+        id: "re1",
+        householdId: "h1",
+        memberId: "m1",
+        kind: "expense",
+        budgetScope: "together",
+        name: "Rent",
+        categoryType: null,
+        amountCents: 200000,
+        isActive: true,
+        createdAt: "2026-01-01T00:00:00Z",
+        updatedAt: "2026-01-01T00:00:00Z",
+      },
+    ];
+
+    const rows = computeYearlyMonthlySavings(txs, recurring, 2026, 3, "all");
+    expect(rows).toHaveLength(3);
+    expect(rows[0]).toMatchObject({
+      monthKey: "2026-01",
+      label: "January",
+      variableSpentCents: 100000,
+      netSavingsCents: 200000,
+      cumulativeSavingsCents: 200000,
+      transactionCount: 1,
+    });
+    expect(rows[1]).toMatchObject({
+      monthKey: "2026-02",
+      label: "February",
+      variableSpentCents: 330000,
+      netSavingsCents: -30000,
+      cumulativeSavingsCents: 170000,
+      transactionCount: 2,
+    });
+    expect(rows[2]).toMatchObject({
+      monthKey: "2026-03",
+      label: "March",
+      variableSpentCents: 0,
+      netSavingsCents: 300000,
+      cumulativeSavingsCents: 470000,
+      transactionCount: 0,
+    });
   });
 });

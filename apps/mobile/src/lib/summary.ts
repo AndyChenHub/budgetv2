@@ -199,6 +199,100 @@ export function computeYearlyCashflow(
   };
 }
 
+export interface YearlyMonthSavingsRow {
+  monthKey: string; // YYYY-MM
+  monthNumber: number; // 1..12
+  label: string; // e.g. "January"
+  shortLabel: string; // e.g. "Jan"
+  recurringIncomeCents: number;
+  recurringExpenseCents: number;
+  variableSpentCents: number;
+  totalOutflowCents: number;
+  netSavingsCents: number;
+  cumulativeSavingsCents: number;
+  transactionCount: number;
+}
+
+const FULL_MONTH_NAMES = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+] as const;
+
+/**
+ * Computes chronological (Jan..throughMonth) integer-cent monthly savings rows
+ * and running YTD cumulative totals for a calendar year and budget scope.
+ */
+export function computeYearlyMonthlySavings(
+  transactions: ReadonlyArray<BudgetTransaction>,
+  recurringItems: ReadonlyArray<RecurringItem>,
+  year: number,
+  throughMonth: number,
+  scopeKey: BudgetScopeKey = "all",
+): YearlyMonthSavingsRow[] {
+  const safeMonth = Math.max(1, Math.min(12, Math.floor(throughMonth || 1)));
+  const yearPrefix = `${String(year).padStart(4, "0")}-`;
+
+  let monthlyIncomeCents = 0;
+  let monthlyExpenseCents = 0;
+  for (const item of recurringItems) {
+    if (!item.isActive) continue;
+    if (!matchesBudgetViewScope(item, scopeKey)) continue;
+    if (item.kind === "income") {
+      monthlyIncomeCents += item.amountCents;
+    } else {
+      monthlyExpenseCents += item.amountCents;
+    }
+  }
+
+  const spendByMonth = new Map<number, { spentCents: number; count: number }>();
+  for (const tx of transactions) {
+    if (tx.status !== "logged" || !tx.txDate.startsWith(yearPrefix)) continue;
+    const mNum = Number(tx.txDate.slice(5, 7));
+    if (!Number.isInteger(mNum) || mNum < 1 || mNum > safeMonth) continue;
+    if (!matchesBudgetViewScope(tx, scopeKey)) continue;
+    const prev = spendByMonth.get(mNum) ?? { spentCents: 0, count: 0 };
+    spendByMonth.set(mNum, {
+      spentCents: prev.spentCents + tx.amountCents,
+      count: prev.count + 1,
+    });
+  }
+
+  const rows: YearlyMonthSavingsRow[] = [];
+  let runningCents = 0;
+  for (let m = 1; m <= safeMonth; m += 1) {
+    const agg = spendByMonth.get(m) ?? { spentCents: 0, count: 0 };
+    const totalOutflowCents = monthlyExpenseCents + agg.spentCents;
+    const netSavingsCents = monthlyIncomeCents - totalOutflowCents;
+    runningCents += netSavingsCents;
+    const fullName = FULL_MONTH_NAMES[m - 1]!;
+    rows.push({
+      monthKey: `${yearPrefix}${String(m).padStart(2, "0")}`,
+      monthNumber: m,
+      label: fullName,
+      shortLabel: fullName.slice(0, 3),
+      recurringIncomeCents: monthlyIncomeCents,
+      recurringExpenseCents: monthlyExpenseCents,
+      variableSpentCents: agg.spentCents,
+      totalOutflowCents,
+      netSavingsCents,
+      cumulativeSavingsCents: runningCents,
+      transactionCount: agg.count,
+    });
+  }
+
+  return rows;
+}
+
 export interface MemberAccentPalette {
   /** Accessible saturated accent for light surfaces (`#FFFFFF` / `#F2F2F7`). */
   color: string;

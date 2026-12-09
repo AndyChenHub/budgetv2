@@ -37,6 +37,7 @@ import {
   type EditorMode,
 } from "../../components/TransactionEditorModal";
 import { TransactionRow } from "../../components/TransactionRow";
+import { YearlySavingsBreakdownModal } from "../../components/YearlySavingsBreakdownModal";
 import { useBudget } from "../../context/BudgetContext";
 import { formatCategoryLabel, getCategoryVisual } from "../../lib/categories";
 import { getCurrentMonthKey, getLocalTodayIso } from "../../lib/id";
@@ -166,6 +167,7 @@ export default function FinanceDashboardScreen() {
   const months = monthRange.monthsDesc;
 
   const [selectedMonth, setSelectedMonth] = useState(currentMonth);
+  const [yearlyModalOpen, setYearlyModalOpen] = useState(false);
   const [drawerCategory, setDrawerCategory] = useState<string | null>(null); // "ALL" or category key
   const [drawerQuery, setDrawerQuery] = useState("");
   const [editorVisible, setEditorVisible] = useState(false);
@@ -181,14 +183,23 @@ export default function FinanceDashboardScreen() {
     tx: BudgetTransaction | null;
   } | null>(null);
   const drawerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingYearlyActionRef = useRef<(() => void) | null>(null);
+  const yearlyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const allHouseholdYearsDesc = useMemo(() => {
+    const monthsAll = getAvailableMonths(transactions, currentMonth);
+    return buildContinuousMonthRange(monthsAll, currentMonth).yearsDesc;
+  }, [transactions, currentMonth]);
 
   useEffect(() => {
     setEditorVisible(false);
     setSelectedTx(null);
     setDrawerCategory(null);
+    setYearlyModalOpen(false);
     setFocusedSliceKey(null);
     setScope(activeMember?.id ?? "together");
     pendingDrawerActionRef.current = null;
+    pendingYearlyActionRef.current = null;
   }, [activeMember?.id]);
 
   useEffect(() => {
@@ -199,8 +210,32 @@ export default function FinanceDashboardScreen() {
     return () => {
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
       if (drawerTimerRef.current) clearTimeout(drawerTimerRef.current);
+      if (yearlyTimerRef.current) clearTimeout(yearlyTimerRef.current);
     };
   }, []);
+
+  function flushPendingYearlyAction() {
+    if (yearlyTimerRef.current) {
+      clearTimeout(yearlyTimerRef.current);
+      yearlyTimerRef.current = null;
+    }
+    const fn = pendingYearlyActionRef.current;
+    if (!fn) return;
+    pendingYearlyActionRef.current = null;
+    fn();
+  }
+
+  function transitionFromYearlyModal(action: () => void) {
+    if (Platform.OS === "ios") {
+      pendingYearlyActionRef.current = action;
+      setYearlyModalOpen(false);
+      if (yearlyTimerRef.current) clearTimeout(yearlyTimerRef.current);
+      yearlyTimerRef.current = setTimeout(flushPendingYearlyAction, 320);
+    } else {
+      setYearlyModalOpen(false);
+      action();
+    }
+  }
 
   function flushPendingDrawerAction() {
     if (drawerTimerRef.current) {
@@ -1136,19 +1171,18 @@ export default function FinanceDashboardScreen() {
               </View>
             </View>
 
-            {/* Docked Joint Yearly Savings Goal progress bar (synced via Supabase) */}
+            {/* Docked Joint Yearly Savings Goal progress bar (opens monthly drill-down) */}
             <Pressable
-              onPress={() =>
-                goalProgress.needsIncomeSetup
-                  ? openSetupWizard()
-                  : router.push("/(tabs)/settings")
-              }
+              onPress={() => {
+                void Haptics.selectionAsync().catch(() => undefined);
+                setYearlyModalOpen(true);
+              }}
               style={({ pressed }) => [
                 styles.goalDock,
                 pressed && styles.goalDockPressed,
               ]}
               accessibilityRole="button"
-              accessibilityLabel={`Manage ${goalProgress.name}: ${goalProgress.percent}% complete`}
+              accessibilityLabel={`View ${goalProgress.name} monthly breakdown: ${goalProgress.percent}% complete`}
             >
               <View style={styles.goalTop}>
                 <Text style={styles.goalDockTitle} numberOfLines={1}>
@@ -1520,6 +1554,38 @@ export default function FinanceDashboardScreen() {
           </ScrollView>
         </SafeAreaView>
       </Modal>
+
+      {/* Joint Yearly Savings Multi-Level Drill-Down Sheet */}
+      <YearlySavingsBreakdownModal
+        visible={yearlyModalOpen}
+        initialYear={effectiveYear}
+        currentYear={Number(todayIso.slice(0, 4))}
+        currentMonthNum={Number(todayIso.slice(5, 7))}
+        availableYearsDesc={allHouseholdYearsDesc}
+        todayIso={todayIso}
+        household={household}
+        members={members}
+        activeMember={activeMember}
+        transactions={transactions}
+        recurringItems={recurringItems}
+        savingsGoal={savingsGoal}
+        onClose={() => setYearlyModalOpen(false)}
+        onDismiss={flushPendingYearlyAction}
+        onOpenSettings={() =>
+          transitionFromYearlyModal(() => router.push("/(tabs)/settings"))
+        }
+        onOpenSetupWizard={() =>
+          transitionFromYearlyModal(() => openSetupWizard())
+        }
+        onOpenMonthInSummary={(monthKey) =>
+          transitionFromYearlyModal(() =>
+            router.push({ pathname: "/(tabs)/summary", params: { month: monthKey } }),
+          )
+        }
+        onEditTransaction={(tx) =>
+          transitionFromYearlyModal(() => openEdit(tx))
+        }
+      />
 
       {/* Transaction Create / Edit / View Modal */}
       <TransactionEditorModal
