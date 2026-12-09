@@ -149,9 +149,14 @@ interface BudgetContextValue {
   dismissTriageGate: () => void;
   reopenTriageDeck: () => void;
   recordTriageClassified: (amountCents: number) => void;
-  /** Household-synced integer-cent yearly savings goal. */
+  /** Household-synced integer-cent joint yearly savings goal. */
   savingsGoal: YearlySavingsGoal;
   updateSavingsGoal: (next: SavingsGoalConfig) => Promise<void>;
+  /** One-time guided budgeting setup wizard (auto-opens once per member; re-runnable in Settings). */
+  setupWizardOpen: boolean;
+  openSetupWizard: () => void;
+  closeSetupWizard: () => void;
+  completeSetup: () => Promise<void>;
   /** Apple Wallet Shortcuts connection status & setup popup controls. */
   walletConnection: WalletConnectionStatus;
   walletPrefsLoaded: boolean;
@@ -246,6 +251,7 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
   );
   const [walletPrefsLoaded, setWalletPrefsLoaded] = useState(false);
   const [walletModalOpen, setWalletModalOpen] = useState(false);
+  const [setupWizardOpen, setSetupWizardOpen] = useState(false);
   const fetchSeqRef = useRef(0);
   const sessionEpochRef = useRef(0);
   const walletEpochRef = useRef(0);
@@ -320,6 +326,7 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
           setWalletPrefs(DEFAULT_WALLET_CONNECT_PREFS);
           setWalletPrefsLoaded(false);
           setWalletModalOpen(false);
+          setSetupWizardOpen(false);
           setError(null);
           setConflictNotice(null);
         }
@@ -355,6 +362,7 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
         setWalletPrefs(DEFAULT_WALLET_CONNECT_PREFS);
         setWalletPrefsLoaded(false);
         setWalletModalOpen(false);
+        setSetupWizardOpen(false);
         setError(null);
         setConflictNotice(null);
         setLoading(false);
@@ -1114,12 +1122,32 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
           next.savedOverrideCents === null
             ? null
             : Math.max(0, Math.round(next.savedOverrideCents)),
-        scope: next.scope || "all",
+        scope: "all",
       });
       setHousehold(updated);
     },
     [activeMember, household.id, repo],
   );
+
+  const openSetupWizard = useCallback(() => {
+    setSetupWizardOpen(true);
+  }, []);
+
+  const closeSetupWizard = useCallback(() => {
+    setSetupWizardOpen(false);
+  }, []);
+
+  const completeSetup = useCallback(async () => {
+    if (!activeMember) {
+      setSetupWizardOpen(false);
+      return;
+    }
+    const updated = await repo.completeMySetup(activeMember.id);
+    setMembers((prev) =>
+      prev.map((m) => (m.id === updated.id ? updated : m)),
+    );
+    setSetupWizardOpen(false);
+  }, [activeMember, repo]);
 
   const walletStorageKey = useMemo(() => {
     if (isDemo) {
@@ -1332,6 +1360,10 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
       recordTriageClassified,
       savingsGoal,
       updateSavingsGoal,
+      setupWizardOpen,
+      openSetupWizard,
+      closeSetupWizard,
+      completeSetup,
       walletConnection,
       walletPrefsLoaded,
       walletModalOpen,
@@ -1384,6 +1416,10 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
       recordTriageClassified,
       savingsGoal,
       updateSavingsGoal,
+      setupWizardOpen,
+      openSetupWizard,
+      closeSetupWizard,
+      completeSetup,
       walletConnection,
       walletPrefsLoaded,
       walletModalOpen,

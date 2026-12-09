@@ -50,6 +50,8 @@ export interface Member {
   categoryBudgets: Record<string, number>;
   avatarColor: string;
   isActive: boolean;
+  /** Timestamp when this member completed (or dismissed) the one-time setup wizard. */
+  setupCompletedAt?: string | null;
   createdAt: string;
 }
 

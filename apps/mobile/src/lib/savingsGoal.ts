@@ -4,25 +4,32 @@ export type SavingsGoalConfig = YearlySavingsGoal;
 
 export interface YearlySavingsGoalProgress {
   name: string;
-  scope: string;
+  /** Yearly savings goal is strictly joint across the full household (`"all"`). */
+  scope: "all";
   year: number;
   throughMonth: number;
   periodLabel: string;
-  /** Signed saved integer cents (may be negative when auto-tracking YTD net cashflow in deficit). */
+  /** Non-negative progress toward the goal (0 when awaiting income setup or net deficit). */
   savedCents: number;
+  /** Raw signed YTD net cashflow in auto mode (or manual saved override). */
+  netCents: number;
+  /** Positive deficit magnitude when income is configured yet spending exceeds income. */
+  deficitCents: number;
   targetCents: number;
   remainingCents: number;
-  /** Signed percent clamped to -999..999 for headline display. */
+  /** Display percentage clamped to 0..999 (never shows confusing negative progress). */
   percent: number;
-  /** Non-negative fill percent clamped to 0..100 for visual progress tracks. */
+  /** Visual progress track fill clamped to 0..100. */
   barPercent: number;
   isComplete: boolean;
   isAutoFromCashflow: boolean;
   hasIncomeConfigured: boolean;
+  /** True in auto mode when no recurring monthly income has been entered yet. */
+  needsIncomeSetup: boolean;
 }
 
 export const DEFAULT_YEARLY_SAVINGS_GOAL: YearlySavingsGoal = {
-  name: "Yearly Savings Goal",
+  name: "Joint Yearly Savings Goal",
   targetCents: 1_200_000, // $12,000.00 default integer cents until customized
   savedOverrideCents: null,
   scope: "all",
@@ -52,7 +59,7 @@ export function formatYtdPeriodLabel(year: number, throughMonth: number): string
   return `Jan–${SHORT_MONTHS[m - 1]} ${year}`;
 }
 
-/** Safely normalizes raw JSON/object household goal state into integer cents. */
+/** Safely normalizes raw household yearly goal JSON into joint integer-cent state. */
 export function normalizeYearlySavingsGoal(raw: unknown): YearlySavingsGoal {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     return { ...DEFAULT_YEARLY_SAVINGS_GOAL };
@@ -76,17 +83,14 @@ export function normalizeYearlySavingsGoal(raw: unknown): YearlySavingsGoal {
       savedOverrideCents = n;
     }
   }
-  const scope =
-    typeof obj.scope === "string" && obj.scope.trim().length > 0
-      ? obj.scope.trim()
-      : "all";
-  return { name, targetCents, savedOverrideCents, scope };
+  return { name, targetCents, savedOverrideCents, scope: "all" };
 }
 
 /**
- * Computes integer-cent yearly savings goal progress from year-to-date net
- * cashflow (`ytdIncome - ytdRecurringExpenses - ytdVariableSpent`), or uses
- * the user's explicit manual saved override when configured.
+ * Computes integer-cent joint yearly savings goal progress from household
+ * year-to-date net cashflow (`ytdIncome - ytdRecurringExpenses - ytdVariableSpent`),
+ * or uses the manual saved override when set. Avoids misleading negative percentages
+ * when recurring monthly income has not been configured yet or cashflow is in deficit.
  */
 export function computeYearlySavingsGoalProgress(
   config: YearlySavingsGoal,
@@ -100,28 +104,36 @@ export function computeYearlySavingsGoalProgress(
   const targetCents = Math.max(MIN_GOAL_CENTS, config.targetCents);
   const throughMonth = Math.max(1, Math.min(12, Math.floor(options.throughMonth || 1)));
   const isAutoFromCashflow = config.savedOverrideCents === null;
-  const savedCents = isAutoFromCashflow
+  const hasIncomeConfigured = Boolean(options.hasIncomeConfigured);
+  const needsIncomeSetup = isAutoFromCashflow && !hasIncomeConfigured;
+
+  const netCents = isAutoFromCashflow
     ? ytdNetSavingsCents
     : Math.max(0, config.savedOverrideCents ?? 0);
+  const savedCents = needsIncomeSetup ? 0 : Math.max(0, netCents);
+  const deficitCents = !needsIncomeSetup && netCents < 0 ? Math.abs(netCents) : 0;
 
   const remainingCents = Math.max(0, targetCents - savedCents);
   const rawPct = Math.round((savedCents / targetCents) * 100);
-  const percent = Math.max(-999, Math.min(rawPct, 999));
+  const percent = Math.max(0, Math.min(rawPct, 999));
   const barPercent = Math.max(0, Math.min(rawPct, 100));
 
   return {
     name: config.name,
-    scope: config.scope,
+    scope: "all",
     year: options.year,
     throughMonth,
     periodLabel: formatYtdPeriodLabel(options.year, throughMonth),
     savedCents,
+    netCents,
+    deficitCents,
     targetCents,
     remainingCents,
     percent,
     barPercent,
     isComplete: savedCents >= targetCents,
     isAutoFromCashflow,
-    hasIncomeConfigured: Boolean(options.hasIncomeConfigured),
+    hasIncomeConfigured,
+    needsIncomeSetup,
   };
 }

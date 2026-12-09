@@ -124,16 +124,16 @@ describe("summary helpers", () => {
     expect(annieOnly.totalCents).toBe(5000);
     expect(annieOnly.totalBudgetCents).toBe(61000);
 
-    // Uncapped category (budgetCents === 0) must NOT be flagged over budget just because another category has a cap.
-    const uncappedSpend = computeMonthlySummary(
+    // A $0-budget category IS flagged over budget as soon as positive net spend occurs.
+    const zeroBudgetSpend = computeMonthlySummary(
       [tx({ id: "u1", memberId: "m1", categoryType: "TRAVEL", amountCents: 1200 })],
       MEMBERS,
       "2026-12",
       { memberId: "m1", categories: ["GROCERIES", "TRAVEL"] },
     );
-    const travel = uncappedSpend.byCategory.find((c) => c.category === "TRAVEL")!;
+    const travel = zeroBudgetSpend.byCategory.find((c) => c.category === "TRAVEL")!;
     expect(travel.budgetCents).toBe(0);
-    expect(travel.isOverBudget).toBe(false);
+    expect(travel.isOverBudget).toBe(true);
   });
 
   it("formats readable month labels and returns YYYY-MM for current month", () => {
@@ -359,5 +359,29 @@ describe("summary helpers", () => {
       ytdNetSavingsCents: 3550000,
       hasIncomeConfigured: true,
     });
+  });
+
+  it("flags $0-budget categories as over budget at $0.01+ spend, but not at $0 or net credit", () => {
+    const txs = [
+      tx({ id: "z1", memberId: "m2", budgetScope: "personal", txDate: "2026-12-05", categoryType: "SHOPPING", amountCents: 1 }),
+      tx({ id: "z2", memberId: "m2", budgetScope: "personal", txDate: "2026-12-05", categoryType: "TRAVEL", amountCents: -250 }),
+    ];
+    const sum = computeMonthlySummary(txs, MEMBERS, "2026-12", {
+      scopeKey: "m2",
+      categories: ["SHOPPING", "TRAVEL", "AUTO"],
+    });
+    const shopping = sum.byCategory.find((c) => c.category === "SHOPPING")!;
+    const travel = sum.byCategory.find((c) => c.category === "TRAVEL")!;
+    const auto = sum.byCategory.find((c) => c.category === "AUTO")!;
+
+    expect(shopping).toMatchObject({ budgetCents: 0, totalCents: 1, leftToSpendCents: -1, isOverBudget: true });
+    expect(travel).toMatchObject({ budgetCents: 0, totalCents: -250, isOverBudget: false });
+    expect(auto).toMatchObject({ budgetCents: 0, totalCents: 0, isOverBudget: false });
+
+    const detail = computeCategoryDetailBreakdown(txs, MEMBERS, "2026-12", "SHOPPING", {
+      scopeKey: "m2",
+    });
+    expect(detail.isOverBudget).toBe(true);
+    expect(detail.leftToSpendCents).toBe(-1);
   });
 });

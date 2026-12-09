@@ -89,6 +89,7 @@ export default function FinanceDashboardScreen() {
     deleteTransaction,
     reopenTriageDeck,
     savingsGoal,
+    openSetupWizard,
     walletConnection,
     openWalletConnectModal,
     simulateApplePayTap,
@@ -335,12 +336,6 @@ export default function FinanceDashboardScreen() {
 
   const effectiveYear = Number(effectiveMonth.slice(0, 4));
   const effectiveMonthNum = Number(effectiveMonth.slice(5, 7));
-  const yearlyGoalScopeKey = savingsGoal.scope || "all";
-  const yearlyGoalScopeLabel = useMemo(() => {
-    if (yearlyGoalScopeKey === "all") return "Household";
-    if (yearlyGoalScopeKey === "together") return "Together";
-    return memberLookup.get(yearlyGoalScopeKey)?.displayName ?? "Personal";
-  }, [yearlyGoalScopeKey, memberLookup]);
 
   const yearlyCashflow = useMemo(
     () =>
@@ -349,15 +344,9 @@ export default function FinanceDashboardScreen() {
         recurringItems,
         effectiveYear,
         effectiveMonthNum,
-        yearlyGoalScopeKey,
+        "all",
       ),
-    [
-      transactions,
-      recurringItems,
-      effectiveYear,
-      effectiveMonthNum,
-      yearlyGoalScopeKey,
-    ],
+    [transactions, recurringItems, effectiveYear, effectiveMonthNum],
   );
 
   const goalProgress = useMemo(
@@ -1147,15 +1136,19 @@ export default function FinanceDashboardScreen() {
               </View>
             </View>
 
-            {/* Docked Yearly Savings Goal progress bar (synced via Supabase) */}
+            {/* Docked Joint Yearly Savings Goal progress bar (synced via Supabase) */}
             <Pressable
-              onPress={() => router.push("/(tabs)/settings")}
+              onPress={() =>
+                goalProgress.needsIncomeSetup
+                  ? openSetupWizard()
+                  : router.push("/(tabs)/settings")
+              }
               style={({ pressed }) => [
                 styles.goalDock,
                 pressed && styles.goalDockPressed,
               ]}
               accessibilityRole="button"
-              accessibilityLabel={`Manage ${goalProgress.name} in Settings: ${goalProgress.percent}% complete`}
+              accessibilityLabel={`Manage ${goalProgress.name}: ${goalProgress.percent}% complete`}
             >
               <View style={styles.goalTop}>
                 <Text style={styles.goalDockTitle} numberOfLines={1}>
@@ -1189,23 +1182,57 @@ export default function FinanceDashboardScreen() {
               />
 
               <View style={styles.goalFoot}>
-                <Text style={styles.goalSaved}>
-                  {goalProgress.savedCents < 0 ? "−" : ""}
-                  {formatCents(
-                    Math.abs(goalProgress.savedCents),
-                    household.currencyCode,
-                  )}{" "}
-                  <Text style={styles.goalFootMuted}>
-                    {goalProgress.isAutoFromCashflow
-                      ? `${yearlyGoalScopeLabel} net`
-                      : "saved"}
-                  </Text>
-                </Text>
-                <Text style={styles.goalFootMuted}>
-                  {goalProgress.isComplete
-                    ? `Goal reached (${formatCents(goalProgress.targetCents, household.currencyCode)})`
-                    : `${formatCents(goalProgress.remainingCents, household.currencyCode)} left of ${formatCents(goalProgress.targetCents, household.currencyCode)}`}
-                </Text>
+                {goalProgress.needsIncomeSetup ? (
+                  <>
+                    <Text style={styles.goalFootMuted}>
+                      Add monthly income to auto-track
+                    </Text>
+                    <Text style={styles.goalFootMuted}>
+                      Goal{" "}
+                      {formatCents(
+                        goalProgress.targetCents,
+                        household.currencyCode,
+                      )}
+                    </Text>
+                  </>
+                ) : goalProgress.deficitCents > 0 ? (
+                  <>
+                    <Text style={[styles.goalSaved, styles.cashflowNegative]}>
+                      −
+                      {formatCents(
+                        goalProgress.deficitCents,
+                        household.currencyCode,
+                      )}{" "}
+                      <Text style={styles.goalFootMuted}>joint net</Text>
+                    </Text>
+                    <Text style={styles.goalFootMuted}>
+                      Target{" "}
+                      {formatCents(
+                        goalProgress.targetCents,
+                        household.currencyCode,
+                      )}
+                    </Text>
+                  </>
+                ) : (
+                  <>
+                    <Text style={styles.goalSaved}>
+                      {formatCents(
+                        goalProgress.savedCents,
+                        household.currencyCode,
+                      )}{" "}
+                      <Text style={styles.goalFootMuted}>
+                        {goalProgress.isAutoFromCashflow
+                          ? "joint saved"
+                          : "saved"}
+                      </Text>
+                    </Text>
+                    <Text style={styles.goalFootMuted}>
+                      {goalProgress.isComplete
+                        ? `Goal reached (${formatCents(goalProgress.targetCents, household.currencyCode)})`
+                        : `${formatCents(goalProgress.remainingCents, household.currencyCode)} left of ${formatCents(goalProgress.targetCents, household.currencyCode)}`}
+                    </Text>
+                  </>
+                )}
               </View>
             </Pressable>
           </View>
@@ -1259,8 +1286,9 @@ export default function FinanceDashboardScreen() {
               {orderedCategories.map((row, idx) => {
                 const vis = getCategoryVisual(row.category);
                 const isLast = idx === orderedCategories.length - 1;
-                const barWidth =
-                  row.budgetPercent !== null
+                const barWidth = row.isOverBudget
+                  ? 100
+                  : row.budgetPercent !== null
                     ? Math.min(row.budgetPercent, 100)
                     : row.percent;
                 const isHigh =
@@ -1313,6 +1341,7 @@ export default function FinanceDashboardScreen() {
                           style={[
                             styles.catAmt,
                             row.totalCents === 0 && styles.catAmtZero,
+                            row.isOverBudget && styles.cashflowNegative,
                             isCredit && styles.catAmtCredit,
                           ]}
                         >
@@ -1323,11 +1352,13 @@ export default function FinanceDashboardScreen() {
                         <Text
                           style={[styles.catSubAmt, isHigh && styles.catSubOver]}
                         >
-                          {row.budgetCents > 0
-                            ? `of ${formatCompactCents(row.budgetCents)}`
-                            : row.totalCents > 0
-                              ? `${row.percent}%`
-                              : "—"}
+                          {row.isOverBudget
+                            ? `Over ${formatCents(Math.abs(row.leftToSpendCents), household.currencyCode)}`
+                            : row.budgetCents > 0
+                              ? `of ${formatCompactCents(row.budgetCents)}`
+                              : isCredit
+                                ? "Credit"
+                                : "$0"}
                         </Text>
                       </View>
 

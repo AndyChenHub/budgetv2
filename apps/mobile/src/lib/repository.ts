@@ -71,6 +71,7 @@ export interface BudgetRepository {
     actorMemberId?: string,
   ): Promise<RecurringItem>;
   deleteRecurringItem(input: DeleteRecurringItemInput): Promise<void>;
+  completeMySetup(actorMemberId?: string): Promise<Member>;
   rotateMyIngestToken(tokenHash: string): Promise<RotateIngestTokenResult>;
   subscribe(onChange: () => void): () => void;
   simulateApplePayTap?(memberId: string): Promise<BudgetTransaction>;
@@ -157,6 +158,8 @@ function mapMemberRow(m: Record<string, unknown>): Member {
     categoryBudgets: normalizeBudgets(m.category_budgets),
     avatarColor: String(m.avatar_color),
     isActive: Boolean(m.is_active),
+    setupCompletedAt:
+      typeof m.setup_completed_at === "string" ? m.setup_completed_at : null,
     createdAt: String(m.created_at),
   };
 }
@@ -255,7 +258,7 @@ export class SupabaseBudgetRepository implements BudgetRepository {
     const { data, error } = await this.client
       .from("members_public")
       .select(
-        "id, household_id, auth_user_id, display_name, sheet_code, category_budgets, avatar_color, is_active, created_at",
+        "id, household_id, auth_user_id, display_name, sheet_code, category_budgets, avatar_color, is_active, setup_completed_at, created_at",
       )
       .eq("household_id", this.householdId)
       .eq("is_active", true)
@@ -449,7 +452,7 @@ export class SupabaseBudgetRepository implements BudgetRepository {
       p_name: parsed.name,
       p_target_cents: parsed.targetCents,
       p_saved_override_cents: parsed.savedOverrideCents,
-      p_scope: parsed.scope,
+      p_scope: "all",
     });
     if (error || !data) {
       throw new Error(error?.message ?? "Failed to update yearly savings goal");
@@ -485,6 +488,14 @@ export class SupabaseBudgetRepository implements BudgetRepository {
     if (error) {
       throw new Error(error.message);
     }
+  }
+
+  async completeMySetup(): Promise<Member> {
+    const { data, error } = await this.client.rpc("complete_my_setup");
+    if (error || !data) {
+      throw new Error(error?.message ?? "Failed to complete setup");
+    }
+    return mapMemberRow(data as Record<string, unknown>);
   }
 
   async rotateMyIngestToken(tokenHash: string): Promise<RotateIngestTokenResult> {
@@ -642,6 +653,7 @@ export class DemoBudgetRepository implements BudgetRepository {
       },
       avatarColor: "#0066D6",
       isActive: true,
+      setupCompletedAt: "2026-12-01T00:00:00Z",
       createdAt: "2026-12-01T00:00:00Z",
     },
     {
@@ -662,6 +674,7 @@ export class DemoBudgetRepository implements BudgetRepository {
       },
       avatarColor: "#1B7A34",
       isActive: true,
+      setupCompletedAt: "2026-12-01T00:00:00Z",
       createdAt: "2026-12-01T00:01:00Z",
     },
   ];
@@ -1291,7 +1304,7 @@ export class DemoBudgetRepository implements BudgetRepository {
         name: parsed.name,
         targetCents: parsed.targetCents,
         savedOverrideCents: parsed.savedOverrideCents,
-        scope: parsed.scope,
+        scope: "all",
       },
     };
     return this.cloneHousehold();
@@ -1343,6 +1356,21 @@ export class DemoBudgetRepository implements BudgetRepository {
     this.recurringItems = this.recurringItems.filter(
       (r) => r.id !== parsed.itemId,
     );
+  }
+
+  async completeMySetup(actorMemberId?: string): Promise<Member> {
+    const nowIso = new Date().toISOString();
+    const targetId = actorMemberId ?? this.members[0]?.id;
+    let updated: Member | null = null;
+    this.members = this.members.map((m) => {
+      if (m.id === targetId) {
+        updated = { ...m, setupCompletedAt: m.setupCompletedAt ?? nowIso };
+        return updated;
+      }
+      return m;
+    });
+    if (!updated) throw new Error("Member not found");
+    return updated;
   }
 
   async rotateMyIngestToken(tokenHash: string): Promise<RotateIngestTokenResult> {

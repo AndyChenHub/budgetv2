@@ -1104,8 +1104,9 @@ export default function SummaryScreen() {
           <View style={styles.catList}>
             {summary.byCategory.map((row, idx) => {
               const vis = getCategoryVisual(row.category);
-              const barWidth =
-                row.budgetPercent !== null
+              const barWidth = row.isOverBudget
+                ? 100
+                : row.budgetPercent !== null
                   ? Math.min(row.budgetPercent, 100)
                   : row.percent;
               const showBar = barWidth > 0;
@@ -1147,7 +1148,12 @@ export default function SummaryScreen() {
                           <Text style={styles.barCount}>· {row.count}</Text>
                         ) : null}
                       </Text>
-                      <Text style={styles.barAmount}>
+                      <Text
+                        style={[
+                          styles.barAmount,
+                          row.isOverBudget && styles.cashflowNegative,
+                        ]}
+                      >
                         {formatCents(row.totalCents, household.currencyCode)}
                         {row.budgetCents > 0 ? (
                           <Text style={styles.barBudgetCap}>
@@ -1158,6 +1164,8 @@ export default function SummaryScreen() {
                               household.currencyCode,
                             )}
                           </Text>
+                        ) : row.isOverBudget ? (
+                          <Text style={styles.barBudgetCap}> / $0</Text>
                         ) : null}
                       </Text>
                     </View>
@@ -1168,7 +1176,7 @@ export default function SummaryScreen() {
                       trackColor={COLORS.surfaceSubtle}
                       fillColor={barColor}
                     >
-                      {positiveCatMembers.length > 0 ? (
+                      {!row.isOverBudget && positiveCatMembers.length > 0 ? (
                         <View style={styles.catMemberSegRow}>
                           {positiveCatMembers.map((slice) => {
                             const pal = getMemberSummaryColors(slice);
@@ -1227,11 +1235,11 @@ export default function SummaryScreen() {
                       <Text style={styles.catFootMuted}>
                         {row.budgetCents > 0
                           ? `${row.budgetPercent ?? 0}% of cap`
-                          : row.totalCents > 0
-                            ? `${row.percent}% of spend`
-                            : "No cap set"}
+                          : row.isOverBudget
+                            ? "$0 budget"
+                            : "$0 cap"}
                       </Text>
-                      {row.budgetCents > 0 || row.totalCents < 0 ? (
+                      {row.budgetCents > 0 || row.isOverBudget || row.totalCents < 0 ? (
                         <Text
                           style={[
                             styles.catLeft,
@@ -1242,11 +1250,11 @@ export default function SummaryScreen() {
                                 : styles.catFootMuted,
                           ]}
                         >
-                          {row.budgetCents > 0
-                            ? row.leftToSpendCents >= 0
+                          {row.isOverBudget
+                            ? `Over ${formatCents(Math.abs(row.leftToSpendCents), household.currencyCode)}`
+                            : row.budgetCents > 0
                               ? `${formatCents(row.leftToSpendCents, household.currencyCode)} left`
-                              : `Over ${formatCents(Math.abs(row.leftToSpendCents), household.currencyCode)}`
-                            : "Net credit"}
+                              : "Net credit"}
                         </Text>
                       ) : null}
                     </View>
@@ -1553,6 +1561,7 @@ export default function SummaryScreen() {
                     <Text
                       style={[
                         styles.heroValue,
+                        categoryDetail.isOverBudget && styles.heroOver,
                         isNetCredit && styles.heroUnder,
                       ]}
                     >
@@ -1581,17 +1590,19 @@ export default function SummaryScreen() {
                         : ""}
                     </Text>
 
-                    {hasCap ? (
+                    {hasCap || categoryDetail.isOverBudget ? (
                       <>
                         <AnimatedBar
                           progress={
-                            Math.min(
-                              Math.max(
-                                pct,
-                                categoryDetail.totalCents > 0 ? 2 : 0,
-                              ),
-                              100,
-                            ) / 100
+                            categoryDetail.isOverBudget
+                              ? 1
+                              : Math.min(
+                                  Math.max(
+                                    pct,
+                                    categoryDetail.totalCents > 0 ? 2 : 0,
+                                  ),
+                                  100,
+                                ) / 100
                           }
                           height={9}
                           borderRadius={4.5}
@@ -1613,7 +1624,14 @@ export default function SummaryScreen() {
                           <View style={styles.heroStatDivider} />
                           <View style={styles.heroStat}>
                             <Text style={styles.heroStatLabel}>Used</Text>
-                            <Text style={styles.heroStatValue}>{pct}%</Text>
+                            <Text
+                              style={[
+                                styles.heroStatValue,
+                                categoryDetail.isOverBudget && styles.heroOver,
+                              ]}
+                            >
+                              {hasCap ? `${pct}%` : "Over"}
+                            </Text>
                           </View>
                           <View style={styles.heroStatDivider} />
                           <View style={styles.heroStat}>
@@ -1636,14 +1654,16 @@ export default function SummaryScreen() {
                           </View>
                         </View>
                       </>
-                    ) : (
+                    ) : null}
+
+                    {!hasCap ? (
                       <Pressable
                         onPress={openBudgetsInSettings}
                         style={styles.setCapLinkRow}
                         accessibilityRole="button"
                       >
                         <Text style={styles.setCapLinkText}>
-                          No monthly cap set — configure in Settings
+                          $0 monthly cap — update in Settings
                         </Text>
                         <Ionicons
                           name="chevron-forward"
@@ -1651,7 +1671,7 @@ export default function SummaryScreen() {
                           color={COLORS.primaryText}
                         />
                       </Pressable>
-                    )}
+                    ) : null}
 
                     {categoryDetail.refundCount > 0 &&
                     categoryDetail.expenseCount > 0 ? (

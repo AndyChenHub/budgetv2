@@ -685,7 +685,7 @@ export function computeMonthlySummary(
         budgetCents > 0
           ? Math.max(0, Math.round((agg.totalCents / budgetCents) * 100))
           : null;
-      const isOverBudget = budgetCents > 0 && agg.totalCents > budgetCents;
+      const isOverBudget = agg.totalCents > budgetCents;
 
       const perMem = catMemMap.get(category);
       const catByMember: MemberSpendSlice[] = scopedMembers
@@ -980,7 +980,10 @@ export function computeCategoryDetailBreakdown(
             : 0,
         budgetPercent:
           cap > 0 ? Math.max(0, Math.round((agg.totalCents / cap) * 100)) : null,
-        isOverBudget: cap > 0 && agg.totalCents > cap,
+        isOverBudget:
+          scopeKey !== "all" && scopeKey !== "together"
+            ? agg.totalCents > cap
+            : cap > 0 && agg.totalCents > cap,
       };
     })
     .filter((row) => row.count > 0 || row.budgetCents > 0)
@@ -1013,7 +1016,7 @@ export function computeCategoryDetailBreakdown(
     budgetCents,
     leftToSpendCents,
     budgetPercent,
-    isOverBudget: budgetCents > 0 && totalCents > budgetCents,
+    isOverBudget: totalCents > budgetCents,
     shareOfMonthPercent,
     momDelta: previousMonthKey
       ? computeMonthOverMonthDelta(totalCents, prevCatTotalCents)

@@ -224,7 +224,7 @@ describe("UI & analytics helpers", () => {
       name: "House Deposit",
       targetCents: 2_000_000,
       savedOverrideCents: 500_000,
-      scope: "together",
+      scope: "all",
     });
 
     const autoProg = computeYearlySavingsGoalProgress(
@@ -234,6 +234,8 @@ describe("UI & analytics helpers", () => {
     );
     expect(autoProg).toMatchObject({
       savedCents: 960_000,
+      netCents: 960_000,
+      deficitCents: 0,
       targetCents: 1_200_000,
       remainingCents: 240_000,
       percent: 80,
@@ -242,15 +244,34 @@ describe("UI & analytics helpers", () => {
       isComplete: false,
       isAutoFromCashflow: true,
       hasIncomeConfigured: true,
+      needsIncomeSetup: false,
+    });
+
+    const awaitingIncome = computeYearlySavingsGoalProgress(
+      DEFAULT_YEARLY_SAVINGS_GOAL,
+      -1_164_000,
+      { year: 2026, throughMonth: 12, hasIncomeConfigured: false },
+    );
+    expect(awaitingIncome).toMatchObject({
+      savedCents: 0,
+      deficitCents: 0,
+      percent: 0,
+      barPercent: 0,
+      needsIncomeSetup: true,
     });
 
     const deficit = computeYearlySavingsGoalProgress(
       DEFAULT_YEARLY_SAVINGS_GOAL,
       -120_000,
-      { year: 2026, throughMonth: 3, hasIncomeConfigured: false },
+      { year: 2026, throughMonth: 3, hasIncomeConfigured: true },
     );
-    expect(deficit.percent).toBe(-10);
-    expect(deficit.barPercent).toBe(0);
+    expect(deficit).toMatchObject({
+      savedCents: 0,
+      deficitCents: 120_000,
+      percent: 0,
+      barPercent: 0,
+      needsIncomeSetup: false,
+    });
 
     const customDone = computeYearlySavingsGoalProgress(
       {

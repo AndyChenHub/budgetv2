@@ -8,6 +8,7 @@ import { Platform } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { AppleWalletConnectModal } from "../components/AppleWalletConnectModal";
 import { AuthScreen } from "../components/AuthScreen";
+import { BudgetSetupWizard } from "../components/BudgetSetupWizard";
 import { GithubUpdaterModal } from "../components/GithubUpdaterModal";
 import { OtaUpdateBanner } from "../components/OtaUpdateBanner";
 import { TransactionEditorModal } from "../components/TransactionEditorModal";
@@ -44,9 +45,12 @@ function RootNavigator() {
     error,
     ingestWebhookUrl,
     household,
+    members,
     activeMember,
     memberLinkStatus,
+    transactions,
     myTransactions,
+    recurringItems,
     queuedMutations,
     syncingQueue,
     triageGateDismissed,
@@ -56,6 +60,16 @@ function RootNavigator() {
     recordTriageClassified,
     approveInbox,
     dismissInbox,
+    addCategory,
+    deleteCategory,
+    saveRecurringItem,
+    deleteRecurringItem,
+    setCategoryBudget,
+    setSharedCategoryBudget,
+    updateSavingsGoal,
+    setupWizardOpen,
+    closeSetupWizard,
+    completeSetup,
     refresh,
     walletConnection,
     walletPrefsLoaded,
@@ -87,10 +101,21 @@ function RootNavigator() {
     [myTransactions],
   );
 
+  // One-time guided budgeting setup shown once per member until completed/skipped,
+  // or whenever reopened manually from Settings / the yearly goal card.
+  const needsInitialSetup =
+    !loading &&
+    activeMember !== null &&
+    mode === "supabase" &&
+    !activeMember.setupCompletedAt;
+  const showSetupWizard =
+    !loading && activeMember !== null && (setupWizardOpen || needsInitialSetup);
+
   // Launch screen after sign-in (or Demo launch): sequential card deck starting
   // with the most recent pending transaction before showing the budgeting tabs.
   const showTriageGate =
     !loading &&
+    !showSetupWizard &&
     activeMember !== null &&
     !triageGateDismissed &&
     (pendingItems.length > 0 || triageSessionStats.count > 0);
@@ -104,6 +129,7 @@ function RootNavigator() {
     }
     if (
       loading ||
+      showSetupWizard ||
       showTriageGate ||
       !walletPrefsLoaded ||
       !walletConnection.shouldAutoPrompt
@@ -121,6 +147,7 @@ function RootNavigator() {
   }, [
     loading,
     activeMember,
+    showSetupWizard,
     showTriageGate,
     walletPrefsLoaded,
     walletConnection.shouldAutoPrompt,
@@ -145,6 +172,28 @@ function RootNavigator() {
     if (memberLinkStatus === "unlinked") {
       return <AuthScreen key="unlinked" variant="unlinked" />;
     }
+  }
+
+  if (showSetupWizard && activeMember) {
+    return (
+      <BudgetSetupWizard
+        household={household}
+        members={members}
+        activeMember={activeMember}
+        transactions={transactions}
+        recurringItems={recurringItems}
+        isRerun={!needsInitialSetup}
+        onAddCategory={addCategory}
+        onDeleteCategory={deleteCategory}
+        onSaveRecurringItem={saveRecurringItem}
+        onDeleteRecurringItem={deleteRecurringItem}
+        onSetCategoryBudget={setCategoryBudget}
+        onSetSharedCategoryBudget={setSharedCategoryBudget}
+        onUpdateSavingsGoal={updateSavingsGoal}
+        onComplete={completeSetup}
+        onClose={closeSetupWizard}
+      />
+    );
   }
 
   if (showTriageGate) {

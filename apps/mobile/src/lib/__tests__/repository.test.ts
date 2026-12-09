@@ -603,5 +603,8 @@ describe("SupabaseBudgetRepository contract & env detection", () => {
     expect(recUpdated.categoryType).toBeNull();
     await demo.deleteRecurringItem({ itemId: rec.id });
     expect((await demo.listRecurringItems()).some((r) => r.id === rec.id)).toBe(false);
+
+    const completed = await demo.completeMySetup(annieId);
+    expect(completed.setupCompletedAt).toBeTruthy();
   });
 });
