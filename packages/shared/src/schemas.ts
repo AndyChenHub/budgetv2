@@ -258,7 +258,7 @@ const sha256HexSchema = z
   .regex(/^[0-9a-f]{64}$/, "Must be a 64-character lowercase SHA-256 hex digest");
 
 export const MAX_BANK_STATEMENT_IMPORT_ITEMS = 2000;
-export const MAX_BANK_STATEMENT_BATCH_SIZE = 250;
+export const MAX_BANK_STATEMENT_BATCH_SIZE = 2000;
 
 export const bankStatementItemSchema = z.object({
   txDate: isoDateSchema,
@@ -279,21 +279,40 @@ export const bankStatementItemSchema = z.object({
     .nullable()
     .optional(),
   ingestDedupeKey: sha256HexSchema,
+  /** Client-excluded exact duplicate marker passed solely to reserve its matched DB row in multiset dedupe. */
+  skipInsert: z.boolean().optional(),
 });
 
 export type BankStatementItemInput = z.input<typeof bankStatementItemSchema>;
 export type ParsedBankStatementItemInput = z.output<typeof bankStatementItemSchema>;
 
-export const importBankStatementSchema = z.object({
-  householdId: z.guid(),
-  memberId: z.guid(),
-  items: z
-    .array(bankStatementItemSchema)
-    .min(1, "Select at least one transaction to import")
-    .max(
-      MAX_BANK_STATEMENT_IMPORT_ITEMS,
-      `Statements are limited to ${MAX_BANK_STATEMENT_IMPORT_ITEMS} transactions per import`,
-    ),
-});
+export const importBankStatementSchema = z
+  .object({
+    householdId: z.guid(),
+    memberId: z.guid(),
+    items: z
+      .array(bankStatementItemSchema)
+      .min(1, "Select at least one transaction to import")
+      .max(
+        MAX_BANK_STATEMENT_IMPORT_ITEMS * 2,
+        `Statements are limited to ${MAX_BANK_STATEMENT_IMPORT_ITEMS} transactions per import`,
+      ),
+  })
+  .superRefine((val, ctx) => {
+    const insertCount = val.items.filter((i) => !i.skipInsert).length;
+    if (insertCount < 1) {
+      ctx.addIssue({
+        code: "custom",
+        message: "Select at least one transaction to import",
+        path: ["items"],
+      });
+    } else if (insertCount > MAX_BANK_STATEMENT_IMPORT_ITEMS) {
+      ctx.addIssue({
+        code: "custom",
+        message: `Statements are limited to ${MAX_BANK_STATEMENT_IMPORT_ITEMS} transactions per import`,
+        path: ["items"],
+      });
+    }
+  });
 
 export type ImportBankStatementInput = z.input<typeof importBankStatementSchema>;

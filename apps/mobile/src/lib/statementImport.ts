@@ -288,10 +288,14 @@ export async function buildStatementImportItems(
   rows: ReadonlyArray<ParsedStatementRow>,
   memberId: string,
   cardLabelOverride?: string | null,
+  exactSkippedRows: ReadonlyArray<ParsedStatementRow> = [],
 ): Promise<BankStatementItemInput[]> {
   const overrideClean = cardLabelOverride?.trim().slice(0, 100) || null;
   const out: BankStatementItemInput[] = [];
-  for (const row of rows) {
+  const encodeRow = async (
+    row: ParsedStatementRow,
+    skipInsert: boolean,
+  ): Promise<BankStatementItemInput> => {
     const preimage = buildStatementDedupeInput({
       memberId,
       txDate: row.txDate,
@@ -300,14 +304,24 @@ export async function buildStatementImportItems(
       occurrenceIndex: row.occurrenceIndex,
     });
     const ingestDedupeKey = await sha256Hex(preimage);
-    out.push({
+    return {
       txDate: row.txDate,
       description: row.description.trim().slice(0, 200),
       merchantRaw: row.merchantRaw.trim().slice(0, 200) || null,
       amountCents: row.amountCents,
       cardLabel: overrideClean ?? row.cardLabel ?? null,
       ingestDedupeKey,
-    });
+      ...(skipInsert ? { skipInsert: true } : {}),
+    };
+  };
+
+  // Emit client-excluded exact duplicates first so multiset deduplication
+  // reserves their matched DB rows before evaluating repeat same-day charges.
+  for (const skipped of exactSkippedRows) {
+    out.push(await encodeRow(skipped, true));
+  }
+  for (const row of rows) {
+    out.push(await encodeRow(row, false));
   }
   return out;
 }

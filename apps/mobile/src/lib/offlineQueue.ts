@@ -56,6 +56,8 @@ export interface FlushOptions<TResult = unknown> {
   isRetryableError?: (err: unknown) => boolean;
   /** Stop the current pass after the first transient failure so offline bursts do not hammer timeouts. */
   stopOnTransientError?: boolean;
+  /** Checked before executing each queued item and before mutating state on failure (e.g. sign-out or unmount). */
+  shouldAbort?: () => boolean;
   onItemSucceeded?: (item: QueuedMutation, result: TResult) => void;
   onItemConflict?: (report: ConflictReport) => void;
   onItemRejected?: (report: RejectedMutationReport) => void;
@@ -90,10 +92,17 @@ export function isTransientSyncError(err: unknown): boolean {
     msg.includes("abort") ||
     msg.includes("econn") ||
     msg.includes("socket") ||
+    msg.includes("jwt expired") ||
+    msg.includes("401") ||
+    msg.includes("500") ||
     msg.includes("502") ||
     msg.includes("503") ||
     msg.includes("504") ||
+    msg.includes("520") ||
+    msg.includes("522") ||
+    msg.includes("524") ||
     msg.includes("429") ||
+    msg.includes("unexpected token <") ||
     msg.includes("temporarily unavailable") ||
     msg.includes("rate limit")
   );
@@ -496,6 +505,9 @@ export class OfflineMutationQueue {
     const rejected: RejectedMutationReport[] = [];
 
     for (const snapItem of snapshot) {
+      if (options?.shouldAbort?.()) {
+        break;
+      }
       // Pick the freshest in-memory copy in case an `offline:` create was coalesced before launch.
       const currentItem = this.items.find(
         (i) => i.idempotencyKey === snapItem.idempotencyKey,
@@ -515,6 +527,10 @@ export class OfflineMutationQueue {
         options?.onItemSucceeded?.(currentItem, result);
         await this.persistCurrentItems();
       } catch (err) {
+        // Leave the mutation safely queued in memory & storage if the session ended mid-flight.
+        if (options?.shouldAbort?.()) {
+          break;
+        }
         if (err instanceof OptimisticConcurrencyError) {
           const report: ConflictReport = {
             mutation: currentItem,

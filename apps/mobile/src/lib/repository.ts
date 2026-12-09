@@ -541,10 +541,15 @@ export class SupabaseBudgetRepository implements BudgetRepository {
     input: ImportBankStatementInput,
   ): Promise<ImportBankStatementResult> {
     const parsed = importBankStatementSchema.parse(input);
-    const batches = chunkStatementImportItems(
-      parsed.items,
-      MAX_BANK_STATEMENT_BATCH_SIZE,
-    );
+    const ordered = [
+      ...parsed.items.filter((i) => i.skipInsert),
+      ...parsed.items.filter((i) => !i.skipInsert),
+    ];
+    // Send the entire import in one atomic RPC whenever within the 2,000-row / 4,000-entry limit.
+    const batches =
+      ordered.length <= MAX_BANK_STATEMENT_BATCH_SIZE * 2
+        ? [ordered]
+        : chunkStatementImportItems(ordered, MAX_BANK_STATEMENT_BATCH_SIZE);
     let insertedCount = 0;
     let duplicateCount = 0;
     const inserted: BudgetTransaction[] = [];
@@ -557,6 +562,7 @@ export class SupabaseBudgetRepository implements BudgetRepository {
         amount_cents: item.amountCents,
         card_label: item.cardLabel ?? null,
         ingest_dedupe_key: item.ingestDedupeKey,
+        ...(item.skipInsert ? { skip_insert: true } : {}),
       }));
       const { data, error } = await this.client.rpc(
         "import_bank_statement_txs",
@@ -1460,12 +1466,17 @@ export class DemoBudgetRepository implements BudgetRepository {
     const consumedIds = new Set<string>();
     const inserted: BudgetTransaction[] = [];
     let duplicateCount = 0;
+    const ordered = [
+      ...parsed.items.filter((i) => i.skipInsert),
+      ...parsed.items.filter((i) => !i.skipInsert),
+    ];
 
-    for (const item of parsed.items) {
-      const priorByKey = this.statementDedupeKeys.get(item.ingestDedupeKey);
+    for (const item of ordered) {
+      const scopedKey = `${parsed.memberId}:${item.ingestDedupeKey}`;
+      const priorByKey = this.statementDedupeKeys.get(scopedKey);
       if (priorByKey) {
         consumedIds.add(priorByKey);
-        duplicateCount += 1;
+        if (!item.skipInsert) duplicateCount += 1;
         continue;
       }
 
@@ -1503,7 +1514,11 @@ export class DemoBudgetRepository implements BudgetRepository {
 
       if (existingMatchId) {
         consumedIds.add(existingMatchId);
-        duplicateCount += 1;
+        if (!item.skipInsert) duplicateCount += 1;
+        continue;
+      }
+
+      if (item.skipInsert) {
         continue;
       }
 
@@ -1526,7 +1541,7 @@ export class DemoBudgetRepository implements BudgetRepository {
         updatedAt: nowIso,
       };
       this.txs.set(created.id, created);
-      this.statementDedupeKeys.set(item.ingestDedupeKey, created.id);
+      this.statementDedupeKeys.set(scopedKey, created.id);
       consumedIds.add(created.id);
       inserted.push({ ...created });
     }

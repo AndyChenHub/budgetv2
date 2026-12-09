@@ -20,7 +20,7 @@ const BASE_HEADERS: Record<string, string> = {
   Pragma: "no-cache",
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers":
-    "authorization, x-client-info, apikey, content-type",
+    "authorization, x-client-info, apikey, content-type, cache-control",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
@@ -82,11 +82,43 @@ async function extractPdfBytesFromRequest(
     };
   }
 
-  const contentType = (req.headers.get("content-type") ?? "").toLowerCase();
+  const rawContentType = req.headers.get("content-type") ?? "";
+  const contentType = rawContentType.toLowerCase();
   if (contentType.includes("multipart/form-data")) {
+    if (!req.body) {
+      return {
+        ok: false,
+        response: jsonResponse(
+          { code: "INVALID_PDF", error: "Empty request body." },
+          400,
+        ),
+      };
+    }
+    // Stream through byte limit first so chunked uploads without Content-Length cannot bypass the 10 MB cap.
+    const rawMultipart = await readStreamWithLimit(
+      req.body,
+      MAX_PDF_UPLOAD_BYTES + 262_144,
+    );
+    if (!rawMultipart) {
+      return {
+        ok: false,
+        response: jsonResponse(
+          {
+            code: "FILE_TOO_LARGE",
+            error: "Bank statements must be 10 MB or smaller.",
+          },
+          413,
+        ),
+      };
+    }
     let form: FormData;
     try {
-      form = await req.formData();
+      const boundedReq = new Request("http://localhost/upload", {
+        method: "POST",
+        headers: { "content-type": rawContentType },
+        body: rawMultipart,
+      });
+      form = await boundedReq.formData();
     } catch {
       return {
         ok: false,
@@ -95,13 +127,19 @@ async function extractPdfBytesFromRequest(
           400,
         ),
       };
+    } finally {
+      try {
+        rawMultipart.fill(0);
+      } catch {
+        // Already detached.
+      }
     }
     const file = form.get("file");
-    if (!(file instanceof File)) {
+    if (!(file instanceof File) || file.size <= 0) {
       return {
         ok: false,
         response: jsonResponse(
-          { code: "INVALID_PDF", error: "Missing PDF file upload." },
+          { code: "INVALID_PDF", error: "Missing or empty PDF file upload." },
           400,
         ),
       };

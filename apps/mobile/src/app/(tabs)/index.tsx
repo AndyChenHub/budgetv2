@@ -1012,7 +1012,7 @@ export default function FinanceDashboardScreen() {
           {/* Compact pending-cards prompt when launch deck was skipped */}
           {myUnsortedCount > 0 ? (
             <SpringPressable
-              onPress={reopenTriageDeck}
+              onPress={() => reopenTriageDeck()}
               scaleTo={0.985}
               haptic="selection"
               contentStyle={styles.pendingStrip}

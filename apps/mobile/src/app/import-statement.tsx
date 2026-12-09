@@ -221,7 +221,7 @@ export default function ImportStatementScreen() {
   const busyRef = useRef(false);
   const importingRef = useRef(false);
   const mountedRef = useRef(true);
-  const handoffTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const prevMemberIdRef = useRef<string | null>(activeMember?.id ?? null);
 
   const wipeEphemeralSource = useCallback(() => {
     setSourceText("");
@@ -242,13 +242,20 @@ export default function ImportStatementScreen() {
   }, []);
 
   useEffect(() => {
+    const nextId = activeMember?.id ?? null;
+    if (prevMemberIdRef.current !== null && prevMemberIdRef.current !== nextId) {
+      wipeEphemeralSource();
+      setImportSummary(null);
+      setErrorMsg(null);
+      setStage("pick");
+    }
+    prevMemberIdRef.current = nextId;
+  }, [activeMember?.id, wipeEphemeralSource]);
+
+  useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      if (handoffTimerRef.current) {
-        clearTimeout(handoffTimerRef.current);
-      }
-      // Best-effort clear of component references when unmounting.
     };
   }, []);
 
@@ -594,6 +601,18 @@ export default function ImportStatementScreen() {
   const handleBack = useCallback(() => {
     if (importingRef.current) return;
     if (stage === "review") {
+      const discard = () => {
+        wipeEphemeralSource();
+        setErrorMsg(null);
+        router.back();
+      };
+      if (Platform.OS === "web") {
+        const confirmFn = (globalThis as { confirm?: (msg: string) => boolean }).confirm;
+        if (!confirmFn || confirmFn("Discard parsed transactions? Your statement data will be cleared from memory.")) {
+          discard();
+        }
+        return;
+      }
       Alert.alert(
         "Discard parsed transactions?",
         "Your statement data will be cleared from memory.",
@@ -602,11 +621,7 @@ export default function ImportStatementScreen() {
           {
             text: "Discard",
             style: "destructive",
-            onPress: () => {
-              wipeEphemeralSource();
-              setErrorMsg(null);
-              router.back();
-            },
+            onPress: discard,
           },
         ],
       );
@@ -634,7 +649,11 @@ export default function ImportStatementScreen() {
 
     try {
       const label = accountLabel.trim().slice(0, 40) || null;
-      const result = await importBankStatement(selectedRows, label);
+      const result = await importBankStatement(
+        selectedRows,
+        label,
+        duplicateRows,
+      );
       if (!mountedRef.current) return;
       wipeEphemeralSource();
       setImportSummary({
@@ -661,7 +680,7 @@ export default function ImportStatementScreen() {
     }
   }, [
     selectedRows,
-    duplicateRows.length,
+    duplicateRows,
     sourceFromFile,
     accountLabel,
     importBankStatement,
@@ -671,14 +690,7 @@ export default function ImportStatementScreen() {
   const handleCategoriseNow = useCallback(() => {
     wipeEphemeralSource();
     router.back();
-    if (Platform.OS === "ios") {
-      if (handoffTimerRef.current) clearTimeout(handoffTimerRef.current);
-      handoffTimerRef.current = setTimeout(() => {
-        reopenTriageDeck();
-      }, 220);
-    } else {
-      reopenTriageDeck();
-    }
+    reopenTriageDeck(Platform.OS === "ios" ? 220 : 0);
   }, [router, reopenTriageDeck, wipeEphemeralSource]);
 
   const formatMatchCaption = useCallback(
@@ -1435,7 +1447,7 @@ export default function ImportStatementScreen() {
                 accessibilityRole="button"
                 accessibilityLabel={
                   selectedRows.length > 0
-                    ? `Add ${selectedRows.length} transactions to To Sort`
+                    ? `Add ${selectedRows.length} ${selectedRows.length === 1 ? "transaction" : "transactions"} to To Sort`
                     : "No transactions selected"
                 }
               >

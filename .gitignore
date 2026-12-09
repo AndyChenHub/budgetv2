@@ -34,6 +34,8 @@ supabase/.branches/
 # Testing & Coverage
 coverage/
 *.lcov
+playwright-report/
+test-results/
 
 # Logs & OS artifacts
 *.log

@@ -140,15 +140,24 @@ const BOILERPLATE_DESC_PATTERN =
   /^(?:opening|closing|beginning|ending|starting|start|end|previous|prior|new|statement|current|ledger|available|running|brought\s+forward|carried\s+forward)\s+(?:account\s+)?balance\b|^balance\s+(?:brought|carried)\s+forward\b|^balance\s+[bc]\s*\/\s*f\b|^(?:brought|carried)\s+forward\b|^(?:total|sub-?total|page\s+total|statement\s+total|monthly\s+total|grand\s+total)(?:\s+(?:debits?|credits?|withdrawals?|deposits?|charges?|payments?|spend(?:ing)?|fees?|amount|transactions?))?$/i;
 
 const SKIP_STATUS_PATTERN =
-  /^(?:declined|failed|fail|cancelled|canceled|void|voided|rejected|expired|unsuccessful|error|aborted)$/i;
+  /^(?:declined|failed|fail|cancelled|canceled|void|voided|rejected|expired|unsuccessful|error|aborted|reverted|reversed|returned|bounced|chargeback)$/i;
 
 const CREDIT_HINT_PATTERN =
   /\b(?:salary|payroll|wages|direct\s+credit|payment\s+received|payment\s*-\s*thank\s+you|thank\s+you|bpay\s+payment\s+received|refund|reimbursement|cashback|interest\s+(?:paid|credit|earned)|dividend|deposit|credit\s+adjustment|reversal|transfer\s+from)\b/i;
 
 const DEBIT_INDICATOR_PATTERN =
-  /^(?:dr|d|debit|deb|out|outflow|wd|withdrawal|charge|purchase|expense|payment|paid\s+out|-)$/i;
+  /^(?:dr|d|debit|deb|out|outflow|wd|withdrawal|charge|expense|paid\s+out|-)$/i;
 const CREDIT_INDICATOR_PATTERN =
   /^(?:cr|c|credit|cred|in|inflow|dep|deposit|refund|income|paid\s+in|\+)$/i;
+
+const EXPLICIT_INDICATOR_HEADER_RE =
+  /\b(?:dr|cr|debit|credit|direction|indicator|sign)\b|^d\/c$/i;
+
+function balanceTokenToSignedCents(tok: ParsedAmountToken): number {
+  if (tok.explicitKind === "debit") return -tok.absCents;
+  if (tok.explicitKind === "credit") return tok.absCents;
+  return tok.sign * tok.absCents;
+}
 
 const PDF_NOISE_LINE_PATTERN =
   /^(?:page\s+\d+(?:\s+of\s+\d+)?|continued\s+(?:from|on)\b|statement\s+(?:period|date|number|no\.?|summary)\b|account\s+(?:name|number|no\.?|summary|type|holder)\b|bsb\b|abn\b|acn\b|afsl\b|iban\b|bic\b|swift\b|important\s+information\b|please\s+check\s+(?:this|your)\s+statement\b|if\s+you\s+have\s+any\s+questions\b|transactions?\s+continued\b|date\s+(?:transaction|description|details|particulars|narrative)\b|enquiries\b|customer\s+service\b|www\.|https?:\/\/)/i;
@@ -161,12 +170,19 @@ const HEADER_SYNONYMS = {
     "trans. date",
     "date of transaction",
     "purchase date",
+    "date and time",
+    "date/time",
+    "datetime",
+    "timestamp",
     "created date",
     "started date",
     "completed date",
     "date",
+    "buchungstag",
     "datum",
     "fecha",
+    "data",
+    "time",
   ],
   dateSecondary: [
     "posting date",
@@ -179,6 +195,8 @@ const HEADER_SYNONYMS = {
     "booked date",
     "value date",
     "cleared date",
+    "wertstellung",
+    "valuta",
   ],
   description: [
     "description",
@@ -186,11 +204,13 @@ const HEADER_SYNONYMS = {
     "transaction details",
     "details",
     "narrative",
+    "narration",
     "particulars",
     "merchant",
     "merchant name",
     "payee",
     "counterparty",
+    "counter party",
     "name",
     "memo",
     "summary",
@@ -203,7 +223,13 @@ const HEADER_SYNONYMS = {
     "transaction",
     "bezeichnung",
     "verwendungszweck",
+    "buchungstext",
     "concepto",
+    "libelle",
+    "intitule",
+    "operation",
+    "descrizione",
+    "descricao",
   ],
   debit: [
     "debit",
@@ -224,6 +250,10 @@ const HEADER_SYNONYMS = {
     "dr amount",
     "amount debited",
     "debits ($)",
+    "addebiti",
+    "debito",
+    "ausgaben",
+    "soll",
   ],
   credit: [
     "credit",
@@ -241,6 +271,10 @@ const HEADER_SYNONYMS = {
     "cr amount",
     "amount credited",
     "credits ($)",
+    "accrediti",
+    "credito",
+    "einnahmen",
+    "haben",
   ],
   amount: [
     "amount",
@@ -257,7 +291,10 @@ const HEADER_SYNONYMS = {
     "cad",
     "betrag",
     "importe",
+    "importo",
     "montant",
+    "valor",
+    "bedrag",
   ],
   indicator: [
     "dr/cr",
@@ -297,6 +334,8 @@ export function defaultDateOrderForCurrency(
 function normalizeHeaderCell(raw: string): string {
   return raw
     .replace(/\uFEFF/g, "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
     .trim()
     .toLowerCase()
     .replace(/\([^)]*\)/g, " ")
@@ -380,8 +419,14 @@ export function parseStatementDateCell(
   period: DatePeriodHint,
   allowYearless = false,
 ): string | null {
-  const cleaned = raw.trim().replace(/^['"]|['"]$/g, "").replace(/\s+/g, " ");
-  if (cleaned.length < 4 || cleaned.length > 40) return null;
+  const cleaned = raw
+    .trim()
+    .replace(/^['"]|['"]$/g, "")
+    .replace(/\s+/g, " ")
+    .replace(/^\d{1,2}:\d{2}(?::\d{2})?(?:\s*[ap]m)?\s+/i, "")
+    .replace(/\s+(?:at\s+)?\d{1,2}:\d{2}(?::\d{2})?(?:\s*[ap]m)?$/i, "")
+    .trim();
+  if (cleaned.length < 4 || cleaned.length > 48) return null;
 
   const isoMatch = ISO_DATE_CELL.exec(cleaned);
   if (isoMatch) {
@@ -1135,8 +1180,18 @@ function detectHeaderColumns(grid: ReadonlyArray<ReadonlyArray<string>>): Column
     };
 
     const primaryDate = pickBest(HEADER_SYNONYMS.datePrimary);
-    const datePick =
-      primaryDate.idx >= 0 ? primaryDate : pickBest(HEADER_SYNONYMS.dateSecondary);
+    let datePick = primaryDate;
+    if (datePick.idx >= 0 && norm[datePick.idx] === "time") {
+      // Only treat a bare "Time" header as the date column when cells hold full dates (e.g. Up Bank ISO timestamps).
+      const preview = grid.slice(r + 1, r + 6).map((dr) => (dr[datePick.idx] ?? "").trim());
+      const hasFullDate = preview.some((v) => /\d{4}[/.-]\d{1,2}[/.-]\d{1,2}|\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}/.test(v));
+      if (!hasFullDate) {
+        datePick = pickBest(HEADER_SYNONYMS.dateSecondary);
+      }
+    }
+    if (datePick.idx < 0) {
+      datePick = pickBest(HEADER_SYNONYMS.dateSecondary);
+    }
     if (datePick.idx < 0) continue;
     used.add(datePick.idx);
 
@@ -1426,6 +1481,19 @@ function parseDelimitedStatement(
     if (bestIdx >= 0) descIndices = [bestIdx];
   }
 
+  let sawNegAmt = false;
+  let sawPosAmt = false;
+  if (colMap.amountIdx >= 0) {
+    for (const r of dataRows) {
+      const t = parseStatementAmountToken(r[colMap.amountIdx] ?? "");
+      if (!t || t.absCents === 0) continue;
+      if (t.sign < 0) sawNegAmt = true;
+      else sawPosAmt = true;
+      if (sawNegAmt && sawPosAmt) break;
+    }
+  }
+  const amountColHasMixedSigns = sawNegAmt && sawPosAmt;
+
   const intermediate: IntermediateRow[] = [];
   let skippedBoilerplateCount = 0;
   let skippedStatusCount = 0;
@@ -1477,7 +1545,7 @@ function parseDelimitedStatement(
       colMap.balanceIdx >= 0
         ? parseStatementAmountToken(row[colMap.balanceIdx] ?? "")
         : null;
-    const balanceCents = balTok ? balTok.sign * balTok.absCents : null;
+    const balanceCents = balTok ? balanceTokenToSignedCents(balTok) : null;
 
     const rawCard = colMap.cardIdx >= 0 ? cleanDescription(row[colMap.cardIdx] ?? "") : "";
     const cardLabel = rawCard
@@ -1522,8 +1590,16 @@ function parseDelimitedStatement(
         continue;
       }
 
-      const indicatorRaw =
-        colMap.indicatorIdx >= 0 ? (row[colMap.indicatorIdx] ?? "").trim() : "";
+      const indicatorHeader =
+        colMap.headerRowIndex >= 0 && colMap.indicatorIdx >= 0
+          ? normalizeHeaderCell(grid[colMap.headerRowIndex]?.[colMap.indicatorIdx] ?? "")
+          : "";
+      const trustIndicatorCol =
+        colMap.indicatorIdx >= 0 &&
+        (!amountColHasMixedSigns || EXPLICIT_INDICATOR_HEADER_RE.test(indicatorHeader));
+      const indicatorRaw = trustIndicatorCol
+        ? (row[colMap.indicatorIdx] ?? "").trim()
+        : "";
       if (amtTok.explicitKind === "debit" || DEBIT_INDICATOR_PATTERN.test(indicatorRaw)) {
         resolvedAmountCents = amtTok.absCents;
       } else if (
@@ -1742,7 +1818,7 @@ function parseFreeTextStatement(
           openingBalanceCents === null
         ) {
           const bal = amounts[amounts.length - 1]!;
-          openingBalanceCents = bal.sign * bal.absCents;
+          openingBalanceCents = balanceTokenToSignedCents(bal);
         }
         skippedBoilerplateCount += 1;
         continue;
@@ -1769,7 +1845,7 @@ function parseFreeTextStatement(
         openingBalanceCents === null
       ) {
         const bal = amounts[amounts.length - 1]!;
-        openingBalanceCents = bal.sign * bal.absCents;
+        openingBalanceCents = balanceTokenToSignedCents(bal);
       }
       skippedBoilerplateCount += 1;
       continue;
@@ -1832,7 +1908,7 @@ function parseFreeTextStatement(
       continue;
     }
 
-    const balanceCents = balanceTok ? balanceTok.sign * balanceTok.absCents : null;
+    const balanceCents = balanceTok ? balanceTokenToSignedCents(balanceTok) : null;
     let resolvedAmountCents: number | null = null;
     let rawSignedCents: number | null = null;
 

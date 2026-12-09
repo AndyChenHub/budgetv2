@@ -7,6 +7,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
+    "test:e2e": "node scripts/run-web-e2e.mjs",
     "typecheck": "pnpm -r typecheck",
     "mobile": "pnpm --filter @budget-app/mobile start",
     "version:current": "node scripts/version.mjs current",
@@ -14,6 +15,7 @@
     "version:bump": "node scripts/version.mjs bump"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.2",
     "@types/node": "^22.10.0",
     "@vitest/coverage-v8": "^5.1.2",
     "typescript": "^5.8.3",

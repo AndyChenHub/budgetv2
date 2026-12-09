@@ -136,6 +136,7 @@ interface BudgetContextValue {
   importBankStatement: (
     rows: ReadonlyArray<ParsedStatementRow>,
     cardLabelOverride?: string | null,
+    exactSkippedRows?: ReadonlyArray<ParsedStatementRow>,
   ) => Promise<{ insertedCount: number; duplicateCount: number }>;
   approveInbox: (tx: BudgetTransaction, values: SaveValues) => Promise<void>;
   dismissInbox: (tx: BudgetTransaction) => Promise<void>;
@@ -159,7 +160,7 @@ interface BudgetContextValue {
   triageGateDismissed: boolean;
   triageSessionStats: { count: number; totalCents: number };
   dismissTriageGate: () => void;
-  reopenTriageDeck: () => void;
+  reopenTriageDeck: (delayMs?: number) => void;
   recordTriageClassified: (amountCents: number) => void;
   /** Household-synced integer-cent joint yearly savings goal. */
   savingsGoal: YearlySavingsGoal;
@@ -280,6 +281,7 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
   const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const realtimeDirtyRef = useRef(false);
   const realtimeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const triageReopenTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mountedRef = useRef(true);
 
   useEffect(() => {
@@ -293,6 +295,10 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
       if (realtimeTimerRef.current) {
         clearTimeout(realtimeTimerRef.current);
         realtimeTimerRef.current = null;
+      }
+      if (triageReopenTimerRef.current) {
+        clearTimeout(triageReopenTimerRef.current);
+        triageReopenTimerRef.current = null;
       }
     };
   }, []);
@@ -476,7 +482,7 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
       }
       const seq = ++fetchSeqRef.current;
       try {
-        const [hh, mems, txs, rec, savedMemberId, qItems] = await Promise.all([
+        const [hh, mems, txs, rec, savedMemberId] = await Promise.all([
           repo.getHousehold(),
           repo.listMembers(),
           repo.listTransactions(),
@@ -496,7 +502,7 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
           setMembers(mems);
           setServerTransactions([]);
           setRecurringItems([]);
-          setQueuedMutations(qItems);
+          setQueuedMutations(queue ? queue.getItems() : []);
           setError(null);
           return;
         }
@@ -504,7 +510,7 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
         setMembers(mems);
         setServerTransactions(txs);
         setRecurringItems(rec);
-        setQueuedMutations(qItems);
+        setQueuedMutations(queue ? queue.getItems() : []);
         setError(null);
 
         if (isDemo) {
@@ -586,7 +592,8 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
       }
 
       const epoch = sessionEpochRef.current;
-      const run = (async () => {
+      let run: Promise<void> | null = null;
+      run = (async () => {
         if (mountedRef.current && epoch === sessionEpochRef.current) {
           syncingQueueRef.current = true;
           setSyncingQueue(true);
@@ -603,11 +610,31 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
             }
             forceFirstPass = false;
 
+            // Refresh an expired/near-expired JWT before draining queued RPCs after app resume.
+            if (supabase) {
+              const { data: sessionData } = await supabase.auth
+                .getSession()
+                .catch(() => ({ data: { session: null } }));
+              const exp = sessionData.session?.expires_at;
+              if (
+                sessionData.session &&
+                typeof exp === "number" &&
+                exp - Math.floor(Date.now() / 1000) < 60
+              ) {
+                await supabase.auth.refreshSession().catch(() => undefined);
+              }
+              if (!mountedRef.current || epoch !== sessionEpochRef.current) {
+                return;
+              }
+            }
+
             const summary = await queue.flush(
               (item) => executeCommand(item.command),
               {
                 isRetryableError: isTransientSyncError,
                 stopOnTransientError: true,
+                shouldAbort: () =>
+                  !mountedRef.current || epoch !== sessionEpochRef.current,
                 onItemSucceeded: (item, saved) => {
                   if (!mountedRef.current || epoch !== sessionEpochRef.current) {
                     return;
@@ -660,7 +687,9 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
             }
           }
         } finally {
-          drainPromiseRef.current = null;
+          if (drainPromiseRef.current === run) {
+            drainPromiseRef.current = null;
+          }
           if (mountedRef.current && epoch === sessionEpochRef.current) {
             syncingQueueRef.current = false;
             setSyncingQueue(false);
@@ -683,6 +712,8 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
             realtimeTimerRef.current = null;
             if (!syncingQueueRef.current) {
               void fetchLatestTransactions().catch(() => undefined);
+            } else {
+              realtimeDirtyRef.current = true;
             }
           }, 400);
         }
@@ -789,6 +820,9 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
 
   const signOut = useCallback(async () => {
     if (!supabase) return;
+    // Invalidate any active queue flush before revoking credentials so in-flight
+    // failures stay preserved safely in per-user AsyncStorage.
+    sessionEpochRef.current += 1;
     await clearWalletShortcutCredentials().catch(() => false);
     try {
       const { error: signOutErr } = await supabase.auth.signOut();
@@ -1112,9 +1146,28 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
     setTriageSessionStats({ count: 0, totalCents: 0 });
   }, []);
 
-  const reopenTriageDeck = useCallback(() => {
-    setTriageSessionStats({ count: 0, totalCents: 0 });
-    setTriageGateDismissed(false);
+  const reopenTriageDeck = useCallback((delayMs = 0) => {
+    if (triageReopenTimerRef.current) {
+      clearTimeout(triageReopenTimerRef.current);
+      triageReopenTimerRef.current = null;
+    }
+    const open = () => {
+      if (!mountedRef.current) return;
+      setTriageSessionStats({ count: 0, totalCents: 0 });
+      setTriageGateDismissed(false);
+    };
+    const safeDelay =
+      typeof delayMs === "number" && Number.isFinite(delayMs) && delayMs > 0
+        ? delayMs
+        : 0;
+    if (safeDelay > 0) {
+      triageReopenTimerRef.current = setTimeout(() => {
+        triageReopenTimerRef.current = null;
+        open();
+      }, safeDelay);
+    } else {
+      open();
+    }
   }, []);
 
   const recordTriageClassified = useCallback((amountCents: number) => {
@@ -1338,16 +1391,45 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
       }
       const { data: sessionData, error: sessionErr } =
         await supabase.auth.getSession();
-      const accessToken = sessionData.session?.access_token;
+      let session = sessionData.session;
+      const nowSec = Math.floor(Date.now() / 1000);
+      if (
+        !sessionErr &&
+        session &&
+        typeof session.expires_at === "number" &&
+        session.expires_at - nowSec < 60
+      ) {
+        const refreshed = await supabase.auth.refreshSession().catch(() => null);
+        if (refreshed?.data.session) {
+          session = refreshed.data.session;
+        }
+      }
+      const accessToken = session?.access_token;
       if (sessionErr || !accessToken) {
         throw new Error("Your session expired. Sign in again and try importing.");
       }
-      return uploadPdfForLineExtraction({
-        functionUrl: parseStatementUrl,
-        anonKey: supabaseAnonKey,
-        accessToken,
-        source,
-      });
+      try {
+        return await uploadPdfForLineExtraction({
+          functionUrl: parseStatementUrl,
+          anonKey: supabaseAnonKey,
+          accessToken,
+          source,
+        });
+      } catch (err) {
+        if (err instanceof Error && /session expired/i.test(err.message)) {
+          const refreshed = await supabase.auth.refreshSession().catch(() => null);
+          const freshToken = refreshed?.data.session?.access_token;
+          if (freshToken && freshToken !== accessToken) {
+            return uploadPdfForLineExtraction({
+              functionUrl: parseStatementUrl,
+              anonKey: supabaseAnonKey,
+              accessToken: freshToken,
+              source,
+            });
+          }
+        }
+        throw err;
+      }
     },
     [isDemo, supabase, parseStatementUrl, supabaseAnonKey],
   );
@@ -1356,6 +1438,7 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
     async (
       rows: ReadonlyArray<ParsedStatementRow>,
       cardLabelOverride?: string | null,
+      exactSkippedRows: ReadonlyArray<ParsedStatementRow> = [],
     ): Promise<{ insertedCount: number; duplicateCount: number }> => {
       if (!activeMember) {
         throw new Error("Sign in to your household profile before importing.");
@@ -1364,17 +1447,24 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
         return { insertedCount: 0, duplicateCount: 0 };
       }
       const epoch = sessionEpochRef.current;
+      const memberId = activeMember.id;
+      const householdId = household.id;
       const items = await buildStatementImportItems(
         rows,
-        activeMember.id,
+        memberId,
         cardLabelOverride,
+        exactSkippedRows,
       );
+      if (sessionEpochRef.current !== epoch) {
+        throw new Error("Account changed during import. Please retry under the active profile.");
+      }
       const res = await repo.importBankStatement({
-        householdId: household.id,
-        memberId: activeMember.id,
+        householdId,
+        memberId,
         items,
       });
       if (mountedRef.current && sessionEpochRef.current === epoch && res.transactions.length > 0) {
+        fetchSeqRef.current += 1;
         setServerTransactions((prev) => {
           let next = prev;
           for (const tx of res.transactions) {

@@ -74,7 +74,7 @@ const INLINE_NOISE_PATTERNS = [
   /\b(?:value|val|effective|eff|trans(?:action)?|post(?:ed|ing)?)\s*date\s*:?\s*\d{1,4}[/.-]\d{1,2}(?:[/.-]\d{2,4})?\b/gi,
   /\bcard\s*(?:ending(?:\s+in)?|no\.?|number|#)?\s*[x*•]{0,12}\d{4}\b/gi,
   /\b[x*•]{2,}\d{3,6}\b/gi,
-  /\b(?:auth|ref|reference|receipt|trace|seq|terminal|term|store)\s*(?:no\.?|#|id|:)?\s*[a-z0-9-]{3,}\b/gi,
+  /\b(?:auth|ref|reference|receipt|trace|seq|terminal|term|store)(?:\s*(?:no\.?|#|id|:)\s*[a-z0-9-]{2,}|\s+(?=[a-z0-9-]*\d)[a-z0-9-]{3,})\b/gi,
   /\b(?:aud|usd|nzd|gbp|eur|cad)\s+\d+(?:[.,]\d{2})\b/gi,
 ];
 
