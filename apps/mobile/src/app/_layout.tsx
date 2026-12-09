@@ -15,6 +15,7 @@ import { TriageDeckScreen } from "../components/TriageDeckScreen";
 import { BudgetProvider, useBudget } from "../context/BudgetContext";
 import { OtaUpdateProvider } from "../context/OtaUpdateContext";
 import { getLocalTodayIso, installCryptoRandomProvider } from "../lib/id";
+import { installOtaAssetSourceFix } from "../lib/otaAssets";
 import { sortRecentTransactions } from "../lib/transactions";
 
 // React Native Hermes omits Web Crypto globals (`globalThis.crypto`) by default.
@@ -27,6 +28,12 @@ if (Platform.OS !== "web") {
     sha256Hex: (input) =>
       Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, input),
   });
+}
+
+// Keep bundled fonts (Ionicons.ttf) and static PNGs resolving inside the `.ipa`
+// main bundle when booting a downloaded Hermes `.hbc` from Application Support.
+if (Platform.OS === "ios") {
+  installOtaAssetSourceFix();
 }
 
 function RootNavigator() {
