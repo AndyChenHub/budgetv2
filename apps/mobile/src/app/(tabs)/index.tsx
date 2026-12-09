@@ -40,27 +40,28 @@ import { TransactionRow } from "../../components/TransactionRow";
 import { useBudget } from "../../context/BudgetContext";
 import { formatCategoryLabel, getCategoryVisual } from "../../lib/categories";
 import { getCurrentMonthKey, getLocalTodayIso } from "../../lib/id";
-import { computeSavingsGoalProgress } from "../../lib/savingsGoal";
+import { computeYearlySavingsGoalProgress } from "../../lib/savingsGoal";
 import {
+  TOGETHER_ACCENT,
   buildContinuousMonthRange,
   computeMonthOverMonthDelta,
+  computeMonthlyCashflow,
   computeMonthlySummary,
+  computeYearlyCashflow,
   formatCompactCents,
   formatMonthLabel,
   formatMonthShortLabel,
   getAvailableMonths,
+  getMemberSummaryColors,
+  matchesBudgetViewScope,
 } from "../../lib/summary";
 import {
-  getMemberAvailableMonths,
+  canChangeBudgetScope,
+  canEditTransaction,
   groupTransactionsByDate,
   sortRecentTransactions,
 } from "../../lib/transactions";
 import { COLORS, RADIUS, SHADOWS, SPACING } from "../../theme";
-
-const SCOPE_OPTIONS: ReadonlyArray<SegmentedOption> = [
-  { key: "me", label: "You" },
-  { key: "all", label: "All" },
-];
 
 export default function FinanceDashboardScreen() {
   const router = useRouter();
@@ -75,7 +76,7 @@ export default function FinanceDashboardScreen() {
     members,
     activeMember,
     transactions,
-    myTransactions,
+    recurringItems,
     myUnsortedCount,
     queuedMutations,
     syncingQueue,
@@ -97,20 +98,65 @@ export default function FinanceDashboardScreen() {
   const scrollY = useRef(new Animated.Value(0)).current;
   const todayIso = getLocalTodayIso();
   const currentMonth = getCurrentMonthKey();
-  const [scope, setScope] = useState<"me" | "all">("me");
+  const [scope, setScope] = useState<string>("me");
   const [focusedSliceKey, setFocusedSliceKey] = useState<string | null>(null);
 
-  const dataMonths = useMemo(
-    () =>
-      scope === "all"
-        ? getAvailableMonths(transactions, currentMonth)
-        : getMemberAvailableMonths(
-            myTransactions,
-            activeMember?.id ?? null,
-            currentMonth,
-          ),
-    [scope, transactions, myTransactions, activeMember?.id, currentMonth],
+  const memberLookup = useMemo(
+    () => new Map(members.map((m) => [m.id, m])),
+    [members],
   );
+
+  // Ordered bucket pills: signed-in member (personal) first, partner(s) next, then Together.
+  const orderedMembers = useMemo(() => {
+    if (!activeMember) return members;
+    return [
+      activeMember,
+      ...members.filter((m) => m.id !== activeMember.id),
+    ];
+  }, [members, activeMember]);
+
+  const scopeOptions = useMemo<SegmentedOption[]>(
+    () => [
+      ...orderedMembers.map((m) => ({
+        key: m.id,
+        label: m.displayName.split(/\s+/)[0] || m.displayName,
+      })),
+      { key: "together", label: "Together" },
+    ],
+    [orderedMembers],
+  );
+
+  const effectiveScopeKey = useMemo(() => {
+    if (scope === "together") return "together";
+    if (members.some((m) => m.id === scope)) return scope;
+    return activeMember?.id ?? "together";
+  }, [scope, members, activeMember?.id]);
+
+  const scopedMember =
+    effectiveScopeKey === "together"
+      ? null
+      : (memberLookup.get(effectiveScopeKey) ?? null);
+  const isViewingPartner =
+    scopedMember !== null &&
+    activeMember !== null &&
+    scopedMember.id !== activeMember.id;
+  const scopeLabel =
+    effectiveScopeKey === "together"
+      ? "Together"
+      : (scopedMember?.displayName ?? activeMember?.displayName ?? "Personal");
+  const scopeAccent =
+    effectiveScopeKey === "together"
+      ? TOGETHER_ACCENT
+      : scopedMember
+        ? getMemberSummaryColors(scopedMember)
+        : null;
+
+  const dataMonths = useMemo(() => {
+    const scopedTxs = transactions.filter((t) =>
+      matchesBudgetViewScope(t, effectiveScopeKey),
+    );
+    return getAvailableMonths(scopedTxs, currentMonth);
+  }, [transactions, effectiveScopeKey, currentMonth]);
 
   const monthRange = useMemo(
     () => buildContinuousMonthRange(dataMonths, currentMonth),
@@ -140,6 +186,7 @@ export default function FinanceDashboardScreen() {
     setSelectedTx(null);
     setDrawerCategory(null);
     setFocusedSliceKey(null);
+    setScope(activeMember?.id ?? "together");
     pendingDrawerActionRef.current = null;
   }, [activeMember?.id]);
 
@@ -195,49 +242,54 @@ export default function FinanceDashboardScreen() {
 
   const summary = useMemo(
     () =>
-      computeMonthlySummary(
-        scope === "all" ? transactions : myTransactions,
-        members,
-        effectiveMonth,
-        {
-          categories: household.categories,
-          memberId: scope === "all" ? null : (activeMember?.id ?? null),
-        },
-      ),
+      computeMonthlySummary(transactions, members, effectiveMonth, {
+        categories: household.categories,
+        scopeKey: effectiveScopeKey,
+        sharedCategoryBudgets: household.sharedCategoryBudgets,
+      }),
     [
-      scope,
       transactions,
-      myTransactions,
       members,
       effectiveMonth,
       household.categories,
-      activeMember?.id,
+      household.sharedCategoryBudgets,
+      effectiveScopeKey,
     ],
   );
 
   const prevSummary = useMemo(
     () =>
       prevMonthKey
-        ? computeMonthlySummary(
-            scope === "all" ? transactions : myTransactions,
-            members,
-            prevMonthKey,
-            {
-              categories: household.categories,
-              memberId: scope === "all" ? null : (activeMember?.id ?? null),
-            },
-          )
+        ? computeMonthlySummary(transactions, members, prevMonthKey, {
+            categories: household.categories,
+            scopeKey: effectiveScopeKey,
+            sharedCategoryBudgets: household.sharedCategoryBudgets,
+          })
         : null,
     [
-      scope,
       transactions,
-      myTransactions,
       members,
       prevMonthKey,
       household.categories,
-      activeMember?.id,
+      household.sharedCategoryBudgets,
+      effectiveScopeKey,
     ],
   );
+
+  const monthlyCashflow = useMemo(
+    () =>
+      computeMonthlyCashflow(
+        transactions,
+        recurringItems,
+        effectiveMonth,
+        effectiveScopeKey,
+      ),
+    [transactions, recurringItems, effectiveMonth, effectiveScopeKey],
+  );
+
+  const hasRecurringBaseline =
+    monthlyCashflow.activeIncomeCount > 0 ||
+    monthlyCashflow.activeExpenseCount > 0;
 
   const momDelta = useMemo(
     () =>
@@ -281,14 +333,51 @@ export default function FinanceDashboardScreen() {
     [donutSlices],
   );
 
+  const effectiveYear = Number(effectiveMonth.slice(0, 4));
+  const effectiveMonthNum = Number(effectiveMonth.slice(5, 7));
+  const yearlyGoalScopeKey = savingsGoal.scope || "all";
+  const yearlyGoalScopeLabel = useMemo(() => {
+    if (yearlyGoalScopeKey === "all") return "Household";
+    if (yearlyGoalScopeKey === "together") return "Together";
+    return memberLookup.get(yearlyGoalScopeKey)?.displayName ?? "Personal";
+  }, [yearlyGoalScopeKey, memberLookup]);
+
+  const yearlyCashflow = useMemo(
+    () =>
+      computeYearlyCashflow(
+        transactions,
+        recurringItems,
+        effectiveYear,
+        effectiveMonthNum,
+        yearlyGoalScopeKey,
+      ),
+    [
+      transactions,
+      recurringItems,
+      effectiveYear,
+      effectiveMonthNum,
+      yearlyGoalScopeKey,
+    ],
+  );
+
   const goalProgress = useMemo(
     () =>
-      computeSavingsGoalProgress(
+      computeYearlySavingsGoalProgress(
         savingsGoal,
-        summary.totalBudgetCents,
-        summary.totalCents,
+        yearlyCashflow.ytdNetSavingsCents,
+        {
+          year: effectiveYear,
+          throughMonth: effectiveMonthNum,
+          hasIncomeConfigured: yearlyCashflow.hasIncomeConfigured,
+        },
       ),
-    [savingsGoal, summary.totalBudgetCents, summary.totalCents],
+    [
+      savingsGoal,
+      yearlyCashflow.ytdNetSavingsCents,
+      yearlyCashflow.hasIncomeConfigured,
+      effectiveYear,
+      effectiveMonthNum,
+    ],
   );
 
   // Ordered categories: active spend first (descending), then zero-spend in configured order.
@@ -302,21 +391,24 @@ export default function FinanceDashboardScreen() {
     return [...active, ...inactive];
   }, [summary.byCategory]);
 
-  // Personal logged transactions for the selected month (strictly scoped to activeMember).
-  const myMonthLogged = useMemo(
+  // Logged transactions for the active scope (Personal for Andrew/Annie, or shared Together).
+  const scopedMonthLogged = useMemo(
     () =>
       sortRecentTransactions(
-        myTransactions.filter(
-          (t) => t.status === "logged" && t.txDate.startsWith(effectiveMonth),
+        transactions.filter(
+          (t) =>
+            t.status === "logged" &&
+            t.txDate.startsWith(effectiveMonth) &&
+            matchesBudgetViewScope(t, effectiveScopeKey),
         ),
       ),
-    [myTransactions, effectiveMonth],
+    [transactions, effectiveMonth, effectiveScopeKey],
   );
 
   const drawerItems = useMemo(() => {
     if (!drawerCategory) return [];
     const q = drawerQuery.trim().toLowerCase();
-    return myMonthLogged.filter((tx) => {
+    return scopedMonthLogged.filter((tx) => {
       if (drawerCategory !== "ALL") {
         const cat = tx.categoryType?.trim() || "UNCATEGORISED";
         if (cat !== drawerCategory) return false;
@@ -329,7 +421,7 @@ export default function FinanceDashboardScreen() {
       }
       return true;
     });
-  }, [drawerCategory, drawerQuery, myMonthLogged]);
+  }, [drawerCategory, drawerQuery, scopedMonthLogged]);
 
   const drawerDayGroups = useMemo(
     () => groupTransactionsByDate(drawerItems, todayIso),
@@ -417,7 +509,7 @@ export default function FinanceDashboardScreen() {
 
   const goalFillFraction =
     Math.min(
-      Math.max(goalProgress.percent, goalProgress.savedCents > 0 ? 3 : 0),
+      Math.max(goalProgress.barPercent, goalProgress.savedCents > 0 ? 3 : 0),
       100,
     ) / 100;
 
@@ -427,7 +519,7 @@ export default function FinanceDashboardScreen() {
       <View style={styles.topHeader}>
         <View style={styles.identityInline}>
           <Text style={styles.title} numberOfLines={1}>
-            {activeMember?.displayName ?? "Home"}
+            {scopeLabel}
           </Text>
           <View style={styles.headerBadgeSlot} pointerEvents="none">
             {mode === "demo" ? (
@@ -577,6 +669,13 @@ export default function FinanceDashboardScreen() {
             horizontalPadding={0}
           />
 
+          {/* Bucket switcher: Andrew (Personal) | Annie (Personal) | Together */}
+          <SlidingSegmentedControl
+            options={scopeOptions}
+            selectedKey={effectiveScopeKey}
+            onSelect={setScope}
+          />
+
           {/* 1. OBSIDIAN HERO BALANCE SLAB */}
           <Animated.View
             style={[
@@ -590,23 +689,39 @@ export default function FinanceDashboardScreen() {
               },
             ]}
           >
-            <View style={styles.balanceCard}>
+            <View
+              style={[
+                styles.balanceCard,
+                scopeAccent && {
+                  borderTopWidth: 2,
+                  borderTopColor: scopeAccent.vivid,
+                },
+              ]}
+            >
               <View style={styles.balanceBody}>
                 <View style={styles.balanceTopRow}>
-                  <Text style={styles.balanceLabel}>
-                    {hasBudget
-                      ? isOver
-                        ? "Over Monthly Budget"
-                        : "Available Balance"
-                      : "Monthly Spend"}
-                  </Text>
-                  <SlidingSegmentedControl
-                    options={SCOPE_OPTIONS}
-                    selectedKey={scope}
-                    onSelect={(k) => setScope(k === "all" ? "all" : "me")}
-                    variant="obsidian"
-                    compact
-                  />
+                  <View style={styles.balanceLabelRow}>
+                    {scopeAccent ? (
+                      <View
+                        style={[
+                          styles.scopeHeroDot,
+                          { backgroundColor: scopeAccent.vivid },
+                        ]}
+                      />
+                    ) : null}
+                    <Text style={styles.balanceLabel}>
+                      {hasBudget
+                        ? isOver
+                          ? `${scopeLabel} · Over Budget`
+                          : `${scopeLabel} · Left`
+                        : `${scopeLabel} Spend`}
+                    </Text>
+                  </View>
+                  {isViewingPartner ? (
+                    <Text style={styles.viewOnlyHeroTag}>View only</Text>
+                  ) : effectiveScopeKey === "together" ? (
+                    <Text style={styles.sharedHeroTag}>Shared</Text>
+                  ) : null}
                 </View>
 
                 <AnimatedCurrencyText
@@ -749,6 +864,59 @@ export default function FinanceDashboardScreen() {
               </View>
             </View>
           </Animated.View>
+
+          {/* Monthly recurring baseline cashflow strip (auto-applied, configured in Settings) */}
+          {hasRecurringBaseline ? (
+            <Pressable
+              onPress={() => router.push("/(tabs)/settings")}
+              style={({ pressed }) => [
+                styles.cashflowStrip,
+                pressed && styles.pressedOpacity,
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel="Manage recurring monthly income and expenses in Settings"
+            >
+              {monthlyCashflow.recurringIncomeCents > 0 ? (
+                <View style={styles.cashflowCell}>
+                  <Text style={styles.cashflowLabel}>Income</Text>
+                  <Text style={[styles.cashflowVal, styles.cashflowPositive]}>
+                    +{formatCompactCents(monthlyCashflow.recurringIncomeCents)}
+                  </Text>
+                </View>
+              ) : null}
+              <View style={styles.cashflowCell}>
+                <Text style={styles.cashflowLabel}>Fixed / mo</Text>
+                <Text style={styles.cashflowVal}>
+                  −{formatCompactCents(monthlyCashflow.recurringExpenseCents)}
+                </Text>
+              </View>
+              <View style={styles.cashflowCell}>
+                <Text style={styles.cashflowLabel}>Total Out</Text>
+                <Text style={styles.cashflowVal}>
+                  {monthlyCashflow.totalOutflowCents < 0 ? "+" : "−"}
+                  {formatCompactCents(Math.abs(monthlyCashflow.totalOutflowCents))}
+                </Text>
+              </View>
+              {monthlyCashflow.recurringIncomeCents > 0 ? (
+                <View style={styles.cashflowCellRight}>
+                  <Text style={styles.cashflowLabel}>Net</Text>
+                  <Text
+                    style={[
+                      styles.cashflowVal,
+                      monthlyCashflow.netCashflowCents >= 0
+                        ? styles.cashflowPositive
+                        : styles.cashflowNegative,
+                    ]}
+                  >
+                    {monthlyCashflow.netCashflowCents >= 0 ? "+" : "−"}
+                    {formatCompactCents(
+                      Math.abs(monthlyCashflow.netCashflowCents),
+                    )}
+                  </Text>
+                </View>
+              ) : null}
+            </Pressable>
+          ) : null}
 
           {/* Compact pending-cards prompt when launch deck was skipped */}
           {myUnsortedCount > 0 ? (
@@ -979,7 +1147,7 @@ export default function FinanceDashboardScreen() {
               </View>
             </View>
 
-            {/* Docked Savings Goal progress bar (opens Settings where all monthly budgets live) */}
+            {/* Docked Yearly Savings Goal progress bar (synced via Supabase) */}
             <Pressable
               onPress={() => router.push("/(tabs)/settings")}
               style={({ pressed }) => [
@@ -991,7 +1159,7 @@ export default function FinanceDashboardScreen() {
             >
               <View style={styles.goalTop}>
                 <Text style={styles.goalDockTitle} numberOfLines={1}>
-                  {goalProgress.name}
+                  {goalProgress.name} · {goalProgress.periodLabel}
                 </Text>
                 <View style={styles.goalPctWrap}>
                   <Text
@@ -1000,7 +1168,7 @@ export default function FinanceDashboardScreen() {
                       goalProgress.isComplete && styles.goalPctTextDone,
                     ]}
                   >
-                    {Math.min(goalProgress.percent, 100)}%
+                    {goalProgress.percent}%
                   </Text>
                   <Ionicons
                     name="chevron-forward"
@@ -1022,8 +1190,16 @@ export default function FinanceDashboardScreen() {
 
               <View style={styles.goalFoot}>
                 <Text style={styles.goalSaved}>
-                  {formatCents(goalProgress.savedCents, household.currencyCode)}{" "}
-                  <Text style={styles.goalFootMuted}>saved</Text>
+                  {goalProgress.savedCents < 0 ? "−" : ""}
+                  {formatCents(
+                    Math.abs(goalProgress.savedCents),
+                    household.currencyCode,
+                  )}{" "}
+                  <Text style={styles.goalFootMuted}>
+                    {goalProgress.isAutoFromCashflow
+                      ? `${yearlyGoalScopeLabel} net`
+                      : "saved"}
+                  </Text>
                 </Text>
                 <Text style={styles.goalFootMuted}>
                   {goalProgress.isComplete
@@ -1036,7 +1212,16 @@ export default function FinanceDashboardScreen() {
 
           {/* 4. RECENT TRANSACTIONS (clean minimalist feed with View All) */}
           <RecentTransactionsCard
-            items={myMonthLogged}
+            items={scopedMonthLogged}
+            members={members}
+            showPayer={effectiveScopeKey === "together"}
+            heading={
+              effectiveScopeKey === "together"
+                ? "Together Transactions"
+                : isViewingPartner
+                  ? `${scopeLabel}'s Transactions`
+                  : "Recent Transactions"
+            }
             currencyCode={household.currencyCode}
             todayIso={todayIso}
             maxItems={5}
@@ -1065,7 +1250,7 @@ export default function FinanceDashboardScreen() {
                 accessibilityLabel="View all monthly transactions"
               >
                 <Text style={styles.sectionAction}>
-                  All ({myMonthLogged.length})
+                  All ({scopedMonthLogged.length})
                 </Text>
               </Pressable>
             </View>
@@ -1204,7 +1389,8 @@ export default function FinanceDashboardScreen() {
                   : formatCategoryLabel(drawerCategory)}
               </Text>
               <Text style={styles.drawerSub}>
-                {formatMonthLabel(effectiveMonth)} · {activeMember?.displayName}
+                {formatMonthLabel(effectiveMonth)} · {scopeLabel}
+                {isViewingPartner ? " (view only)" : ""}
               </Text>
             </View>
             <Pressable
@@ -1243,10 +1429,10 @@ export default function FinanceDashboardScreen() {
             ) : null}
           </View>
 
-          {scope === "all" ? (
+          {isViewingPartner ? (
             <Text style={styles.drawerPrivacyNote}>
-              Showing your own entries ({activeMember?.displayName}). Other
-              household members&apos; totals stay aggregated in Summary.
+              Viewing {scopeLabel}&apos;s logged personal entries (read-only).
+              Switch to Together to add or edit shared expenses.
             </Text>
           ) : null}
 
@@ -1275,18 +1461,28 @@ export default function FinanceDashboardScreen() {
                         : formatCents(group.totalCents, household.currencyCode)}
                     </Text>
                   </View>
-                  {group.data.map((item, idx) => (
-                    <TransactionRow
-                      key={item.id}
-                      item={item}
-                      currencyCode={household.currencyCode}
-                      onSort={(t) => transitionDrawerToEditor("approve", t)}
-                      onEdit={(t) => transitionDrawerToEditor("edit", t)}
-                      grouped
-                      isFirst={idx === 0}
-                      isLast={idx === group.data.length - 1}
-                    />
-                  ))}
+                  {group.data.map((item, idx) => {
+                    const payer =
+                      effectiveScopeKey === "together"
+                        ? memberLookup.get(item.memberId)
+                        : undefined;
+                    return (
+                      <TransactionRow
+                        key={item.id}
+                        item={item}
+                        currencyCode={household.currencyCode}
+                        payerName={payer?.displayName ?? null}
+                        payerColor={
+                          payer ? getMemberSummaryColors(payer).color : null
+                        }
+                        onSort={(t) => transitionDrawerToEditor("approve", t)}
+                        onEdit={(t) => transitionDrawerToEditor("edit", t)}
+                        grouped
+                        isFirst={idx === 0}
+                        isLast={idx === group.data.length - 1}
+                      />
+                    );
+                  })}
                 </View>
               ))
             )}
@@ -1294,13 +1490,37 @@ export default function FinanceDashboardScreen() {
         </SafeAreaView>
       </Modal>
 
-      {/* Transaction Create / Edit Modal */}
+      {/* Transaction Create / Edit / View Modal */}
       <TransactionEditorModal
         visible={editorVisible}
         mode={editorMode}
         transaction={selectedTx}
         categories={household.categories}
         currencyCode={household.currencyCode}
+        defaultBudgetScope={
+          effectiveScopeKey === "together" ? "together" : "personal"
+        }
+        personalLabel={
+          selectedTx
+            ? (memberLookup.get(selectedTx.memberId)?.displayName ??
+              activeMember?.displayName)
+            : activeMember?.displayName
+        }
+        ownerName={
+          selectedTx
+            ? (memberLookup.get(selectedTx.memberId)?.displayName ?? null)
+            : null
+        }
+        readOnly={
+          editorMode === "edit" && selectedTx !== null
+            ? !canEditTransaction(selectedTx, activeMember?.id)
+            : false
+        }
+        canChangeScope={
+          editorMode === "edit" && selectedTx !== null
+            ? canChangeBudgetScope(selectedTx, activeMember?.id)
+            : true
+        }
         onClose={() => setEditorVisible(false)}
         onSubmit={async (values) => {
           if (editorMode === "approve" && selectedTx) {
@@ -2127,5 +2347,72 @@ const styles = StyleSheet.create({
     textAlign: "center",
     maxWidth: 260,
     lineHeight: 20,
+  },
+  balanceLabelRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+  },
+  scopeHeroDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+  },
+  viewOnlyHeroTag: {
+    fontSize: 11,
+    fontWeight: "600",
+    color: COLORS.obsidianInkSecondary,
+    backgroundColor: "rgba(255,255,255,0.10)",
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: RADIUS.pill,
+    overflow: "hidden",
+  },
+  sharedHeroTag: {
+    fontSize: 11,
+    fontWeight: "700",
+    color: TOGETHER_ACCENT.darkText,
+    backgroundColor: TOGETHER_ACCENT.darkBg,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: RADIUS.pill,
+    overflow: "hidden",
+  },
+  cashflowStrip: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    backgroundColor: COLORS.surface,
+    borderRadius: RADIUS.lg,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    gap: 8,
+    ...SHADOWS.card,
+  },
+  cashflowCell: {
+    flex: 1,
+    gap: 2,
+  },
+  cashflowCellRight: {
+    flex: 1,
+    alignItems: "flex-end",
+    gap: 2,
+  },
+  cashflowLabel: {
+    fontSize: 11,
+    fontWeight: "600",
+    color: COLORS.inkMuted,
+  },
+  cashflowVal: {
+    fontSize: 14,
+    fontWeight: "700",
+    color: COLORS.ink,
+    fontVariant: ["tabular-nums"],
+  },
+  cashflowPositive: {
+    color: COLORS.success,
+  },
+  cashflowNegative: {
+    color: COLORS.danger,
   },
 });

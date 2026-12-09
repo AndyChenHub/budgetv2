@@ -7,10 +7,10 @@ import {
 } from "../categories";
 import { buildDonutLayout } from "../donut";
 import {
-  DEFAULT_SAVINGS_GOAL,
-  computeSavingsGoalProgress,
-  getSavingsGoalStorageKey,
-  parseSavingsGoalJson,
+  DEFAULT_YEARLY_SAVINGS_GOAL,
+  computeYearlySavingsGoalProgress,
+  formatYtdPeriodLabel,
+  normalizeYearlySavingsGoal,
 } from "../savingsGoal";
 import {
   buildContinuousMonthRange,
@@ -48,6 +48,7 @@ function makeTx(overrides: Partial<BudgetTransaction>): BudgetTransaction {
     memberId: "m1",
     source: "manual",
     status: "logged",
+    budgetScope: "personal",
     txDate: "2026-12-08",
     occurredAt: "2026-12-08T00:00:00Z",
     merchantRaw: null,
@@ -68,11 +69,11 @@ describe("UI & analytics helpers", () => {
     expect(formatCategoryLabel("groceries")).toBe("Groceries");
     expect(formatCategoryLabel("")).toBe("Uncategorised");
     expect(getCategoryVisual("AUTO").icon).toBe("car-outline");
-    expect(getCategoryVisual("PET SUPPLIES")).toMatchObject({
-      label: "Pet Supplies",
-      icon: "pricetag-outline",
-      darkColor: "#0A84FF",
-    });
+    const customVis = getCategoryVisual("PET SUPPLIES");
+    expect(customVis.label).toBe("Pet Supplies");
+    expect(customVis.icon).toBe("pricetag-outline");
+    expect(customVis.darkColor).toMatch(/^#[0-9A-F]{6}$/);
+    expect(getCategoryVisual("PET SUPPLIES")).toEqual(customVis);
 
     const canonical = [
       "GROCERIES",
@@ -202,41 +203,68 @@ describe("UI & analytics helpers", () => {
     }
   });
 
-  it("parses and computes integer-cent savings goal progress in auto and custom modes", () => {
-    expect(getSavingsGoalStorageKey(true, "u1")).toBe("budget_app_savings_goal_v1");
-    expect(getSavingsGoalStorageKey(false, "u1")).toBe("budget_app_savings_goal_v1:u1");
-    expect(parseSavingsGoalJson(null)).toBeNull();
-    expect(parseSavingsGoalJson("{bad")).toBeNull();
-    expect(parseSavingsGoalJson(JSON.stringify({ targetCents: -100 }))).toBeNull();
-    expect(parseSavingsGoalJson(JSON.stringify({ targetCents: 50 }))).toBeNull();
-
-    const parsed = parseSavingsGoalJson(
-      JSON.stringify({ name: "Holiday Fund", targetCents: 200000, savedOverrideCents: 50000 }),
+  it("normalizes and computes integer-cent yearly savings goal progress in auto and custom modes", () => {
+    expect(formatYtdPeriodLabel(2026, 1)).toBe("Jan 2026");
+    expect(formatYtdPeriodLabel(2026, 12)).toBe("Jan–Dec 2026");
+    expect(normalizeYearlySavingsGoal(null)).toEqual(DEFAULT_YEARLY_SAVINGS_GOAL);
+    expect(normalizeYearlySavingsGoal({ targetCents: -100 }).targetCents).toBe(
+      DEFAULT_YEARLY_SAVINGS_GOAL.targetCents,
     );
+    expect(normalizeYearlySavingsGoal({ targetCents: 50 }).targetCents).toBe(
+      DEFAULT_YEARLY_SAVINGS_GOAL.targetCents,
+    );
+
+    const parsed = normalizeYearlySavingsGoal({
+      name: "House Deposit",
+      targetCents: 2_000_000,
+      savedOverrideCents: 500_000,
+      scope: "together",
+    });
     expect(parsed).toEqual({
-      name: "Holiday Fund",
-      targetCents: 200000,
-      savedOverrideCents: 50000,
+      name: "House Deposit",
+      targetCents: 2_000_000,
+      savedOverrideCents: 500_000,
+      scope: "together",
     });
 
-    const autoProg = computeSavingsGoalProgress(DEFAULT_SAVINGS_GOAL, 125000, 45000);
+    const autoProg = computeYearlySavingsGoalProgress(
+      DEFAULT_YEARLY_SAVINGS_GOAL,
+      960_000,
+      { year: 2026, throughMonth: 12, hasIncomeConfigured: true },
+    );
     expect(autoProg).toMatchObject({
-      savedCents: 80000,
-      targetCents: 100000,
-      remainingCents: 20000,
+      savedCents: 960_000,
+      targetCents: 1_200_000,
+      remainingCents: 240_000,
       percent: 80,
+      barPercent: 80,
+      periodLabel: "Jan–Dec 2026",
       isComplete: false,
-      isAutoFromBudget: true,
+      isAutoFromCashflow: true,
+      hasIncomeConfigured: true,
     });
 
-    const customDone = computeSavingsGoalProgress(
-      { name: "Emergency", targetCents: 50000, savedOverrideCents: 65000 },
+    const deficit = computeYearlySavingsGoalProgress(
+      DEFAULT_YEARLY_SAVINGS_GOAL,
+      -120_000,
+      { year: 2026, throughMonth: 3, hasIncomeConfigured: false },
+    );
+    expect(deficit.percent).toBe(-10);
+    expect(deficit.barPercent).toBe(0);
+
+    const customDone = computeYearlySavingsGoalProgress(
+      {
+        name: "Emergency",
+        targetCents: 500_000,
+        savedOverrideCents: 650_000,
+        scope: "all",
+      },
       0,
-      0,
+      { year: 2026, throughMonth: 6 },
     );
     expect(customDone.isComplete).toBe(true);
     expect(customDone.remainingCents).toBe(0);
-    expect(customDone.isAutoFromBudget).toBe(false);
+    expect(customDone.isAutoFromCashflow).toBe(false);
   });
 
   it("builds a continuous descending month/year range from earliest data up to this month", () => {

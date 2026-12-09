@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 import type { BudgetTransaction } from "@budget-app/shared";
 import {
   buildTransactionSections,
+  canChangeBudgetScope,
+  canEditRecurringItem,
+  canEditTransaction,
   countAllUnsorted,
   countUnsortedForMember,
   filterMemberTransactions,
@@ -15,6 +18,7 @@ function makeTx(partial: Partial<BudgetTransaction>): BudgetTransaction {
     memberId: "m1",
     source: "apple_pay_shortcut",
     status: "logged",
+    budgetScope: "personal",
     txDate: "2026-12-08",
     occurredAt: "2026-12-08T01:00:00Z",
     merchantRaw: "MERCHANT",
@@ -239,5 +243,25 @@ describe("transactions personal scoping & filtering helpers", () => {
     expect(byCatText.unsorted).toEqual([]);
     expect(byCatText.logged.map((t) => t.id)).toEqual(["annie-logged-refund"]);
     expect(byCatText.loggedNetTotalCents).toBe(-1950);
+  });
+
+  it("enforces Personal vs Together edit, scope-change, and recurring permissions", () => {
+    const ownPersonal = makeTx({ memberId: "m1", status: "logged", budgetScope: "personal" });
+    const partnerPersonal = makeTx({ memberId: "m2", status: "logged", budgetScope: "personal" });
+    const partnerTogether = makeTx({ memberId: "m2", status: "logged", budgetScope: "together" });
+    const partnerInbox = makeTx({ memberId: "m2", status: "inbox", budgetScope: "personal" });
+
+    expect(canEditTransaction(ownPersonal, "m1")).toBe(true);
+    expect(canEditTransaction(partnerPersonal, "m1")).toBe(false);
+    expect(canEditTransaction(partnerTogether, "m1")).toBe(true);
+    expect(canEditTransaction(partnerInbox, "m1")).toBe(false);
+    expect(canEditTransaction(ownPersonal, null)).toBe(false);
+
+    expect(canChangeBudgetScope(ownPersonal, "m1")).toBe(true);
+    expect(canChangeBudgetScope(partnerTogether, "m1")).toBe(false);
+
+    expect(canEditRecurringItem({ memberId: "m2", budgetScope: "personal" }, "m1")).toBe(false);
+    expect(canEditRecurringItem({ memberId: "m2", budgetScope: "together" }, "m1")).toBe(true);
+    expect(canEditRecurringItem({ memberId: "m1", budgetScope: "personal" }, null)).toBe(false);
   });
 });

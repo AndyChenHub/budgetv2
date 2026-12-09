@@ -1,9 +1,13 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import {
   DEFAULT_CATEGORIES,
+  type BudgetScope,
   type BudgetTransaction,
   type Household,
   type Member,
+  type RecurringItem,
+  type RecurringItemKind,
+  type YearlySavingsGoal,
 } from "@budget-app/shared";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
@@ -46,13 +50,15 @@ import {
   type BudgetRepository,
 } from "../lib/repository";
 import {
-  DEFAULT_SAVINGS_GOAL,
-  getSavingsGoalStorageKey,
-  parseSavingsGoalJson,
+  DEFAULT_YEARLY_SAVINGS_GOAL,
   type SavingsGoalConfig,
 } from "../lib/savingsGoal";
 import { getAppEnv, getSupabaseClient } from "../lib/supabase";
-import { countUnsortedForMember } from "../lib/transactions";
+import {
+  canChangeBudgetScope,
+  canEditTransaction,
+  countUnsortedForMember,
+} from "../lib/transactions";
 import {
   DEFAULT_WALLET_CONNECT_PREFS,
   deriveWalletConnectionStatus,
@@ -70,11 +76,22 @@ const DEMO_QUEUE_STORAGE_KEY = "budget_app_offline_queue_v1";
 export type AuthStatus = "demo" | "loading" | "signed_out" | "signed_in";
 export type MemberLinkStatus = "loading" | "linked" | "unlinked";
 
-interface SaveValues {
+export interface SaveValues {
   txDate: string;
   description: string;
   categoryType: string;
   amountCents: number;
+  budgetScope?: BudgetScope;
+}
+
+export interface SaveRecurringItemValues {
+  id?: string | null;
+  kind: RecurringItemKind;
+  budgetScope: BudgetScope;
+  name: string;
+  categoryType?: string | null;
+  amountCents: number;
+  isActive?: boolean;
 }
 
 interface BudgetContextValue {
@@ -94,10 +111,12 @@ interface BudgetContextValue {
   members: Member[];
   activeMember: Member | null;
   setActiveMemberId: (id: string) => Promise<void>;
-  /** All household transactions (used by the shared Summary tab). */
+  /** All household logged transactions plus the signed-in member's private inbox items. */
   transactions: BudgetTransaction[];
   /** Transactions belonging strictly to `activeMember`. */
   myTransactions: BudgetTransaction[];
+  /** Recurring monthly baseline expenses and income across the household. */
+  recurringItems: RecurringItem[];
   /** Pending unsorted transaction count for `activeMember` only. */
   myUnsortedCount: number;
   queuedMutations: QueuedMutation[];
@@ -115,14 +134,23 @@ interface BudgetContextValue {
     categoryType: string,
     budgetCents: number,
   ) => Promise<void>;
+  setSharedCategoryBudget: (
+    categoryType: string,
+    budgetCents: number,
+  ) => Promise<void>;
+  addCategory: (name: string) => Promise<void>;
+  renameCategory: (oldName: string, newName: string) => Promise<void>;
+  deleteCategory: (name: string) => Promise<void>;
+  saveRecurringItem: (values: SaveRecurringItemValues) => Promise<void>;
+  deleteRecurringItem: (itemId: string) => Promise<void>;
   /** Full-screen Tinder triage gate state shown before Home when pending taps exist. */
   triageGateDismissed: boolean;
   triageSessionStats: { count: number; totalCents: number };
   dismissTriageGate: () => void;
   reopenTriageDeck: () => void;
   recordTriageClassified: (amountCents: number) => void;
-  /** User-configurable integer-cent savings goal persisted per account on device. */
-  savingsGoal: SavingsGoalConfig;
+  /** Household-synced integer-cent yearly savings goal. */
+  savingsGoal: YearlySavingsGoal;
   updateSavingsGoal: (next: SavingsGoalConfig) => Promise<void>;
   /** Apple Wallet Shortcuts connection status & setup popup controls. */
   walletConnection: WalletConnectionStatus;
@@ -150,6 +178,8 @@ const FALLBACK_HOUSEHOLD: Household = {
   name: "Household Budget",
   currencyCode: "AUD",
   categories: [...DEFAULT_CATEGORIES],
+  sharedCategoryBudgets: {},
+  yearlySavingsGoal: { ...DEFAULT_YEARLY_SAVINGS_GOAL },
   createdAt: new Date(0).toISOString(),
 };
 
@@ -200,6 +230,7 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
   const [serverTransactions, setServerTransactions] = useState<
     BudgetTransaction[]
   >([]);
+  const [recurringItems, setRecurringItems] = useState<RecurringItem[]>([]);
   const [queuedMutations, setQueuedMutations] = useState<QueuedMutation[]>([]);
   const [syncingQueue, setSyncingQueue] = useState(false);
   const [triageGateDismissed, setTriageGateDismissed] = useState(false);
@@ -207,8 +238,6 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
     count: number;
     totalCents: number;
   }>({ count: 0, totalCents: 0 });
-  const [savingsGoal, setSavingsGoal] =
-    useState<SavingsGoalConfig>(DEFAULT_SAVINGS_GOAL);
   const [walletPrefs, setWalletPrefs] = useState<WalletConnectPrefs>(
     DEFAULT_WALLET_CONNECT_PREFS,
   );
@@ -219,7 +248,6 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
   const [walletModalOpen, setWalletModalOpen] = useState(false);
   const fetchSeqRef = useRef(0);
   const sessionEpochRef = useRef(0);
-  const goalEpochRef = useRef(0);
   const walletEpochRef = useRef(0);
   const prevAuthUidRef = useRef<string | null>(null);
   const drainPromiseRef = useRef<Promise<void> | null>(null);
@@ -270,13 +298,13 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
           prevAuthUidRef.current = user.id;
           fetchSeqRef.current += 1;
           sessionEpochRef.current += 1;
-          goalEpochRef.current += 1;
           walletEpochRef.current += 1;
           setLoading(true);
           setRefreshing(false);
           setHousehold(FALLBACK_HOUSEHOLD);
           setMembers([]);
           setServerTransactions([]);
+          setRecurringItems([]);
           setQueuedMutations([]);
           syncingQueueRef.current = false;
           setSyncingQueue(false);
@@ -288,7 +316,6 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
           }
           setTriageGateDismissed(false);
           setTriageSessionStats({ count: 0, totalCents: 0 });
-          setSavingsGoal(DEFAULT_SAVINGS_GOAL);
           walletPrefsRef.current = DEFAULT_WALLET_CONNECT_PREFS;
           setWalletPrefs(DEFAULT_WALLET_CONNECT_PREFS);
           setWalletPrefsLoaded(false);
@@ -306,13 +333,13 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
         prevAuthUidRef.current = null;
         fetchSeqRef.current += 1;
         sessionEpochRef.current += 1;
-        goalEpochRef.current += 1;
         walletEpochRef.current += 1;
         setAuthUser(null);
         setAuthStatus("signed_out");
         setHousehold(FALLBACK_HOUSEHOLD);
         setMembers([]);
         setServerTransactions([]);
+        setRecurringItems([]);
         setQueuedMutations([]);
         syncingQueueRef.current = false;
         setSyncingQueue(false);
@@ -324,7 +351,6 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
         }
         setTriageGateDismissed(false);
         setTriageSessionStats({ count: 0, totalCents: 0 });
-        setSavingsGoal(DEFAULT_SAVINGS_GOAL);
         walletPrefsRef.current = DEFAULT_WALLET_CONNECT_PREFS;
         setWalletPrefs(DEFAULT_WALLET_CONNECT_PREFS);
         setWalletPrefsLoaded(false);
@@ -377,9 +403,17 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
   const fetchLatestTransactions = useCallback(async () => {
     if (!isDemo && authStatus !== "signed_in") return;
     const seq = ++fetchSeqRef.current;
-    const txs = await repo.listTransactions();
+    const [hh, mems, txs, rec] = await Promise.all([
+      repo.getHousehold(),
+      repo.listMembers(),
+      repo.listTransactions(),
+      repo.listRecurringItems(),
+    ]);
     if (seq === fetchSeqRef.current) {
+      if (hh) setHousehold(hh);
+      setMembers(mems);
       setServerTransactions(txs);
+      setRecurringItems(rec);
     }
   }, [isDemo, authStatus, repo]);
 
@@ -414,22 +448,16 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
         setLoading(true);
       }
       const seq = ++fetchSeqRef.current;
-      const goalEpoch = goalEpochRef.current;
-      const goalKey = getSavingsGoalStorageKey(isDemo, authUser?.id);
       try {
-        const [hh, mems, txs, savedMemberId, qItems, rawGoal] = await Promise.all([
+        const [hh, mems, txs, rec, savedMemberId, qItems] = await Promise.all([
           repo.getHousehold(),
           repo.listMembers(),
           repo.listTransactions(),
+          repo.listRecurringItems(),
           isDemo ? AsyncStorage.getItem(ACTIVE_MEMBER_STORAGE_KEY) : Promise.resolve(null),
           queue ? queue.load() : Promise.resolve([]),
-          AsyncStorage.getItem(goalKey).catch(() => null),
         ]);
         if (seq !== fetchSeqRef.current) return;
-        if (goalEpoch === goalEpochRef.current) {
-          const parsedGoal = parseSavingsGoalJson(rawGoal);
-          setSavingsGoal(parsedGoal ?? DEFAULT_SAVINGS_GOAL);
-        }
         if (!hh) {
           if (
             isDemo ||
@@ -437,12 +465,10 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
           ) {
             throw new Error("Failed to load household: not found");
           }
-          // Under strict RLS (`enable_auth_rls.sql`), an authenticated but
-          // unlinked user receives 0 rows from `households` and `members_public`.
-          // Surface the unlinked profile helper cleanly instead of a load error.
           setHousehold(FALLBACK_HOUSEHOLD);
           setMembers(mems);
           setServerTransactions([]);
+          setRecurringItems([]);
           setQueuedMutations(qItems);
           setError(null);
           return;
@@ -450,6 +476,7 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
         setHousehold(hh);
         setMembers(mems);
         setServerTransactions(txs);
+        setRecurringItems(rec);
         setQueuedMutations(qItems);
         setError(null);
 
@@ -814,6 +841,7 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
           householdId: household.id,
           memberId: activeMember.id,
           status: "logged",
+          budgetScope: values.budgetScope ?? "personal",
           txDate: values.txDate,
           description: values.description,
           categoryType: values.categoryType,
@@ -842,6 +870,7 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
         payload: {
           transactionId: tx.id,
           expectedVersion: tx.version,
+          budgetScope: values.budgetScope ?? "personal",
           txDate: values.txDate,
           description: values.description,
           categoryType: values.categoryType,
@@ -870,12 +899,23 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
 
   const editLogged = useCallback(
     async (tx: BudgetTransaction, values: SaveValues) => {
-      assertOwnedByActiveMember(tx);
+      if (!canEditTransaction(tx, activeMember?.id)) {
+        throw new Error(
+          "You can only edit your own personal entries or shared Together entries.",
+        );
+      }
+      const nextScope = values.budgetScope ?? tx.budgetScope;
+      if (nextScope !== tx.budgetScope && !canChangeBudgetScope(tx, activeMember?.id)) {
+        throw new Error(
+          "Only the member who logged this entry can move it back to Personal.",
+        );
+      }
       await runResilientMutation({
         kind: "edit_logged",
         payload: {
           transactionId: tx.id,
           expectedVersion: tx.version,
+          budgetScope: nextScope,
           txDate: values.txDate,
           description: values.description,
           categoryType: values.categoryType,
@@ -884,12 +924,16 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
         },
       });
     },
-    [assertOwnedByActiveMember, runResilientMutation],
+    [activeMember?.id, runResilientMutation],
   );
 
   const deleteTransaction = useCallback(
     async (tx: BudgetTransaction) => {
-      assertOwnedByActiveMember(tx);
+      if (!canEditTransaction(tx, activeMember?.id)) {
+        throw new Error(
+          "You can only delete your own transactions or shared Together entries.",
+        );
+      }
       await runResilientMutation({
         kind: "delete_tx",
         payload: {
@@ -899,7 +943,7 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
         },
       });
     },
-    [assertOwnedByActiveMember, runResilientMutation],
+    [activeMember?.id, runResilientMutation],
   );
 
   const setCategoryBudget = useCallback(
@@ -915,6 +959,105 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
       setMembers((prev) =>
         prev.map((m) => (m.id === updated.id ? updated : m)),
       );
+    },
+    [activeMember, repo],
+  );
+
+  const setSharedCategoryBudget = useCallback(
+    async (categoryType: string, budgetCents: number) => {
+      if (!activeMember) {
+        throw new Error("Sign in to update the Together budget.");
+      }
+      const updated = await repo.setSharedCategoryBudget({
+        householdId: household.id,
+        categoryType,
+        budgetCents,
+      });
+      setHousehold(updated);
+    },
+    [activeMember, household.id, repo],
+  );
+
+  const addCategory = useCallback(
+    async (name: string) => {
+      if (!activeMember) {
+        throw new Error("Sign in to manage household categories.");
+      }
+      const updated = await repo.addCategory({
+        householdId: household.id,
+        name,
+      });
+      setHousehold(updated);
+    },
+    [activeMember, household.id, repo],
+  );
+
+  const renameCategory = useCallback(
+    async (oldName: string, newName: string) => {
+      if (!activeMember) {
+        throw new Error("Sign in to manage household categories.");
+      }
+      const updated = await repo.renameCategory({
+        householdId: household.id,
+        oldName,
+        newName,
+      });
+      setHousehold(updated);
+      await fetchLatestTransactions().catch(() => undefined);
+    },
+    [activeMember, household.id, repo, fetchLatestTransactions],
+  );
+
+  const deleteCategory = useCallback(
+    async (name: string) => {
+      if (!activeMember) {
+        throw new Error("Sign in to manage household categories.");
+      }
+      const updated = await repo.deleteCategory({
+        householdId: household.id,
+        name,
+      });
+      setHousehold(updated);
+      await fetchLatestTransactions().catch(() => undefined);
+    },
+    [activeMember, household.id, repo, fetchLatestTransactions],
+  );
+
+  const saveRecurringItem = useCallback(
+    async (values: SaveRecurringItemValues) => {
+      if (!activeMember) {
+        throw new Error("Sign in to manage recurring monthly items.");
+      }
+      const saved = await repo.upsertRecurringItem(
+        {
+          householdId: household.id,
+          id: values.id ?? null,
+          kind: values.kind,
+          budgetScope: values.budgetScope,
+          name: values.name,
+          categoryType: values.categoryType ?? null,
+          amountCents: values.amountCents,
+          isActive: values.isActive ?? true,
+        },
+        activeMember.id,
+      );
+      setRecurringItems((prev) => {
+        const exists = prev.some((item) => item.id === saved.id);
+        return exists
+          ? prev.map((item) => (item.id === saved.id ? saved : item))
+          : [...prev, saved];
+      });
+    },
+    [activeMember, household.id, repo],
+  );
+
+  const deleteRecurringItem = useCallback(
+    async (itemId: string) => {
+      if (!activeMember) {
+        throw new Error("Sign in to manage recurring monthly items.");
+      }
+      await repo.deleteRecurringItem({ itemId });
+      setRecurringItems((prev) => prev.filter((item) => item.id !== itemId));
     },
     [activeMember, repo],
   );
@@ -954,24 +1097,28 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
     }));
   }, []);
 
+  const savingsGoal = household.yearlySavingsGoal;
+
   const updateSavingsGoal = useCallback(
     async (next: SavingsGoalConfig) => {
-      const clean: SavingsGoalConfig = {
-        name: next.name.trim().slice(0, 60) || DEFAULT_SAVINGS_GOAL.name,
+      if (!activeMember) {
+        throw new Error("Sign in to update the yearly savings goal.");
+      }
+      const cleanName =
+        next.name.trim().slice(0, 60) || DEFAULT_YEARLY_SAVINGS_GOAL.name;
+      const updated = await repo.setYearlySavingsGoal({
+        householdId: household.id,
+        name: cleanName,
         targetCents: Math.max(100, Math.round(next.targetCents)),
         savedOverrideCents:
           next.savedOverrideCents === null
             ? null
             : Math.max(0, Math.round(next.savedOverrideCents)),
-      };
-      const epoch = ++goalEpochRef.current;
-      const goalKey = getSavingsGoalStorageKey(isDemo, authUser?.id);
-      await AsyncStorage.setItem(goalKey, JSON.stringify(clean));
-      if (epoch === goalEpochRef.current) {
-        setSavingsGoal(clean);
-      }
+        scope: next.scope || "all",
+      });
+      setHousehold(updated);
     },
-    [isDemo, authUser?.id],
+    [activeMember, household.id, repo],
   );
 
   const walletStorageKey = useMemo(() => {
@@ -1155,6 +1302,7 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
       setActiveMemberId,
       transactions,
       myTransactions,
+      recurringItems,
       myUnsortedCount,
       queuedMutations,
       syncingQueue,
@@ -1171,6 +1319,12 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
       editLogged,
       deleteTransaction,
       setCategoryBudget,
+      setSharedCategoryBudget,
+      addCategory,
+      renameCategory,
+      deleteCategory,
+      saveRecurringItem,
+      deleteRecurringItem,
       triageGateDismissed,
       triageSessionStats,
       dismissTriageGate,
@@ -1205,6 +1359,7 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
       setActiveMemberId,
       transactions,
       myTransactions,
+      recurringItems,
       myUnsortedCount,
       queuedMutations,
       syncingQueue,
@@ -1216,6 +1371,12 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
       editLogged,
       deleteTransaction,
       setCategoryBudget,
+      setSharedCategoryBudget,
+      addCategory,
+      renameCategory,
+      deleteCategory,
+      saveRecurringItem,
+      deleteRecurringItem,
       triageGateDismissed,
       triageSessionStats,
       dismissTriageGate,

@@ -241,7 +241,8 @@ export function applyQueuedMutationsOverlay(
         householdId: cmd.payload.householdId,
         memberId: cmd.payload.memberId,
         source: "manual",
-        status: cmd.payload.status,
+        status: cmd.payload.status ?? "logged",
+        budgetScope: cmd.payload.budgetScope ?? "personal",
         txDate: cmd.payload.txDate,
         occurredAt: item.enqueuedAt,
         merchantRaw: null,
@@ -259,6 +260,7 @@ export function applyQueuedMutationsOverlay(
         map.set(existing.id, {
           ...existing,
           status: "logged",
+          budgetScope: cmd.payload.budgetScope ?? existing.budgetScope ?? "personal",
           txDate: cmd.payload.txDate,
           description: cmd.payload.description,
           categoryType: cmd.payload.categoryType,
@@ -272,6 +274,7 @@ export function applyQueuedMutationsOverlay(
       if (existing) {
         map.set(existing.id, {
           ...existing,
+          budgetScope: cmd.payload.budgetScope ?? existing.budgetScope ?? "personal",
           txDate: cmd.payload.txDate,
           description: cmd.payload.description,
           categoryType: cmd.payload.categoryType,
@@ -405,6 +408,8 @@ export class OfflineMutationQueue {
           kind: "create_manual",
           payload: {
             ...createCmd.payload,
+            budgetScope:
+              command.payload.budgetScope ?? createCmd.payload.budgetScope ?? "personal",
             txDate: command.payload.txDate,
             description: command.payload.description,
             categoryType: command.payload.categoryType,

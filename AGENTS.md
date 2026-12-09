@@ -1,6 +1,6 @@
 # AGENTS.md — Budget App
 
-Household iOS budgeting app (2–10 users) built with **Expo / React Native (TypeScript)** and **Supabase (Postgres + Realtime + Edge Functions)**. Captures Apple Pay NFC taps via **iOS Shortcuts Transaction Automation** (native `LogApplePayTapIntent` or webhook), shows each user **only their own** pending (`To Sort`) and logged entries in **Transactions**, and provides a shared household **Summary** for everyone.
+Household iOS budgeting app (2–10 users) built with **Expo / React Native (TypeScript)** and **Supabase (Postgres + Realtime + Edge Functions)**. Captures Apple Pay NFC taps via **iOS Shortcuts Transaction Automation** (native `LogApplePayTapIntent` or webhook), keeps each user's pending (`To Sort`) inbox private, lets household members view each other's logged `Personal` entries (read-only) and collaboratively manage shared `Together` entries/budgets, custom categories, recurring monthly income & expenses, and a synced yearly savings goal.
 
 ## Repository Map
 

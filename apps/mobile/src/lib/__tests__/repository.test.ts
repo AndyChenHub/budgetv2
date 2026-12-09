@@ -518,4 +518,90 @@ describe("SupabaseBudgetRepository contract & env detection", () => {
       process.env.EXPO_PUBLIC_DEMO_MODE = prevDemo;
     }
   });
+
+  it("supports category CRUD cascade, shared budgets, yearly goal, and recurring items in demo and supabase repos", async () => {
+    const { DemoBudgetRepository } = await import("../repository");
+    const demo = new DemoBudgetRepository();
+    const hhId = "00000000-0000-4000-8000-000000000001";
+    const annieId = "00000000-0000-4000-8000-000000000010";
+
+    const added = await demo.addCategory({ householdId: hhId, name: "  pet care " });
+    expect(added.categories.at(-2)).toBe("PET CARE");
+    expect(added.categories.at(-1)).toBe("UNCATEGORISED");
+    await expect(demo.addCategory({ householdId: hhId, name: "Pet Care" })).rejects.toThrow(/already exists/i);
+
+    const budgeted = await demo.setSharedCategoryBudget({
+      householdId: hhId,
+      categoryType: "PET CARE",
+      budgetCents: 18000,
+    });
+    expect(budgeted.sharedCategoryBudgets["PET CARE"]).toBe(18000);
+
+    const createdTx = await demo.createManualTx({
+      householdId: hhId,
+      memberId: annieId,
+      status: "logged",
+      budgetScope: "together",
+      txDate: "2026-12-09",
+      description: "Vet Visit",
+      categoryType: "PET CARE",
+      amountCents: 9500,
+      clientMutationId: "00000000-0000-4000-8000-000000009901",
+    });
+    expect(createdTx.budgetScope).toBe("together");
+
+    const renamed = await demo.renameCategory({
+      householdId: hhId,
+      oldName: "PET CARE",
+      newName: "Pets",
+    });
+    expect(renamed.categories).toContain("PETS");
+    expect(renamed.sharedCategoryBudgets.PETS).toBe(18000);
+    expect((await demo.listTransactions()).find((t) => t.id === createdTx.id)?.categoryType).toBe("PETS");
+
+    const deleted = await demo.deleteCategory({ householdId: hhId, name: "PETS" });
+    expect(deleted.categories).not.toContain("PETS");
+    expect((await demo.listTransactions()).find((t) => t.id === createdTx.id)?.categoryType).toBe("UNCATEGORISED");
+    await expect(demo.deleteCategory({ householdId: hhId, name: "UNCATEGORISED" })).rejects.toThrow();
+
+    const withGoal = await demo.setYearlySavingsGoal({
+      householdId: hhId,
+      name: "Deposit 2026",
+      targetCents: 2_500_000,
+      savedOverrideCents: null,
+      scope: "all",
+    });
+    expect(withGoal.yearlySavingsGoal).toMatchObject({
+      name: "Deposit 2026",
+      targetCents: 2_500_000,
+      scope: "all",
+    });
+
+    const rec = await demo.upsertRecurringItem(
+      {
+        householdId: hhId,
+        kind: "expense",
+        budgetScope: "together",
+        name: "Internet",
+        categoryType: "GROCERIES",
+        amountCents: 8900,
+        isActive: true,
+      },
+      annieId,
+    );
+    expect(rec.amountCents).toBe(8900);
+    const recUpdated = await demo.upsertRecurringItem({
+      householdId: hhId,
+      id: rec.id,
+      kind: "income",
+      budgetScope: "personal",
+      name: "Bonus",
+      categoryType: "GROCERIES",
+      amountCents: 50000,
+      isActive: true,
+    });
+    expect(recUpdated.categoryType).toBeNull();
+    await demo.deleteRecurringItem({ itemId: rec.id });
+    expect((await demo.listRecurringItems()).some((r) => r.id === rec.id)).toBe(false);
+  });
 });

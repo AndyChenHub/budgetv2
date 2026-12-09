@@ -1,25 +1,47 @@
 import {
   DEFAULT_CATEGORIES,
+  MAX_HOUSEHOLD_CATEGORIES,
   OptimisticConcurrencyError,
+  PROTECTED_CATEGORY,
+  addCategorySchema,
   approveInboxTxSchema,
   createManualTxSchema,
+  deleteCategorySchema,
+  deleteRecurringItemSchema,
   deleteTxSchema,
   dismissInboxTxSchema,
   editLoggedTxSchema,
+  renameCategorySchema,
   setCategoryBudgetSchema,
+  setSharedCategoryBudgetSchema,
+  setYearlySavingsGoalSchema,
+  upsertRecurringItemSchema,
+  type AddCategoryInput,
   type ApproveInboxTxInput,
+  type BudgetScope,
   type BudgetTransaction,
   type CreateManualTxInput,
+  type DeleteCategoryInput,
+  type DeleteRecurringItemInput,
   type DeleteTxInput,
   type DismissInboxTxInput,
   type EditLoggedTxInput,
   type Household,
   type Member,
+  type RecurringItem,
+  type RenameCategoryInput,
   type SetCategoryBudgetInput,
+  type SetSharedCategoryBudgetInput,
+  type SetYearlySavingsGoalInput,
   type TransactionSource,
+  type UpsertRecurringItemInput,
 } from "@budget-app/shared";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { generateUuid, getLocalTodayIso } from "./id";
+import {
+  DEFAULT_YEARLY_SAVINGS_GOAL,
+  normalizeYearlySavingsGoal,
+} from "./savingsGoal";
 import { isValidSha256Hex } from "./walletConnect";
 
 export interface RotateIngestTokenResult {
@@ -32,12 +54,23 @@ export interface BudgetRepository {
   getHousehold(): Promise<Household | null>;
   listMembers(): Promise<Member[]>;
   listTransactions(): Promise<BudgetTransaction[]>;
+  listRecurringItems(): Promise<RecurringItem[]>;
   createManualTx(input: CreateManualTxInput): Promise<BudgetTransaction>;
   approveInboxTx(input: ApproveInboxTxInput): Promise<BudgetTransaction>;
   dismissInboxTx(input: DismissInboxTxInput): Promise<BudgetTransaction>;
   editLoggedTx(input: EditLoggedTxInput): Promise<BudgetTransaction>;
   deleteTx(input: DeleteTxInput): Promise<BudgetTransaction>;
   setCategoryBudget(input: SetCategoryBudgetInput): Promise<Member>;
+  setSharedCategoryBudget(input: SetSharedCategoryBudgetInput): Promise<Household>;
+  addCategory(input: AddCategoryInput): Promise<Household>;
+  renameCategory(input: RenameCategoryInput): Promise<Household>;
+  deleteCategory(input: DeleteCategoryInput): Promise<Household>;
+  setYearlySavingsGoal(input: SetYearlySavingsGoalInput): Promise<Household>;
+  upsertRecurringItem(
+    input: UpsertRecurringItemInput,
+    actorMemberId?: string,
+  ): Promise<RecurringItem>;
+  deleteRecurringItem(input: DeleteRecurringItemInput): Promise<void>;
   rotateMyIngestToken(tokenHash: string): Promise<RotateIngestTokenResult>;
   subscribe(onChange: () => void): () => void;
   simulateApplePayTap?(memberId: string): Promise<BudgetTransaction>;
@@ -49,6 +82,7 @@ interface RpcRow {
   member_id: string;
   source: string;
   status: "inbox" | "logged" | "dismissed" | "deleted";
+  budget_scope?: string | null;
   tx_date: string;
   occurred_at: string;
   merchant_raw: string | null;
@@ -59,6 +93,46 @@ interface RpcRow {
   version: number;
   created_at: string;
   updated_at: string;
+}
+
+function normalizeBudgetScope(raw: unknown): BudgetScope {
+  return raw === "together" ? "together" : "personal";
+}
+
+function mapHouseholdRow(data: Record<string, unknown>): Household {
+  const rawCats = Array.isArray(data.categories)
+    ? (data.categories as unknown[])
+        .map((c) => (typeof c === "string" ? c.trim() : ""))
+        .filter((c) => c.length > 0)
+    : [...DEFAULT_CATEGORIES];
+  return {
+    id: String(data.id),
+    name: String(data.name),
+    currencyCode: String(data.currency_code),
+    categories: rawCats.length > 0 ? rawCats : [...DEFAULT_CATEGORIES],
+    sharedCategoryBudgets: normalizeBudgets(data.shared_category_budgets),
+    yearlySavingsGoal: normalizeYearlySavingsGoal(data.yearly_savings_goal),
+    createdAt: String(data.created_at),
+  };
+}
+
+function mapRecurringRow(row: Record<string, unknown>): RecurringItem {
+  return {
+    id: String(row.id),
+    householdId: String(row.household_id),
+    memberId: String(row.member_id),
+    kind: row.kind === "income" ? "income" : "expense",
+    budgetScope: normalizeBudgetScope(row.budget_scope),
+    name: String(row.name),
+    categoryType:
+      typeof row.category_type === "string" && row.category_type.trim().length > 0
+        ? row.category_type.trim()
+        : null,
+    amountCents: Number(row.amount_cents),
+    isActive: row.is_active !== false,
+    createdAt: String(row.created_at),
+    updatedAt: String(row.updated_at),
+  };
 }
 
 function normalizeBudgets(raw: unknown): Record<string, number> {
@@ -98,6 +172,7 @@ function mapTransactionRow(row: RpcRow): BudgetTransaction {
     memberId: row.member_id,
     source: normalizeSource(row.source),
     status: row.status,
+    budgetScope: normalizeBudgetScope(row.budget_scope),
     txDate: row.tx_date,
     occurredAt: row.occurred_at,
     merchantRaw: row.merchant_raw,
@@ -146,7 +221,9 @@ export class SupabaseBudgetRepository implements BudgetRepository {
   async getHousehold(): Promise<Household | null> {
     const { data, error } = await this.client
       .from("households")
-      .select("id, name, currency_code, categories, created_at")
+      .select(
+        "id, name, currency_code, categories, shared_category_budgets, yearly_savings_goal, created_at",
+      )
       .eq("id", this.householdId)
       .maybeSingle();
 
@@ -156,13 +233,22 @@ export class SupabaseBudgetRepository implements BudgetRepository {
     if (!data) {
       return null;
     }
-    return {
-      id: data.id as string,
-      name: data.name as string,
-      currencyCode: data.currency_code as string,
-      categories: (data.categories as string[]) ?? [...DEFAULT_CATEGORIES],
-      createdAt: data.created_at as string,
-    };
+    return mapHouseholdRow(data as Record<string, unknown>);
+  }
+
+  async listRecurringItems(): Promise<RecurringItem[]> {
+    const { data, error } = await this.client
+      .from("recurring_items")
+      .select(
+        "id, household_id, member_id, kind, budget_scope, name, category_type, amount_cents, is_active, created_at, updated_at",
+      )
+      .eq("household_id", this.householdId)
+      .order("created_at", { ascending: true });
+
+    if (error) {
+      throw new Error(`Failed to load recurring items: ${error.message}`);
+    }
+    return ((data ?? []) as Array<Record<string, unknown>>).map(mapRecurringRow);
   }
 
   async listMembers(): Promise<Member[]> {
@@ -191,7 +277,7 @@ export class SupabaseBudgetRepository implements BudgetRepository {
       const { data, error } = await this.client
         .from("transactions")
         .select(
-          "id, household_id, member_id, source, status, tx_date, occurred_at, merchant_raw, description, category_type, amount_cents, card_label, version, created_at, updated_at",
+          "id, household_id, member_id, source, status, budget_scope, tx_date, occurred_at, merchant_raw, description, category_type, amount_cents, card_label, version, created_at, updated_at",
         )
         .eq("household_id", this.householdId)
         .in("status", ["inbox", "logged"])
@@ -229,6 +315,7 @@ export class SupabaseBudgetRepository implements BudgetRepository {
       p_amount_cents: parsed.amountCents,
       p_card_label: parsed.cardLabel ?? null,
       p_client_mutation_id: parsed.clientMutationId,
+      p_budget_scope: parsed.budgetScope,
     });
     if (error) throw new Error(error.message);
     return mapTransactionRow((data as { transaction: RpcRow }).transaction);
@@ -244,6 +331,7 @@ export class SupabaseBudgetRepository implements BudgetRepository {
       p_category_type: parsed.categoryType,
       p_amount_cents: parsed.amountCents,
       p_idempotency_key: parsed.idempotencyKey,
+      p_budget_scope: parsed.budgetScope,
     });
     if (error) throw new Error(error.message);
     return handleVersionedRpcOutcome(data, "approval");
@@ -270,6 +358,7 @@ export class SupabaseBudgetRepository implements BudgetRepository {
       p_category_type: parsed.categoryType,
       p_amount_cents: parsed.amountCents,
       p_idempotency_key: parsed.idempotencyKey,
+      p_budget_scope: parsed.budgetScope ?? null,
     });
     if (error) throw new Error(error.message);
     return handleVersionedRpcOutcome(data, "edit");
@@ -297,6 +386,105 @@ export class SupabaseBudgetRepository implements BudgetRepository {
       throw new Error(error?.message ?? "Failed to update category budget");
     }
     return mapMemberRow(data as Record<string, unknown>);
+  }
+
+  async setSharedCategoryBudget(
+    input: SetSharedCategoryBudgetInput,
+  ): Promise<Household> {
+    const parsed = setSharedCategoryBudgetSchema.parse(input);
+    const { data, error } = await this.client.rpc("set_shared_category_budget", {
+      p_household_id: parsed.householdId,
+      p_category_type: parsed.categoryType,
+      p_budget_cents: parsed.budgetCents,
+    });
+    if (error || !data) {
+      throw new Error(error?.message ?? "Failed to update Together budget");
+    }
+    return mapHouseholdRow(data as Record<string, unknown>);
+  }
+
+  async addCategory(input: AddCategoryInput): Promise<Household> {
+    const parsed = addCategorySchema.parse(input);
+    const { data, error } = await this.client.rpc("add_household_category", {
+      p_household_id: parsed.householdId,
+      p_name: parsed.name,
+    });
+    if (error || !data) {
+      throw new Error(error?.message ?? "Failed to add category");
+    }
+    return mapHouseholdRow(data as Record<string, unknown>);
+  }
+
+  async renameCategory(input: RenameCategoryInput): Promise<Household> {
+    const parsed = renameCategorySchema.parse(input);
+    const { data, error } = await this.client.rpc("rename_household_category", {
+      p_household_id: parsed.householdId,
+      p_old_name: parsed.oldName,
+      p_new_name: parsed.newName,
+    });
+    if (error || !data) {
+      throw new Error(error?.message ?? "Failed to rename category");
+    }
+    return mapHouseholdRow(data as Record<string, unknown>);
+  }
+
+  async deleteCategory(input: DeleteCategoryInput): Promise<Household> {
+    const parsed = deleteCategorySchema.parse(input);
+    const { data, error } = await this.client.rpc("delete_household_category", {
+      p_household_id: parsed.householdId,
+      p_name: parsed.name,
+    });
+    if (error || !data) {
+      throw new Error(error?.message ?? "Failed to delete category");
+    }
+    return mapHouseholdRow(data as Record<string, unknown>);
+  }
+
+  async setYearlySavingsGoal(
+    input: SetYearlySavingsGoalInput,
+  ): Promise<Household> {
+    const parsed = setYearlySavingsGoalSchema.parse(input);
+    const { data, error } = await this.client.rpc("set_yearly_savings_goal", {
+      p_household_id: parsed.householdId,
+      p_name: parsed.name,
+      p_target_cents: parsed.targetCents,
+      p_saved_override_cents: parsed.savedOverrideCents,
+      p_scope: parsed.scope,
+    });
+    if (error || !data) {
+      throw new Error(error?.message ?? "Failed to update yearly savings goal");
+    }
+    return mapHouseholdRow(data as Record<string, unknown>);
+  }
+
+  async upsertRecurringItem(
+    input: UpsertRecurringItemInput,
+  ): Promise<RecurringItem> {
+    const parsed = upsertRecurringItemSchema.parse(input);
+    const { data, error } = await this.client.rpc("upsert_recurring_item", {
+      p_household_id: parsed.householdId,
+      p_id: parsed.id,
+      p_kind: parsed.kind,
+      p_budget_scope: parsed.budgetScope,
+      p_name: parsed.name,
+      p_category_type: parsed.categoryType,
+      p_amount_cents: parsed.amountCents,
+      p_is_active: parsed.isActive,
+    });
+    if (error || !data) {
+      throw new Error(error?.message ?? "Failed to save recurring item");
+    }
+    return mapRecurringRow(data as Record<string, unknown>);
+  }
+
+  async deleteRecurringItem(input: DeleteRecurringItemInput): Promise<void> {
+    const parsed = deleteRecurringItemSchema.parse(input);
+    const { error } = await this.client.rpc("delete_recurring_item", {
+      p_item_id: parsed.itemId,
+    });
+    if (error) {
+      throw new Error(error.message);
+    }
   }
 
   async rotateMyIngestToken(tokenHash: string): Promise<RotateIngestTokenResult> {
@@ -335,6 +523,26 @@ export class SupabaseBudgetRepository implements BudgetRepository {
         },
         onChange,
       )
+      .on(
+        "postgres_changes",
+        {
+          event: "UPDATE",
+          schema: "public",
+          table: "households",
+          filter: `id=eq.${this.householdId}`,
+        },
+        onChange,
+      )
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "recurring_items",
+          filter: `household_id=eq.${this.householdId}`,
+        },
+        onChange,
+      )
       .subscribe();
 
     return () => {
@@ -360,13 +568,60 @@ function shiftMonthPrefix(baseMonthPrefix: string, deltaMonths: number): string 
 export class DemoBudgetRepository implements BudgetRepository {
   readonly mode = "demo" as const;
 
-  private readonly household: Household = {
+  private household: Household = {
     id: "00000000-0000-4000-8000-000000000001",
     name: "Household Budget",
     currencyCode: "AUD",
     categories: [...DEFAULT_CATEGORIES],
+    sharedCategoryBudgets: {
+      GROCERIES: 50000,
+      "DINING OUT": 25000,
+    },
+    yearlySavingsGoal: { ...DEFAULT_YEARLY_SAVINGS_GOAL },
     createdAt: "2026-12-01T00:00:00Z",
   };
+
+  private recurringItems: RecurringItem[] = [
+    {
+      id: "00000000-0000-4000-8000-000000003001",
+      householdId: "00000000-0000-4000-8000-000000000001",
+      memberId: "00000000-0000-4000-8000-000000000011",
+      kind: "income",
+      budgetScope: "personal",
+      name: "Monthly Salary",
+      categoryType: null,
+      amountCents: 600000,
+      isActive: true,
+      createdAt: "2026-12-01T00:00:00Z",
+      updatedAt: "2026-12-01T00:00:00Z",
+    },
+    {
+      id: "00000000-0000-4000-8000-000000003002",
+      householdId: "00000000-0000-4000-8000-000000000001",
+      memberId: "00000000-0000-4000-8000-000000000010",
+      kind: "expense",
+      budgetScope: "together",
+      name: "Rent",
+      categoryType: null,
+      amountCents: 220000,
+      isActive: true,
+      createdAt: "2026-12-01T00:01:00Z",
+      updatedAt: "2026-12-01T00:01:00Z",
+    },
+    {
+      id: "00000000-0000-4000-8000-000000003003",
+      householdId: "00000000-0000-4000-8000-000000000001",
+      memberId: "00000000-0000-4000-8000-000000000011",
+      kind: "expense",
+      budgetScope: "personal",
+      name: "Phone Plan",
+      categoryType: null,
+      amountCents: 5500,
+      isActive: true,
+      createdAt: "2026-12-01T00:02:00Z",
+      updatedAt: "2026-12-01T00:02:00Z",
+    },
+  ];
 
   private members: Member[] = [
     {
@@ -443,6 +698,7 @@ export class DemoBudgetRepository implements BudgetRepository {
       memberId,
       source: "manual",
       status: "logged",
+      budgetScope: "personal",
       txDate: `${mp}-${day}`,
       occurredAt: `${mp}-${day}T00:00:00Z`,
       merchantRaw: null,
@@ -455,7 +711,7 @@ export class DemoBudgetRepository implements BudgetRepository {
       updatedAt: `${mp}-${day}T00:00:00Z`,
     });
 
-    const seed: BudgetTransaction[] = [
+    const seed: Array<Omit<BudgetTransaction, "budgetScope">> = [
       {
         id: "00000000-0000-4000-8000-000000001001",
         householdId: this.household.id,
@@ -661,11 +917,36 @@ export class DemoBudgetRepository implements BudgetRepository {
       makeHistoryRow(15, annieId, m13, "14", "Prior Year Market", "GROCERIES", 13200),
       makeHistoryRow(16, andrewId, m13, "19", "Prior Year Transit", "TRAVEL", 4800),
     ];
-    this.txs = new Map(seed.map((t) => [t.id, t]));
+    this.txs = new Map(
+      seed.map((t) => [
+        t.id,
+        {
+          ...t,
+          budgetScope:
+            t.id === "00000000-0000-4000-8000-000000001003" ||
+            t.id === "00000000-0000-4000-8000-000000001005"
+              ? "together"
+              : "personal",
+        },
+      ]),
+    );
+  }
+
+  private cloneHousehold(): Household {
+    return {
+      ...this.household,
+      categories: [...this.household.categories],
+      sharedCategoryBudgets: { ...this.household.sharedCategoryBudgets },
+      yearlySavingsGoal: { ...this.household.yearlySavingsGoal },
+    };
   }
 
   async getHousehold(): Promise<Household> {
-    return { ...this.household, categories: [...this.household.categories] };
+    return this.cloneHousehold();
+  }
+
+  async listRecurringItems(): Promise<RecurringItem[]> {
+    return this.recurringItems.map((r) => ({ ...r }));
   }
 
   async listMembers(): Promise<Member[]> {
@@ -699,6 +980,7 @@ export class DemoBudgetRepository implements BudgetRepository {
       memberId: parsed.memberId,
       source: "manual",
       status: parsed.status,
+      budgetScope: parsed.budgetScope,
       txDate: parsed.txDate,
       occurredAt: nowIso,
       merchantRaw: null,
@@ -735,6 +1017,7 @@ export class DemoBudgetRepository implements BudgetRepository {
     const updated: BudgetTransaction = {
       ...current,
       status: "logged",
+      budgetScope: parsed.budgetScope,
       txDate: parsed.txDate,
       description: parsed.description,
       categoryType: parsed.categoryType,
@@ -800,6 +1083,7 @@ export class DemoBudgetRepository implements BudgetRepository {
     }
     const updated: BudgetTransaction = {
       ...current,
+      budgetScope: parsed.budgetScope ?? current.budgetScope,
       txDate: parsed.txDate,
       description: parsed.description,
       categoryType: parsed.categoryType,
@@ -862,6 +1146,205 @@ export class DemoBudgetRepository implements BudgetRepository {
     return { ...next, categoryBudgets: { ...next.categoryBudgets } };
   }
 
+  async setSharedCategoryBudget(
+    input: SetSharedCategoryBudgetInput,
+  ): Promise<Household> {
+    const parsed = setSharedCategoryBudgetSchema.parse(input);
+    this.household = {
+      ...this.household,
+      sharedCategoryBudgets: {
+        ...this.household.sharedCategoryBudgets,
+        [parsed.categoryType]: parsed.budgetCents,
+      },
+    };
+    return this.cloneHousehold();
+  }
+
+  async addCategory(input: AddCategoryInput): Promise<Household> {
+    const parsed = addCategorySchema.parse(input);
+    if (this.household.categories.length >= MAX_HOUSEHOLD_CATEGORIES) {
+      throw new Error("Maximum of 30 household categories reached");
+    }
+    if (
+      this.household.categories.some(
+        (c) => c.trim().toUpperCase() === parsed.name,
+      )
+    ) {
+      throw new Error(`Category "${parsed.name}" already exists`);
+    }
+    const withoutFallback = this.household.categories.filter(
+      (c) => c.trim().toUpperCase() !== PROTECTED_CATEGORY,
+    );
+    const hasFallback = withoutFallback.length !== this.household.categories.length;
+    this.household = {
+      ...this.household,
+      categories: hasFallback
+        ? [...withoutFallback, parsed.name, PROTECTED_CATEGORY]
+        : [...this.household.categories, parsed.name],
+    };
+    return this.cloneHousehold();
+  }
+
+  async renameCategory(input: RenameCategoryInput): Promise<Household> {
+    const parsed = renameCategorySchema.parse(input);
+    if (parsed.oldName.trim().toUpperCase() === PROTECTED_CATEGORY) {
+      throw new Error(
+        "Uncategorised is the default fallback category and cannot be renamed",
+      );
+    }
+    const matched = this.household.categories.find(
+      (c) => c.trim().toUpperCase() === parsed.oldName.trim().toUpperCase(),
+    );
+    if (!matched) throw new Error("Category not found");
+    if (matched.trim().toUpperCase() === parsed.newName) {
+      return this.cloneHousehold();
+    }
+    if (
+      this.household.categories.some(
+        (c) => c.trim().toUpperCase() === parsed.newName,
+      )
+    ) {
+      throw new Error(`Category "${parsed.newName}" already exists`);
+    }
+    const renameBudgetMap = (map: Record<string, number>) => {
+      if (!(matched in map)) return map;
+      const copy = { ...map };
+      const val = copy[matched]!;
+      delete copy[matched];
+      copy[parsed.newName] = val;
+      return copy;
+    };
+    this.household = {
+      ...this.household,
+      categories: this.household.categories.map((c) =>
+        c === matched ? parsed.newName : c,
+      ),
+      sharedCategoryBudgets: renameBudgetMap(this.household.sharedCategoryBudgets),
+    };
+    this.members = this.members.map((m) => ({
+      ...m,
+      categoryBudgets: renameBudgetMap(m.categoryBudgets),
+    }));
+    for (const [id, tx] of this.txs.entries()) {
+      if (tx.categoryType?.trim().toUpperCase() === matched.trim().toUpperCase()) {
+        this.txs.set(id, { ...tx, categoryType: parsed.newName });
+      }
+    }
+    this.recurringItems = this.recurringItems.map((r) =>
+      r.categoryType?.trim().toUpperCase() === matched.trim().toUpperCase()
+        ? { ...r, categoryType: parsed.newName }
+        : r,
+    );
+    return this.cloneHousehold();
+  }
+
+  async deleteCategory(input: DeleteCategoryInput): Promise<Household> {
+    const parsed = deleteCategorySchema.parse(input);
+    if (parsed.name.trim().toUpperCase() === PROTECTED_CATEGORY) {
+      throw new Error(
+        "Uncategorised is the default fallback category and cannot be deleted",
+      );
+    }
+    const matched = this.household.categories.find(
+      (c) => c.trim().toUpperCase() === parsed.name.trim().toUpperCase(),
+    );
+    if (!matched) throw new Error("Category not found");
+    const stripBudgetMap = (map: Record<string, number>) => {
+      if (!(matched in map)) return map;
+      const copy = { ...map };
+      delete copy[matched];
+      return copy;
+    };
+    const nextCats = this.household.categories.filter((c) => c !== matched);
+    if (!nextCats.includes(PROTECTED_CATEGORY)) {
+      nextCats.push(PROTECTED_CATEGORY);
+    }
+    this.household = {
+      ...this.household,
+      categories: nextCats,
+      sharedCategoryBudgets: stripBudgetMap(this.household.sharedCategoryBudgets),
+    };
+    this.members = this.members.map((m) => ({
+      ...m,
+      categoryBudgets: stripBudgetMap(m.categoryBudgets),
+    }));
+    for (const [id, tx] of this.txs.entries()) {
+      if (tx.categoryType?.trim().toUpperCase() === matched.trim().toUpperCase()) {
+        this.txs.set(id, { ...tx, categoryType: PROTECTED_CATEGORY });
+      }
+    }
+    this.recurringItems = this.recurringItems.map((r) =>
+      r.categoryType?.trim().toUpperCase() === matched.trim().toUpperCase()
+        ? { ...r, categoryType: null }
+        : r,
+    );
+    return this.cloneHousehold();
+  }
+
+  async setYearlySavingsGoal(
+    input: SetYearlySavingsGoalInput,
+  ): Promise<Household> {
+    const parsed = setYearlySavingsGoalSchema.parse(input);
+    this.household = {
+      ...this.household,
+      yearlySavingsGoal: {
+        name: parsed.name,
+        targetCents: parsed.targetCents,
+        savedOverrideCents: parsed.savedOverrideCents,
+        scope: parsed.scope,
+      },
+    };
+    return this.cloneHousehold();
+  }
+
+  async upsertRecurringItem(
+    input: UpsertRecurringItemInput,
+    actorMemberId?: string,
+  ): Promise<RecurringItem> {
+    const parsed = upsertRecurringItemSchema.parse(input);
+    const nowIso = new Date().toISOString();
+    if (!parsed.id) {
+      const created: RecurringItem = {
+        id: generateUuid(),
+        householdId: parsed.householdId,
+        memberId: actorMemberId ?? this.members[0]?.id ?? "demo-member",
+        kind: parsed.kind,
+        budgetScope: parsed.budgetScope,
+        name: parsed.name,
+        categoryType: parsed.categoryType,
+        amountCents: parsed.amountCents,
+        isActive: parsed.isActive,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      this.recurringItems = [...this.recurringItems, created];
+      return { ...created };
+    }
+    const existing = this.recurringItems.find((r) => r.id === parsed.id);
+    if (!existing) throw new Error("Recurring item not found");
+    const updated: RecurringItem = {
+      ...existing,
+      kind: parsed.kind,
+      budgetScope: parsed.budgetScope,
+      name: parsed.name,
+      categoryType: parsed.categoryType,
+      amountCents: parsed.amountCents,
+      isActive: parsed.isActive,
+      updatedAt: nowIso,
+    };
+    this.recurringItems = this.recurringItems.map((r) =>
+      r.id === updated.id ? updated : r,
+    );
+    return { ...updated };
+  }
+
+  async deleteRecurringItem(input: DeleteRecurringItemInput): Promise<void> {
+    const parsed = deleteRecurringItemSchema.parse(input);
+    this.recurringItems = this.recurringItems.filter(
+      (r) => r.id !== parsed.itemId,
+    );
+  }
+
   async rotateMyIngestToken(tokenHash: string): Promise<RotateIngestTokenResult> {
     if (!isValidSha256Hex(tokenHash)) {
       throw new Error("Invalid SHA-256 ingest token hash");
@@ -887,6 +1370,7 @@ export class DemoBudgetRepository implements BudgetRepository {
       memberId,
       source: "apple_pay_shortcut",
       status: "inbox",
+      budgetScope: "personal",
       txDate: getLocalTodayIso(),
       occurredAt: nowIso,
       merchantRaw: sample.merchant.toUpperCase(),

@@ -12,7 +12,22 @@ const nonEmptyTrimmed = (label: string, max = 200) =>
     .transform((s) => s.trim())
     .pipe(z.string().min(1, `${label} is required`).max(max));
 
-const MAX_AMOUNT_CENTS = 99_999_999_99;
+export const normalizeCategoryName = (raw: string): string =>
+  raw.trim().replace(/\s+/g, " ").toUpperCase();
+
+const categoryNameSchema = z
+  .string()
+  .transform(normalizeCategoryName)
+  .pipe(
+    z
+      .string()
+      .min(1, "Category name is required")
+      .max(40, "Category name must be 40 characters or fewer"),
+  );
+
+export const MAX_AMOUNT_CENTS = 99_999_999_99;
+export const PROTECTED_CATEGORY = "UNCATEGORISED";
+export const MAX_HOUSEHOLD_CATEGORIES = 30;
 
 const signedAmountCentsSchema = z
   .number()
@@ -21,6 +36,15 @@ const signedAmountCentsSchema = z
     (n) => n !== 0 && Math.abs(n) <= MAX_AMOUNT_CENTS,
     "amountCents must be a non-zero integer within supported bounds",
   );
+
+const positiveAmountCentsSchema = z
+  .number()
+  .int()
+  .min(1, "Amount must be greater than $0.00")
+  .max(MAX_AMOUNT_CENTS, "Amount exceeds supported maximum");
+
+export const budgetScopeSchema = z.enum(["personal", "together"]);
+export const recurringItemKindSchema = z.enum(["expense", "income"]);
 
 export const DEFAULT_CATEGORIES = [
   "SHOPPING",
@@ -66,10 +90,11 @@ export const approveInboxTxSchema = z.object({
   description: nonEmptyTrimmed("description", 200),
   categoryType: nonEmptyTrimmed("categoryType", 80),
   amountCents: signedAmountCentsSchema,
+  budgetScope: budgetScopeSchema.default("personal"),
   idempotencyKey: z.guid(),
 });
 
-export type ApproveInboxTxInput = z.infer<typeof approveInboxTxSchema>;
+export type ApproveInboxTxInput = z.input<typeof approveInboxTxSchema>;
 
 export const dismissInboxTxSchema = z.object({
   transactionId: z.guid(),
@@ -84,6 +109,7 @@ export const createManualTxSchema = z
     householdId: z.guid(),
     memberId: z.guid(),
     status: z.enum(["inbox", "logged"]).default("logged"),
+    budgetScope: budgetScopeSchema.default("personal"),
     txDate: isoDateSchema,
     description: nonEmptyTrimmed("description", 200),
     categoryType: z
@@ -108,7 +134,7 @@ export const createManualTxSchema = z
     }
   });
 
-export type CreateManualTxInput = z.infer<typeof createManualTxSchema>;
+export type CreateManualTxInput = z.input<typeof createManualTxSchema>;
 
 export const editLoggedTxSchema = z.object({
   transactionId: z.guid(),
@@ -117,10 +143,11 @@ export const editLoggedTxSchema = z.object({
   description: nonEmptyTrimmed("description", 200),
   categoryType: nonEmptyTrimmed("categoryType", 80),
   amountCents: signedAmountCentsSchema,
+  budgetScope: budgetScopeSchema.optional(),
   idempotencyKey: z.guid(),
 });
 
-export type EditLoggedTxInput = z.infer<typeof editLoggedTxSchema>;
+export type EditLoggedTxInput = z.input<typeof editLoggedTxSchema>;
 
 export const deleteTxSchema = z.object({
   transactionId: z.guid(),
@@ -137,3 +164,89 @@ export const setCategoryBudgetSchema = z.object({
 });
 
 export type SetCategoryBudgetInput = z.infer<typeof setCategoryBudgetSchema>;
+
+export const setSharedCategoryBudgetSchema = z.object({
+  householdId: z.guid(),
+  categoryType: nonEmptyTrimmed("categoryType", 80),
+  budgetCents: z.number().int().min(0).max(MAX_AMOUNT_CENTS),
+});
+
+export type SetSharedCategoryBudgetInput = z.infer<
+  typeof setSharedCategoryBudgetSchema
+>;
+
+export const addCategorySchema = z.object({
+  householdId: z.guid(),
+  name: categoryNameSchema,
+});
+
+export type AddCategoryInput = z.input<typeof addCategorySchema>;
+
+export const renameCategorySchema = z.object({
+  householdId: z.guid(),
+  oldName: nonEmptyTrimmed("Current category", 80),
+  newName: categoryNameSchema,
+});
+
+export type RenameCategoryInput = z.input<typeof renameCategorySchema>;
+
+export const deleteCategorySchema = z.object({
+  householdId: z.guid(),
+  name: nonEmptyTrimmed("Category", 80),
+});
+
+export type DeleteCategoryInput = z.input<typeof deleteCategorySchema>;
+
+export const setYearlySavingsGoalSchema = z.object({
+  householdId: z.guid(),
+  name: nonEmptyTrimmed("Goal name", 60),
+  targetCents: z.number().int().min(100).max(MAX_AMOUNT_CENTS),
+  savedOverrideCents: z
+    .number()
+    .int()
+    .min(0)
+    .max(MAX_AMOUNT_CENTS)
+    .nullable()
+    .default(null),
+  scope: z
+    .string()
+    .trim()
+    .refine(
+      (v) => v === "all" || v === "together" || z.guid().safeParse(v).success,
+      "Invalid yearly savings goal scope",
+    )
+    .default("all"),
+});
+
+export type SetYearlySavingsGoalInput = z.input<typeof setYearlySavingsGoalSchema>;
+
+export const upsertRecurringItemSchema = z
+  .object({
+    householdId: z.guid(),
+    id: z.guid().nullable().optional(),
+    kind: recurringItemKindSchema,
+    budgetScope: budgetScopeSchema.default("personal"),
+    name: nonEmptyTrimmed("Name", 120),
+    categoryType: z
+      .string()
+      .transform((s) => s.trim())
+      .pipe(z.string().max(80))
+      .transform((s) => (s.length > 0 ? s : null))
+      .nullable()
+      .optional(),
+    amountCents: positiveAmountCentsSchema,
+    isActive: z.boolean().default(true),
+  })
+  .transform((val) => ({
+    ...val,
+    id: val.id ?? null,
+    categoryType: val.kind === "income" ? null : (val.categoryType ?? null),
+  }));
+
+export type UpsertRecurringItemInput = z.input<typeof upsertRecurringItemSchema>;
+
+export const deleteRecurringItemSchema = z.object({
+  itemId: z.guid(),
+});
+
+export type DeleteRecurringItemInput = z.infer<typeof deleteRecurringItemSchema>;

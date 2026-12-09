@@ -145,6 +145,29 @@ function toTitleCase(raw: string): string {
  * Returns icon, refined accent color, soft background, and friendly Title Case
  * labels while preserving exact uppercase storage keys (`SUMIF` match).
  */
+const CUSTOM_CATEGORY_PALETTES: ReadonlyArray<{
+  color: string;
+  darkColor: string;
+  bg: string;
+}> = [
+  { color: "#0066D6", darkColor: "#0A84FF", bg: "#EBF3FF" },
+  { color: "#0F766E", darkColor: "#2DD4BF", bg: "#E6F7F5" },
+  { color: "#B45309", darkColor: "#FBBF24", bg: "#FEF6E4" },
+  { color: "#6D28D9", darkColor: "#A78BFA", bg: "#F2ECFE" },
+  { color: "#BE123C", darkColor: "#FB7185", bg: "#FDECEF" },
+  { color: "#0369A1", darkColor: "#38BDF8", bg: "#E8F5FD" },
+  { color: "#15803D", darkColor: "#4ADE80", bg: "#EAF8EE" },
+  { color: "#C2410C", darkColor: "#FB923C", bg: "#FFF1E8" },
+];
+
+function pickCustomPalette(upperName: string) {
+  let hash = 0;
+  for (let i = 0; i < upperName.length; i += 1) {
+    hash = (hash * 31 + upperName.charCodeAt(i)) >>> 0;
+  }
+  return CUSTOM_CATEGORY_PALETTES[hash % CUSTOM_CATEGORY_PALETTES.length]!;
+}
+
 export function getCategoryVisual(
   category: string | null | undefined,
 ): CategoryVisual {
@@ -156,13 +179,14 @@ export function getCategoryVisual(
   const known = CATEGORY_VISUALS[upper];
   if (known) return known;
   const titled = toTitleCase(clean);
+  const swatch = pickCustomPalette(upper);
   return {
     label: titled,
     shortLabel: titled.length > 10 ? `${titled.slice(0, 9)}…` : titled,
     icon: "pricetag-outline",
-    color: "#0066D6",
-    darkColor: "#0A84FF",
-    bg: "#EBF3FF",
+    color: swatch.color,
+    darkColor: swatch.darkColor,
+    bg: swatch.bg,
   };
 }
 

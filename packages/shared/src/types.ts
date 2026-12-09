@@ -1,11 +1,41 @@
 export type TransactionSource = "apple_pay_shortcut" | "manual";
 export type TransactionStatus = "inbox" | "logged" | "dismissed" | "deleted";
+export type BudgetScope = "personal" | "together";
+export type RecurringItemKind = "expense" | "income";
+/** `"all"`, `"together"`, or an active member UUID. */
+export type YearlyGoalScope = string;
+
+export interface YearlySavingsGoal {
+  name: string;
+  targetCents: number;
+  /** When null, automatically tracks year-to-date net savings (income minus recurring & variable spend). */
+  savedOverrideCents: number | null;
+  scope: YearlyGoalScope;
+}
+
+export interface RecurringItem {
+  id: string;
+  householdId: string;
+  memberId: string;
+  kind: RecurringItemKind;
+  budgetScope: BudgetScope;
+  name: string;
+  categoryType: string | null;
+  amountCents: number;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
 
 export interface Household {
   id: string;
   name: string;
   currencyCode: string;
   categories: string[];
+  /** Monthly category budget caps (integer cents) for the shared Together bucket. */
+  sharedCategoryBudgets: Record<string, number>;
+  /** Synced customizable yearly savings goal (integer cents). */
+  yearlySavingsGoal: YearlySavingsGoal;
   createdAt: string;
 }
 
@@ -16,7 +46,7 @@ export interface Member {
   displayName: string;
   /** Short member initials/code (e.g. "AQ", "AC"). */
   memberCode: string;
-  /** Monthly category budget caps in integer cents (e.g. { GROCERIES: 40000 }). */
+  /** Personal monthly category budget caps in integer cents (e.g. { GROCERIES: 40000 }). */
   categoryBudgets: Record<string, number>;
   avatarColor: string;
   isActive: boolean;
@@ -29,6 +59,7 @@ export interface BudgetTransaction {
   memberId: string;
   source: TransactionSource;
   status: TransactionStatus;
+  budgetScope: BudgetScope;
   txDate: string; // YYYY-MM-DD
   occurredAt: string; // ISO-8601
   merchantRaw: string | null;

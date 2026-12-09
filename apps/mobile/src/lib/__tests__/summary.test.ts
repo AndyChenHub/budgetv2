@@ -1,14 +1,17 @@
 import { describe, expect, it } from "vitest";
-import type { BudgetTransaction, Member } from "@budget-app/shared";
+import type { BudgetTransaction, Member, RecurringItem } from "@budget-app/shared";
 import {
   ANDREW_ACCENT,
   ANNIE_ACCENT,
   computeCategoryDetailBreakdown,
+  computeMonthlyCashflow,
   computeMonthlySummary,
   computeMonthlyTrend,
+  computeYearlyCashflow,
   formatMonthLabel,
   getAvailableMonths,
   getMemberSummaryColors,
+  matchesBudgetViewScope,
 } from "../summary";
 import { getCurrentMonthKey } from "../id";
 
@@ -44,6 +47,7 @@ function tx(partial: Partial<BudgetTransaction>): BudgetTransaction {
     memberId: "m1",
     source: "apple_pay_shortcut",
     status: "logged",
+    budgetScope: "personal",
     txDate: "2026-12-08",
     occurredAt: "2026-12-08T01:00:00Z",
     merchantRaw: "Shop",
@@ -254,5 +258,106 @@ describe("summary helpers", () => {
       ["Annie", ANNIE_ACCENT.color, 6000],
       ["Andrew", ANDREW_ACCENT.color, 4000],
     ]);
+  });
+
+  it("separates Personal vs Together scopes, shared budgets, and recurring monthly/YTD cashflow", () => {
+    const txs = [
+      tx({ id: "t1", memberId: "m1", budgetScope: "personal", txDate: "2026-12-02", categoryType: "GROCERIES", amountCents: 10000 }),
+      tx({ id: "t2", memberId: "m1", budgetScope: "together", txDate: "2026-12-03", categoryType: "GROCERIES", amountCents: 20000 }),
+      tx({ id: "t3", memberId: "m2", budgetScope: "together", txDate: "2026-12-04", categoryType: "GROCERIES", amountCents: 15000 }),
+      tx({ id: "t4", memberId: "m2", budgetScope: "personal", txDate: "2026-06-10", categoryType: "SHOPPING", amountCents: 5000 }),
+    ];
+    const shared = { GROCERIES: 50000 };
+
+    expect(matchesBudgetViewScope({ memberId: "m1", budgetScope: "together" }, "m1")).toBe(false);
+    expect(matchesBudgetViewScope({ memberId: "m1", budgetScope: "together" }, "together")).toBe(true);
+    expect(matchesBudgetViewScope({ memberId: "m1", budgetScope: "personal" }, "all")).toBe(true);
+
+    const annieOnly = computeMonthlySummary(txs, MEMBERS, "2026-12", {
+      scopeKey: "m1",
+      sharedCategoryBudgets: shared,
+    });
+    expect(annieOnly.totalCents).toBe(10000);
+    expect(annieOnly.totalBudgetCents).toBe(61000);
+
+    const together = computeMonthlySummary(txs, MEMBERS, "2026-12", {
+      scopeKey: "together",
+      sharedCategoryBudgets: shared,
+    });
+    expect(together.totalCents).toBe(35000);
+    expect(together.totalBudgetCents).toBe(50000);
+    expect(together.byMember.map((m) => [m.memberId, m.totalCents])).toEqual([
+      ["m1", 20000],
+      ["m2", 15000],
+    ]);
+
+    const allDetail = computeCategoryDetailBreakdown(txs, MEMBERS, "2026-12", "GROCERIES", {
+      scopeKey: "together",
+      sharedCategoryBudgets: shared,
+      activeMemberId: "m2",
+    });
+    expect(allDetail.visibleTransactions).toHaveLength(2);
+    expect(allDetail.budgetCents).toBe(50000);
+
+    const recurring: RecurringItem[] = [
+      {
+        id: "r1",
+        householdId: "h1",
+        memberId: "m2",
+        kind: "income",
+        budgetScope: "personal",
+        name: "Salary",
+        categoryType: null,
+        amountCents: 500000,
+        isActive: true,
+        createdAt: "2026-01-01T00:00:00Z",
+        updatedAt: "2026-01-01T00:00:00Z",
+      },
+      {
+        id: "r2",
+        householdId: "h1",
+        memberId: "m1",
+        kind: "expense",
+        budgetScope: "together",
+        name: "Rent",
+        categoryType: null,
+        amountCents: 200000,
+        isActive: true,
+        createdAt: "2026-01-01T00:00:00Z",
+        updatedAt: "2026-01-01T00:00:00Z",
+      },
+      {
+        id: "r3",
+        householdId: "h1",
+        memberId: "m2",
+        kind: "expense",
+        budgetScope: "personal",
+        name: "Paused Gym",
+        categoryType: null,
+        amountCents: 8000,
+        isActive: false,
+        createdAt: "2026-01-01T00:00:00Z",
+        updatedAt: "2026-01-01T00:00:00Z",
+      },
+    ];
+
+    const decFlow = computeMonthlyCashflow(txs, recurring, "2026-12", "all");
+    expect(decFlow).toMatchObject({
+      variableSpentCents: 45000,
+      recurringExpenseCents: 200000,
+      recurringIncomeCents: 500000,
+      totalOutflowCents: 245000,
+      netCashflowCents: 255000,
+    });
+
+    const ytd = computeYearlyCashflow(txs, recurring, 2026, 12, "all");
+    expect(ytd).toMatchObject({
+      ytdVariableSpentCents: 50000,
+      ytdRecurringExpenseCents: 2400000,
+      ytdRecurringIncomeCents: 6000000,
+      ytdTotalOutflowCents: 2450000,
+      ytdNetSavingsCents: 3550000,
+      hasIncomeConfigured: true,
+    });
   });
 });

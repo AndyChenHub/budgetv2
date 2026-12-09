@@ -1,94 +1,127 @@
-export interface SavingsGoalConfig {
-  name: string;
-  targetCents: number;
-  /** When null, progress automatically tracks unspent monthly budget (`max(0, budget - spent)`). */
-  savedOverrideCents: number | null;
-}
+import type { YearlySavingsGoal } from "@budget-app/shared";
 
-export interface SavingsGoalProgress {
+export type SavingsGoalConfig = YearlySavingsGoal;
+
+export interface YearlySavingsGoalProgress {
   name: string;
+  scope: string;
+  year: number;
+  throughMonth: number;
+  periodLabel: string;
+  /** Signed saved integer cents (may be negative when auto-tracking YTD net cashflow in deficit). */
   savedCents: number;
   targetCents: number;
   remainingCents: number;
+  /** Signed percent clamped to -999..999 for headline display. */
   percent: number;
+  /** Non-negative fill percent clamped to 0..100 for visual progress tracks. */
+  barPercent: number;
   isComplete: boolean;
-  isAutoFromBudget: boolean;
+  isAutoFromCashflow: boolean;
+  hasIncomeConfigured: boolean;
 }
 
-export const DEFAULT_SAVINGS_GOAL: SavingsGoalConfig = {
-  name: "Monthly Savings Goal",
-  targetCents: 100_000, // $1,000.00 default integer cents until user customizes
+export const DEFAULT_YEARLY_SAVINGS_GOAL: YearlySavingsGoal = {
+  name: "Yearly Savings Goal",
+  targetCents: 1_200_000, // $12,000.00 default integer cents until customized
   savedOverrideCents: null,
+  scope: "all",
 };
 
 export const MIN_GOAL_CENTS = 100;
 const MAX_GOAL_CENTS = 9_999_999_999;
 
-export function getSavingsGoalStorageKey(
-  isDemo: boolean,
-  authUserId: string | null | undefined,
-): string {
-  const base = "budget_app_savings_goal_v1";
-  if (isDemo || !authUserId) return base;
-  return `${base}:${authUserId}`;
+const SHORT_MONTHS = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+] as const;
+
+export function formatYtdPeriodLabel(year: number, throughMonth: number): string {
+  const m = Math.max(1, Math.min(12, Math.floor(throughMonth || 1)));
+  if (m === 1) return `Jan ${year}`;
+  return `Jan–${SHORT_MONTHS[m - 1]} ${year}`;
 }
 
-export function parseSavingsGoalJson(
-  raw: string | null | undefined,
-): SavingsGoalConfig | null {
-  if (!raw) return null;
-  try {
-    const obj = JSON.parse(raw) as Record<string, unknown>;
-    const name =
-      typeof obj.name === "string" && obj.name.trim().length > 0
-        ? obj.name.trim().slice(0, 60)
-        : DEFAULT_SAVINGS_GOAL.name;
-    const targetCents = Number(obj.targetCents);
-    if (
-      !Number.isSafeInteger(targetCents) ||
-      targetCents < MIN_GOAL_CENTS ||
-      targetCents > MAX_GOAL_CENTS
-    ) {
-      return null;
-    }
-    let savedOverrideCents: number | null = null;
-    if (obj.savedOverrideCents !== null && obj.savedOverrideCents !== undefined) {
-      const n = Number(obj.savedOverrideCents);
-      if (Number.isSafeInteger(n) && n >= 0 && n <= MAX_GOAL_CENTS) {
-        savedOverrideCents = n;
-      }
-    }
-    return { name, targetCents, savedOverrideCents };
-  } catch {
-    return null;
+/** Safely normalizes raw JSON/object household goal state into integer cents. */
+export function normalizeYearlySavingsGoal(raw: unknown): YearlySavingsGoal {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return { ...DEFAULT_YEARLY_SAVINGS_GOAL };
   }
+  const obj = raw as Record<string, unknown>;
+  const name =
+    typeof obj.name === "string" && obj.name.trim().length > 0
+      ? obj.name.trim().slice(0, 60)
+      : DEFAULT_YEARLY_SAVINGS_GOAL.name;
+  const parsedTarget = Number(obj.targetCents);
+  const targetCents =
+    Number.isSafeInteger(parsedTarget) &&
+    parsedTarget >= MIN_GOAL_CENTS &&
+    parsedTarget <= MAX_GOAL_CENTS
+      ? parsedTarget
+      : DEFAULT_YEARLY_SAVINGS_GOAL.targetCents;
+  let savedOverrideCents: number | null = null;
+  if (obj.savedOverrideCents !== null && obj.savedOverrideCents !== undefined) {
+    const n = Number(obj.savedOverrideCents);
+    if (Number.isSafeInteger(n) && n >= 0 && n <= MAX_GOAL_CENTS) {
+      savedOverrideCents = n;
+    }
+  }
+  const scope =
+    typeof obj.scope === "string" && obj.scope.trim().length > 0
+      ? obj.scope.trim()
+      : "all";
+  return { name, targetCents, savedOverrideCents, scope };
 }
 
-/** Computes integer-cent savings goal progress without IEEE-754 money storage. */
-export function computeSavingsGoalProgress(
-  config: SavingsGoalConfig,
-  monthlyBudgetCents: number,
-  monthlySpentCents: number,
-): SavingsGoalProgress {
+/**
+ * Computes integer-cent yearly savings goal progress from year-to-date net
+ * cashflow (`ytdIncome - ytdRecurringExpenses - ytdVariableSpent`), or uses
+ * the user's explicit manual saved override when configured.
+ */
+export function computeYearlySavingsGoalProgress(
+  config: YearlySavingsGoal,
+  ytdNetSavingsCents: number,
+  options: {
+    year: number;
+    throughMonth: number;
+    hasIncomeConfigured?: boolean;
+  },
+): YearlySavingsGoalProgress {
   const targetCents = Math.max(MIN_GOAL_CENTS, config.targetCents);
-  const isAutoFromBudget = config.savedOverrideCents === null;
-  const savedCents = isAutoFromBudget
-    ? monthlyBudgetCents > 0
-      ? Math.max(0, monthlyBudgetCents - monthlySpentCents)
-      : 0
+  const throughMonth = Math.max(1, Math.min(12, Math.floor(options.throughMonth || 1)));
+  const isAutoFromCashflow = config.savedOverrideCents === null;
+  const savedCents = isAutoFromCashflow
+    ? ytdNetSavingsCents
     : Math.max(0, config.savedOverrideCents ?? 0);
 
   const remainingCents = Math.max(0, targetCents - savedCents);
   const rawPct = Math.round((savedCents / targetCents) * 100);
-  const percent = Math.max(0, Math.min(rawPct, 999));
+  const percent = Math.max(-999, Math.min(rawPct, 999));
+  const barPercent = Math.max(0, Math.min(rawPct, 100));
 
   return {
     name: config.name,
+    scope: config.scope,
+    year: options.year,
+    throughMonth,
+    periodLabel: formatYtdPeriodLabel(options.year, throughMonth),
     savedCents,
     targetCents,
     remainingCents,
     percent,
+    barPercent,
     isComplete: savedCents >= targetCents,
-    isAutoFromBudget,
+    isAutoFromCashflow,
+    hasIncomeConfigured: Boolean(options.hasIncomeConfigured),
   };
 }

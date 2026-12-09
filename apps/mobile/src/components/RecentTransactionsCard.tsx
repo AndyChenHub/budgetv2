@@ -1,7 +1,13 @@
 import { Ionicons } from "@expo/vector-icons";
-import { formatCents, type BudgetTransaction } from "@budget-app/shared";
+import {
+  formatCents,
+  type BudgetTransaction,
+  type Member,
+} from "@budget-app/shared";
+import { useMemo } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { getCategoryVisual } from "../lib/categories";
+import { getMemberSummaryColors } from "../lib/summary";
 import {
   formatMerchantDisplayName,
   formatRecentTransactionTimestamp,
@@ -10,8 +16,12 @@ import { COLORS, RADIUS, SHADOWS, SPACING } from "../theme";
 import { SpringPressable } from "./Motion";
 
 interface RecentTransactionsCardProps {
-  /** Personal logged transactions already sorted newest-first (strictly scoped to `activeMember`). */
+  /** Logged transactions for the active Home scope, already sorted newest-first. */
   items: ReadonlyArray<BudgetTransaction>;
+  members?: ReadonlyArray<Member>;
+  showPayer?: boolean;
+  showScopeBadge?: boolean;
+  heading?: string;
   currencyCode: string;
   todayIso: string;
   /** Maximum rows shown inline before tapping `View All` (default 5). */
@@ -29,6 +39,10 @@ interface RecentTransactionsCardProps {
  */
 export function RecentTransactionsCard({
   items,
+  members = [],
+  showPayer = false,
+  showScopeBadge = false,
+  heading = "Recent Transactions",
   currencyCode,
   todayIso,
   maxItems = 5,
@@ -37,11 +51,15 @@ export function RecentTransactionsCard({
   onViewAll,
 }: RecentTransactionsCardProps) {
   const visible = items.slice(0, Math.max(1, maxItems));
+  const memberLookup = useMemo(
+    () => new Map(members.map((m) => [m.id, m])),
+    [members],
+  );
 
   return (
     <View style={styles.section}>
       <View style={styles.header}>
-        <Text style={styles.heading}>Recent Transactions</Text>
+        <Text style={styles.heading}>{heading}</Text>
         <Pressable
           onPress={onViewAll}
           hitSlop={10}
@@ -81,7 +99,16 @@ export function RecentTransactionsCard({
               : `-${formatCents(tx.amountCents, currencyCode)}`;
             const vis = getCategoryVisual(tx.categoryType);
             const displayMerchant = formatMerchantDisplayName(tx.description);
-            const subtitle = formatRecentTransactionTimestamp(tx, todayIso);
+            const payer = showPayer ? memberLookup.get(tx.memberId) : undefined;
+            const payerColor = payer ? getMemberSummaryColors(payer).color : null;
+            const subtitle = [
+              payer?.displayName,
+              showScopeBadge && tx.budgetScope === "together" ? "Together" : null,
+              isCredit ? "Credit" : null,
+              formatRecentTransactionTimestamp(tx, todayIso),
+            ]
+              .filter(Boolean)
+              .join(" · ");
             const isLast = idx === visible.length - 1;
 
             return (
@@ -92,7 +119,7 @@ export function RecentTransactionsCard({
                   haptic="selection"
                   contentStyle={styles.row}
                   accessibilityRole="button"
-                  accessibilityLabel={`Edit ${displayMerchant}, ${subtitle}, ${isCredit ? `refund ${formatted}` : formatted}`}
+                  accessibilityLabel={`${displayMerchant}, ${subtitle}, ${isCredit ? `credit ${formatted}` : formatted}`}
                 >
                   <View style={styles.iconCircle}>
                     <Ionicons
@@ -107,6 +134,11 @@ export function RecentTransactionsCard({
                       {displayMerchant}
                     </Text>
                     <View style={styles.subRow}>
+                      {payer && payerColor ? (
+                        <View
+                          style={[styles.payerDot, { backgroundColor: payerColor }]}
+                        />
+                      ) : null}
                       <Text style={styles.subtitle} numberOfLines={1}>
                         {subtitle}
                       </Text>
@@ -204,6 +236,12 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 5,
+  },
+  payerDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    flexShrink: 0,
   },
   failedDot: {
     width: 6,

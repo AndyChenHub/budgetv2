@@ -404,3 +404,35 @@ export function sortRecentTransactions(
     return (b.createdAt || "").localeCompare(a.createdAt || "");
   });
 }
+
+/**
+ * Authorization mirror of the Supabase RPC rules:
+ * - Inbox (`To Sort`) items stay private to their owner.
+ * - Logged `personal` entries may only be edited/deleted by their owner.
+ * - Logged `together` entries may be edited/deleted by any active household member.
+ */
+export function canEditTransaction(
+  tx: Pick<BudgetTransaction, "memberId" | "status" | "budgetScope">,
+  activeMemberId: string | null | undefined,
+): boolean {
+  if (!activeMemberId) return false;
+  if (tx.memberId === activeMemberId) return true;
+  return tx.status === "logged" && tx.budgetScope === "together";
+}
+
+/** Only the member who originally logged an entry can reassign it between Personal and Together. */
+export function canChangeBudgetScope(
+  tx: Pick<BudgetTransaction, "memberId">,
+  activeMemberId: string | null | undefined,
+): boolean {
+  return Boolean(activeMemberId && tx.memberId === activeMemberId);
+}
+
+/** Personal recurring items are owner-editable; Together recurring items are editable by any member. */
+export function canEditRecurringItem(
+  item: { memberId: string; budgetScope: "personal" | "together" },
+  activeMemberId: string | null | undefined,
+): boolean {
+  if (!activeMemberId) return false;
+  return item.memberId === activeMemberId || item.budgetScope === "together";
+}

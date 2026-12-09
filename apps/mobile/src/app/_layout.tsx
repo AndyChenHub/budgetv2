@@ -160,14 +160,15 @@ function RootNavigator() {
           classifiedTotalCents={triageSessionStats.totalCents}
           queuedCount={queuedMutations.length}
           syncingQueue={syncingQueue}
-          onApprove={async (tx, category) => {
+          onApprove={async (tx, category, budgetScope, signedAmountCents) => {
             await approveInbox(tx, {
               txDate: tx.txDate,
               description: tx.description,
               categoryType: category,
-              amountCents: tx.amountCents,
+              amountCents: signedAmountCents,
+              budgetScope,
             });
-            recordTriageClassified(tx.amountCents);
+            recordTriageClassified(signedAmountCents);
             void Haptics.notificationAsync(
               Haptics.NotificationFeedbackType.Success,
             ).catch(() => undefined);
@@ -189,6 +190,8 @@ function RootNavigator() {
           transaction={editingTx}
           categories={household.categories}
           currencyCode={household.currencyCode}
+          personalLabel={activeMember?.displayName}
+          defaultBudgetScope="personal"
           onClose={() => setEditingTx(null)}
           onSubmit={async (values) => {
             if (!editingTx) return;

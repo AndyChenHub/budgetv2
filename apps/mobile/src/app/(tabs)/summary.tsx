@@ -36,9 +36,11 @@ import { useBudget } from "../../context/BudgetContext";
 import { formatCategoryLabel, getCategoryVisual } from "../../lib/categories";
 import { getCurrentMonthKey, getLocalTodayIso } from "../../lib/id";
 import {
+  TOGETHER_ACCENT,
   buildContinuousMonthRange,
   computeCategoryDetailBreakdown,
   computeMonthOverMonthDelta,
+  computeMonthlyCashflow,
   computeMonthlySummary,
   computeMonthlyTrend,
   formatCompactCents,
@@ -46,9 +48,11 @@ import {
   formatMonthShortLabel,
   getAvailableMonths,
   getMemberSummaryColors,
+  matchesBudgetViewScope,
 } from "../../lib/summary";
 import {
-  countAllUnsorted,
+  canChangeBudgetScope,
+  canEditTransaction,
   countUnsortedForMember,
   groupTransactionsByDate,
 } from "../../lib/transactions";
@@ -69,6 +73,7 @@ export default function SummaryScreen() {
     members,
     activeMember,
     transactions,
+    recurringItems,
     myUnsortedCount,
     refreshing,
     refresh,
@@ -141,18 +146,31 @@ export default function SummaryScreen() {
   const monthIdx = Math.max(0, months.indexOf(effectiveMonth));
   const prevMonthKey = months[monthIdx + 1] ?? null;
 
-  const scopedMember =
-    memberScope === "all"
-      ? null
-      : members.find((m) => m.id === memberScope) ?? null;
+  const memberLookup = useMemo(
+    () => new Map(members.map((m) => [m.id, m])),
+    [members],
+  );
+  const isTogetherScope = memberScope === "together";
+  const isMultiMemberScope = memberScope === "all" || isTogetherScope;
+  const scopedMember = isMultiMemberScope
+    ? null
+    : (memberLookup.get(memberScope) ?? null);
 
   const summary = useMemo(
     () =>
       computeMonthlySummary(transactions, members, effectiveMonth, {
         categories: household.categories,
-        memberId: scopedMember?.id ?? null,
+        scopeKey: memberScope,
+        sharedCategoryBudgets: household.sharedCategoryBudgets,
       }),
-    [transactions, members, effectiveMonth, household.categories, scopedMember],
+    [
+      transactions,
+      members,
+      effectiveMonth,
+      household.categories,
+      household.sharedCategoryBudgets,
+      memberScope,
+    ],
   );
 
   const prevSummary = useMemo(
@@ -160,11 +178,33 @@ export default function SummaryScreen() {
       prevMonthKey
         ? computeMonthlySummary(transactions, members, prevMonthKey, {
             categories: household.categories,
-            memberId: scopedMember?.id ?? null,
+            scopeKey: memberScope,
+            sharedCategoryBudgets: household.sharedCategoryBudgets,
           })
         : null,
-    [transactions, members, prevMonthKey, household.categories, scopedMember],
+    [
+      transactions,
+      members,
+      prevMonthKey,
+      household.categories,
+      household.sharedCategoryBudgets,
+      memberScope,
+    ],
   );
+
+  const monthlyCashflow = useMemo(
+    () =>
+      computeMonthlyCashflow(
+        transactions,
+        recurringItems,
+        effectiveMonth,
+        memberScope,
+      ),
+    [transactions, recurringItems, effectiveMonth, memberScope],
+  );
+  const hasRecurringBaseline =
+    monthlyCashflow.activeIncomeCount > 0 ||
+    monthlyCashflow.activeExpenseCount > 0;
 
   const momDelta = useMemo(
     () =>
@@ -177,18 +217,25 @@ export default function SummaryScreen() {
   const trendPoints = useMemo(
     () =>
       computeMonthlyTrend(transactions, members, dataMonths, {
-        memberId: scopedMember?.id ?? null,
+        scopeKey: memberScope,
+        sharedCategoryBudgets: household.sharedCategoryBudgets,
         maxMonths: 12,
       }),
-    [transactions, members, dataMonths, scopedMember],
+    [
+      transactions,
+      members,
+      dataMonths,
+      memberScope,
+      household.sharedCategoryBudgets,
+    ],
   );
 
   const scopedUnsortedCount = useMemo(
     () =>
-      scopedMember
-        ? countUnsortedForMember(transactions, scopedMember.id)
-        : countAllUnsorted(transactions),
-    [transactions, scopedMember],
+      activeMember && (memberScope === "all" || memberScope === activeMember.id)
+        ? countUnsortedForMember(transactions, activeMember.id)
+        : 0,
+    [transactions, activeMember, memberScope],
   );
 
   const positiveSpendCategories = useMemo(
@@ -211,7 +258,7 @@ export default function SummaryScreen() {
       if (tx.status !== "logged" || !tx.txDate.startsWith(effectiveMonth)) {
         continue;
       }
-      if (scopedMember && tx.memberId !== scopedMember.id) continue;
+      if (!matchesBudgetViewScope(tx, memberScope)) continue;
       if (tx.amountCents > 0) {
         expenseCount += 1;
         grossExpenseCents += tx.amountCents;
@@ -222,19 +269,25 @@ export default function SummaryScreen() {
       avgExpenseCents:
         expenseCount > 0 ? Math.round(grossExpenseCents / expenseCount) : 0,
     };
-  }, [transactions, effectiveMonth, scopedMember]);
+  }, [transactions, effectiveMonth, memberScope]);
 
   const scopedMemberPalette = useMemo(
-    () => (scopedMember ? getMemberSummaryColors(scopedMember) : null),
-    [scopedMember],
+    () =>
+      isTogetherScope
+        ? TOGETHER_ACCENT
+        : scopedMember
+          ? getMemberSummaryColors(scopedMember)
+          : null,
+    [isTogetherScope, scopedMember],
   );
 
   const memberSegmentOptions = useMemo<ReadonlyArray<SegmentedOption>>(
     () => [
-      { key: "all", label: "Everyone" },
+      { key: "all", label: "All" },
+      { key: "together", label: "Together", dotColor: TOGETHER_ACCENT.vivid },
       ...members.map((m) => ({
         key: m.id,
-        label: m.displayName,
+        label: m.displayName.split(/\s+/)[0] || m.displayName,
         dotColor: getMemberSummaryColors(m).vivid,
       })),
     ],
@@ -277,7 +330,8 @@ export default function SummaryScreen() {
             effectiveMonth,
             detailCategory,
             {
-              scopedMemberId: scopedMember?.id ?? null,
+              scopeKey: memberScope,
+              sharedCategoryBudgets: household.sharedCategoryBudgets,
               activeMemberId: activeMember?.id ?? null,
               previousMonthKey: prevMonthKey,
             },
@@ -288,24 +342,25 @@ export default function SummaryScreen() {
       transactions,
       members,
       effectiveMonth,
-      scopedMember?.id,
+      memberScope,
+      household.sharedCategoryBudgets,
       activeMember?.id,
       prevMonthKey,
     ],
   );
 
-  const filteredDetailOwnTx = useMemo(() => {
+  const filteredDetailTx = useMemo(() => {
     if (!categoryDetail) return [];
     const q = detailQuery.trim().toLowerCase();
-    if (!q) return categoryDetail.ownTransactions;
-    return categoryDetail.ownTransactions.filter((t) =>
+    if (!q) return categoryDetail.visibleTransactions;
+    return categoryDetail.visibleTransactions.filter((t) =>
       t.description.toLowerCase().includes(q),
     );
   }, [categoryDetail, detailQuery]);
 
   const detailDayGroups = useMemo(
-    () => groupTransactionsByDate(filteredDetailOwnTx, todayIso),
-    [filteredDetailOwnTx, todayIso],
+    () => groupTransactionsByDate(filteredDetailTx, todayIso),
+    [filteredDetailTx, todayIso],
   );
 
   function openCategoryBreakdown(category: string) {
@@ -567,9 +622,11 @@ export default function SummaryScreen() {
                     />
                   ) : null}
                   <Text style={styles.obsidianHeroLabel}>
-                    {scopedMember
-                      ? `${scopedMember.displayName}'s Spend`
-                      : "Household Spend"}
+                    {isTogetherScope
+                      ? "Together Spend"
+                      : scopedMember
+                        ? `${scopedMember.displayName}'s Personal`
+                        : "All Household"}
                   </Text>
                 </View>
                 {momDelta && prevMonthKey ? (
@@ -661,7 +718,7 @@ export default function SummaryScreen() {
                   }
                   style={styles.obsidianBarWrap}
                 >
-                  {memberScope === "all" && positiveMemberTotals.length > 0 ? (
+                  {isMultiMemberScope && positiveMemberTotals.length > 0 ? (
                     <View style={styles.obsidianSegRow}>
                       {positiveMemberTotals.map((mRow) => {
                         const pal = getMemberSummaryColors(mRow);
@@ -683,7 +740,7 @@ export default function SummaryScreen() {
                 </AnimatedBar>
               ) : null}
 
-              {memberScope === "all" && orderedMemberTotals.length > 0 ? (
+              {isMultiMemberScope && orderedMemberTotals.length > 0 ? (
                 <View style={styles.heroMemberStrip}>
                   {orderedMemberTotals.map((mRow) => {
                     const pal = getMemberSummaryColors(mRow);
@@ -790,6 +847,57 @@ export default function SummaryScreen() {
             ) : null}
           </View>
         </Animated.View>
+
+        {/* RECURRING BASELINE CASHFLOW STRIP */}
+        {hasRecurringBaseline ? (
+          <Pressable
+            onPress={() => router.push("/(tabs)/settings")}
+            style={({ pressed }) => [
+              styles.cashflowStrip,
+              pressed && { opacity: 0.78 },
+            ]}
+            accessibilityRole="button"
+            accessibilityLabel="Manage recurring monthly income and expenses in Settings"
+          >
+            {monthlyCashflow.recurringIncomeCents > 0 ? (
+              <View style={styles.cashflowCell}>
+                <Text style={styles.cashflowLabel}>Income</Text>
+                <Text style={[styles.cashflowVal, styles.cashflowPositive]}>
+                  +{formatCompactCents(monthlyCashflow.recurringIncomeCents)}
+                </Text>
+              </View>
+            ) : null}
+            <View style={styles.cashflowCell}>
+              <Text style={styles.cashflowLabel}>Fixed / mo</Text>
+              <Text style={styles.cashflowVal}>
+                −{formatCompactCents(monthlyCashflow.recurringExpenseCents)}
+              </Text>
+            </View>
+            <View style={styles.cashflowCell}>
+              <Text style={styles.cashflowLabel}>Total Out</Text>
+              <Text style={styles.cashflowVal}>
+                {monthlyCashflow.totalOutflowCents < 0 ? "+" : "−"}
+                {formatCompactCents(Math.abs(monthlyCashflow.totalOutflowCents))}
+              </Text>
+            </View>
+            {monthlyCashflow.recurringIncomeCents > 0 ? (
+              <View style={styles.cashflowCellRight}>
+                <Text style={styles.cashflowLabel}>Net</Text>
+                <Text
+                  style={[
+                    styles.cashflowVal,
+                    monthlyCashflow.netCashflowCents >= 0
+                      ? styles.cashflowPositive
+                      : styles.cashflowNegative,
+                  ]}
+                >
+                  {monthlyCashflow.netCashflowCents >= 0 ? "+" : "−"}
+                  {formatCompactCents(Math.abs(monthlyCashflow.netCashflowCents))}
+                </Text>
+              </View>
+            ) : null}
+          </Pressable>
+        ) : null}
 
         {/* 2-UP QUICK HIGHLIGHT STRIP */}
         {summary.transactionCount > 0 ? (
@@ -915,10 +1023,10 @@ export default function SummaryScreen() {
             points={trendPoints}
             selectedMonth={effectiveMonth}
             onSelectMonth={setSelectedMonth}
-            stackedByMember={memberScope === "all"}
+            stackedByMember={isMultiMemberScope}
             accentColor={scopedMemberPalette?.vivid}
             mutedAccentColor={scopedMemberPalette?.muted}
-            legendMembers={memberScope === "all" ? trendLegendMembers : undefined}
+            legendMembers={isMultiMemberScope ? trendLegendMembers : undefined}
           />
         ) : (
           <View style={styles.historyPrompt}>
@@ -1008,14 +1116,12 @@ export default function SummaryScreen() {
                   : row.budgetPercent !== null && row.budgetPercent >= 85
                     ? COLORS.warning
                     : vis.color;
-              const positiveCatMembers =
-                memberScope === "all"
-                  ? row.byMember.filter((s) => s.totalCents > 0)
-                  : [];
-              const nonZeroCatMembers =
-                memberScope === "all"
-                  ? row.byMember.filter((s) => s.totalCents !== 0)
-                  : [];
+              const positiveCatMembers = isMultiMemberScope
+                ? row.byMember.filter((s) => s.totalCents > 0)
+                : [];
+              const nonZeroCatMembers = isMultiMemberScope
+                ? row.byMember.filter((s) => s.totalCents !== 0)
+                : [];
               const isLast = idx === summary.byCategory.length - 1;
 
               return (
@@ -1156,10 +1262,12 @@ export default function SummaryScreen() {
           </View>
         </View>
 
-        {memberScope === "all" ? (
+        {isMultiMemberScope ? (
           <View style={styles.section}>
             <View style={styles.sectionHeader}>
-              <Text style={styles.sectionTitle}>Household Split</Text>
+              <Text style={styles.sectionTitle}>
+                {isTogetherScope ? "Together Paid Split" : "Household Split"}
+              </Text>
               <Text style={styles.sectionHint}>Tap member to focus</Text>
             </View>
             {orderedMemberTotals.length === 0 ? (
@@ -1332,7 +1440,11 @@ export default function SummaryScreen() {
                 </Text>
                 <Text style={styles.sheetSubtitle} numberOfLines={1}>
                   {formatMonthLabel(effectiveMonth)} ·{" "}
-                  {scopedMember ? scopedMember.displayName : "Everyone"}
+                  {isTogetherScope
+                    ? "Together"
+                    : scopedMember
+                      ? scopedMember.displayName
+                      : "All Household"}
                 </Text>
               </View>
               <Pressable
@@ -1564,7 +1676,7 @@ export default function SummaryScreen() {
                 );
               })()}
 
-              {memberScope === "all" && categoryDetail.byMember.length > 0 ? (() => {
+              {isMultiMemberScope && categoryDetail.byMember.length > 0 ? (() => {
                 const detailPositiveMembers = members
                   .map((m) =>
                     categoryDetail.byMember.find((r) => r.memberId === m.id),
@@ -1699,44 +1811,21 @@ export default function SummaryScreen() {
                 );
               })() : null}
 
-              {scopedMember && scopedMember.id !== activeMember?.id ? (
-                <View style={styles.privacyCard}>
-                  <Ionicons
-                    name="lock-closed-outline"
-                    size={18}
-                    color={COLORS.inkSecondary}
-                  />
-                  <Text style={styles.privacyCardText}>
-                    {scopedMember.displayName}&apos;s individual transactions
-                    stay private on their account. Category totals and budget
-                    progress are shared here.
-                  </Text>
-                </View>
-              ) : (
                 <View style={styles.detailTxSection}>
                   <View style={styles.detailTxHeader}>
                     <Text style={styles.sectionTitle}>
-                      Your Transactions ({categoryDetail.ownTransactions.length})
+                      Transactions ({categoryDetail.visibleTransactions.length})
                     </Text>
-                    {categoryDetail.ownTransactions.length > 0 ? (
-                      <Text style={styles.sectionHint}>Tap row to edit</Text>
+                    {categoryDetail.visibleTransactions.length > 0 ? (
+                      <Text style={styles.sectionHint}>
+                        {scopedMember && scopedMember.id !== activeMember?.id
+                          ? "Tap row to inspect"
+                          : "Tap row to edit"}
+                      </Text>
                     ) : null}
                   </View>
 
-                  {categoryDetail.otherMembersTxCount > 0 ? (
-                    <Text style={styles.privacyNote}>
-                      Showing your own entries ({activeMember?.displayName}).{" "}
-                      {categoryDetail.otherMembersTxCount} item
-                      {categoryDetail.otherMembersTxCount === 1 ? "" : "s"} from{" "}
-                      {categoryDetail.otherMemberNames.join(", ")}{" "}
-                      {categoryDetail.otherMembersTxCount === 1
-                        ? "stays private and is"
-                        : "stay private and are"}{" "}
-                      reflected in the totals above.
-                    </Text>
-                  ) : null}
-
-                  {categoryDetail.ownTransactions.length >= 6 ? (
+                  {categoryDetail.visibleTransactions.length >= 6 ? (
                     <View style={styles.searchWrap}>
                       <Ionicons
                         name="search-outline"
@@ -1778,7 +1867,7 @@ export default function SummaryScreen() {
                       <Text style={styles.emptyDetailText}>
                         {detailQuery.trim().length > 0
                           ? "No transactions match your search."
-                          : `You have no logged ${formatCategoryLabel(categoryDetail.category).toLowerCase()} entries in ${formatMonthLabel(effectiveMonth)}.`}
+                          : `No logged ${formatCategoryLabel(categoryDetail.category).toLowerCase()} entries in ${formatMonthLabel(effectiveMonth)}.`}
                       </Text>
                     </View>
                   ) : (
@@ -1795,23 +1884,32 @@ export default function SummaryScreen() {
                                 )}
                           </Text>
                         </View>
-                        {group.data.map((item, idx) => (
-                          <TransactionRow
-                            key={item.id}
-                            item={item}
-                            currencyCode={household.currencyCode}
-                            onSort={startEditFromBreakdown}
-                            onEdit={startEditFromBreakdown}
-                            grouped
-                            isFirst={idx === 0}
-                            isLast={idx === group.data.length - 1}
-                          />
-                        ))}
+                        {group.data.map((item, idx) => {
+                          const payer = isMultiMemberScope
+                            ? memberLookup.get(item.memberId)
+                            : undefined;
+                          return (
+                            <TransactionRow
+                              key={item.id}
+                              item={item}
+                              currencyCode={household.currencyCode}
+                              payerName={payer?.displayName ?? null}
+                              payerColor={
+                                payer ? getMemberSummaryColors(payer).color : null
+                              }
+                              showScopeBadge={memberScope === "all"}
+                              onSort={startEditFromBreakdown}
+                              onEdit={startEditFromBreakdown}
+                              grouped
+                              isFirst={idx === 0}
+                              isLast={idx === group.data.length - 1}
+                            />
+                          );
+                        })}
                       </View>
                     ))
                   )}
                 </View>
-              )}
             </ScrollView>
           </SafeAreaView>
         ) : null}
@@ -1823,6 +1921,27 @@ export default function SummaryScreen() {
         transaction={editingTx}
         categories={household.categories}
         currencyCode={household.currencyCode}
+        personalLabel={
+          editingTx
+            ? (memberLookup.get(editingTx.memberId)?.displayName ??
+              activeMember?.displayName)
+            : activeMember?.displayName
+        }
+        ownerName={
+          editingTx
+            ? (memberLookup.get(editingTx.memberId)?.displayName ?? null)
+            : null
+        }
+        readOnly={
+          editingTx !== null
+            ? !canEditTransaction(editingTx, activeMember?.id)
+            : false
+        }
+        canChangeScope={
+          editingTx !== null
+            ? canChangeBudgetScope(editingTx, activeMember?.id)
+            : true
+        }
         onClose={handleCloseEditor}
         onSubmit={async (values) => {
           if (!editingTx) return;
@@ -2680,5 +2799,42 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: "700",
     fontVariant: ["tabular-nums"],
+  },
+  cashflowStrip: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    backgroundColor: COLORS.surface,
+    borderRadius: RADIUS.lg,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    gap: 8,
+    ...SHADOWS.card,
+  },
+  cashflowCell: {
+    flex: 1,
+    gap: 2,
+  },
+  cashflowCellRight: {
+    flex: 1,
+    alignItems: "flex-end",
+    gap: 2,
+  },
+  cashflowLabel: {
+    fontSize: 11,
+    fontWeight: "600",
+    color: COLORS.inkMuted,
+  },
+  cashflowVal: {
+    fontSize: 14,
+    fontWeight: "700",
+    color: COLORS.ink,
+    fontVariant: ["tabular-nums"],
+  },
+  cashflowPositive: {
+    color: COLORS.success,
+  },
+  cashflowNegative: {
+    color: COLORS.danger,
   },
 });

@@ -1,4 +1,203 @@
-import type { BudgetTransaction, Member } from "@budget-app/shared";
+import type {
+  BudgetScope,
+  BudgetTransaction,
+  Member,
+  RecurringItem,
+} from "@budget-app/shared";
+
+/** Scope key used across Home, Summary, and Yearly Savings views: `"all"`, `"together"`, or a member UUID. */
+export type BudgetScopeKey = "all" | "together" | string;
+
+export const TOGETHER_ACCENT: MemberAccentPalette = {
+  color: "#4338CA",
+  vivid: "#818CF8",
+  darkText: "#A5B4FC",
+  darkBg: "rgba(129, 140, 248, 0.18)",
+  darkBorder: "rgba(129, 140, 248, 0.40)",
+  muted: "#A5B4FC",
+  softBg: "#EEF2FF",
+};
+
+/**
+ * Matches a transaction or recurring item against a view scope:
+ * - `"all"` → every item across Personal + Together
+ * - `"together"` → shared Together items paid/owned by any member
+ * - `<memberId>` → that specific member's Personal items only
+ */
+export function matchesBudgetViewScope(
+  item: { memberId: string; budgetScope?: BudgetScope | null },
+  scopeKey: BudgetScopeKey,
+): boolean {
+  if (scopeKey === "all") return true;
+  const itemScope: BudgetScope =
+    item.budgetScope === "together" ? "together" : "personal";
+  if (scopeKey === "together") return itemScope === "together";
+  return itemScope === "personal" && item.memberId === scopeKey;
+}
+
+function resolveScopeKey(options: {
+  scopeKey?: BudgetScopeKey | null;
+  memberId?: string | null;
+}): BudgetScopeKey {
+  if (options.scopeKey && options.scopeKey.trim().length > 0) {
+    return options.scopeKey.trim();
+  }
+  if (options.memberId && options.memberId.trim().length > 0) {
+    return options.memberId.trim();
+  }
+  return "all";
+}
+
+function collectScopedBudgets(
+  members: ReadonlyArray<Member>,
+  scopeKey: BudgetScopeKey,
+  sharedCategoryBudgets?: Record<string, number>,
+): { catBudgetMap: Map<string, number>; totalBudgetCents: number } {
+  const catBudgetMap = new Map<string, number>();
+  let totalBudgetCents = 0;
+
+  const addRecord = (record: Record<string, number> | undefined) => {
+    for (const [cat, rawCap] of Object.entries(record ?? {})) {
+      if (Number.isSafeInteger(rawCap) && rawCap > 0) {
+        catBudgetMap.set(cat, (catBudgetMap.get(cat) ?? 0) + rawCap);
+        totalBudgetCents += rawCap;
+      }
+    }
+  };
+
+  if (scopeKey === "together") {
+    addRecord(sharedCategoryBudgets);
+  } else if (scopeKey === "all") {
+    for (const m of members) addRecord(m.categoryBudgets);
+    addRecord(sharedCategoryBudgets);
+  } else {
+    const target = members.find((m) => m.id === scopeKey);
+    if (target) addRecord(target.categoryBudgets);
+  }
+
+  return { catBudgetMap, totalBudgetCents };
+}
+
+export interface MonthlyCashflow {
+  monthKey: string;
+  scopeKey: BudgetScopeKey;
+  variableSpentCents: number;
+  recurringExpenseCents: number;
+  recurringIncomeCents: number;
+  totalOutflowCents: number;
+  netCashflowCents: number;
+  activeExpenseCount: number;
+  activeIncomeCount: number;
+}
+
+/** Integer-cent monthly cashflow combining active recurring baseline items with logged transactions. */
+export function computeMonthlyCashflow(
+  transactions: ReadonlyArray<BudgetTransaction>,
+  recurringItems: ReadonlyArray<RecurringItem>,
+  monthKey: string,
+  scopeKey: BudgetScopeKey,
+): MonthlyCashflow {
+  let variableSpentCents = 0;
+  for (const tx of transactions) {
+    if (tx.status !== "logged" || !tx.txDate.startsWith(monthKey)) continue;
+    if (!matchesBudgetViewScope(tx, scopeKey)) continue;
+    variableSpentCents += tx.amountCents;
+  }
+
+  let recurringExpenseCents = 0;
+  let recurringIncomeCents = 0;
+  let activeExpenseCount = 0;
+  let activeIncomeCount = 0;
+  for (const item of recurringItems) {
+    if (!item.isActive) continue;
+    if (!matchesBudgetViewScope(item, scopeKey)) continue;
+    if (item.kind === "income") {
+      recurringIncomeCents += item.amountCents;
+      activeIncomeCount += 1;
+    } else {
+      recurringExpenseCents += item.amountCents;
+      activeExpenseCount += 1;
+    }
+  }
+
+  const totalOutflowCents = variableSpentCents + recurringExpenseCents;
+  return {
+    monthKey,
+    scopeKey,
+    variableSpentCents,
+    recurringExpenseCents,
+    recurringIncomeCents,
+    totalOutflowCents,
+    netCashflowCents: recurringIncomeCents - totalOutflowCents,
+    activeExpenseCount,
+    activeIncomeCount,
+  };
+}
+
+export interface YearlyCashflow {
+  year: number;
+  throughMonth: number;
+  scopeKey: BudgetScopeKey;
+  ytdVariableSpentCents: number;
+  ytdRecurringExpenseCents: number;
+  ytdRecurringIncomeCents: number;
+  ytdTotalOutflowCents: number;
+  ytdNetSavingsCents: number;
+  hasIncomeConfigured: boolean;
+}
+
+/**
+ * Integer-cent year-to-date cashflow for calendar year `year` from January
+ * through `throughMonth` (inclusive, 1..12).
+ */
+export function computeYearlyCashflow(
+  transactions: ReadonlyArray<BudgetTransaction>,
+  recurringItems: ReadonlyArray<RecurringItem>,
+  year: number,
+  throughMonth: number,
+  scopeKey: BudgetScopeKey,
+): YearlyCashflow {
+  const safeMonth = Math.max(1, Math.min(12, Math.floor(throughMonth || 1)));
+  const startKey = `${String(year).padStart(4, "0")}-01`;
+  const endKey = `${String(year).padStart(4, "0")}-${String(safeMonth).padStart(2, "0")}`;
+
+  let ytdVariableSpentCents = 0;
+  for (const tx of transactions) {
+    if (tx.status !== "logged" || tx.txDate.length < 7) continue;
+    const mk = tx.txDate.slice(0, 7);
+    if (mk < startKey || mk > endKey) continue;
+    if (!matchesBudgetViewScope(tx, scopeKey)) continue;
+    ytdVariableSpentCents += tx.amountCents;
+  }
+
+  let monthlyExpenseCents = 0;
+  let monthlyIncomeCents = 0;
+  for (const item of recurringItems) {
+    if (!item.isActive) continue;
+    if (!matchesBudgetViewScope(item, scopeKey)) continue;
+    if (item.kind === "income") {
+      monthlyIncomeCents += item.amountCents;
+    } else {
+      monthlyExpenseCents += item.amountCents;
+    }
+  }
+
+  const ytdRecurringExpenseCents = monthlyExpenseCents * safeMonth;
+  const ytdRecurringIncomeCents = monthlyIncomeCents * safeMonth;
+  const ytdTotalOutflowCents = ytdVariableSpentCents + ytdRecurringExpenseCents;
+
+  return {
+    year,
+    throughMonth: safeMonth,
+    scopeKey,
+    ytdVariableSpentCents,
+    ytdRecurringExpenseCents,
+    ytdRecurringIncomeCents,
+    ytdTotalOutflowCents,
+    ytdNetSavingsCents: ytdRecurringIncomeCents - ytdTotalOutflowCents,
+    hasIncomeConfigured: monthlyIncomeCents > 0,
+  };
+}
 
 export interface MemberAccentPalette {
   /** Accessible saturated accent for light surfaces (`#FFFFFF` / `#F2F2F7`). */
@@ -116,7 +315,11 @@ export interface MonthlySummary {
 export interface ComputeSummaryOptions {
   /** Include all configured categories even when actual spend is 0. */
   categories?: ReadonlyArray<string>;
-  /** Filter totals and budgets to a single household member. */
+  /** Unified budget scope (`"all"`, `"together"`, or a member UUID for their personal entries). */
+  scopeKey?: BudgetScopeKey | null;
+  /** Shared monthly category budget caps (integer cents) for the Together bucket. */
+  sharedCategoryBudgets?: Record<string, number>;
+  /** Legacy shorthand equivalent to `scopeKey: memberId ?? "all"`. */
   memberId?: string | null;
 }
 
@@ -282,22 +485,25 @@ export function computeMonthlyTrend(
   transactions: ReadonlyArray<BudgetTransaction>,
   members: ReadonlyArray<Member>,
   monthKeysDesc: ReadonlyArray<string>,
-  options: { memberId?: string | null; maxMonths?: number } = {},
+  options: {
+    scopeKey?: BudgetScopeKey | null;
+    sharedCategoryBudgets?: Record<string, number>;
+    memberId?: string | null;
+    maxMonths?: number;
+  } = {},
 ): MonthlyTrendPoint[] {
-  const scopedMemberId = options.memberId ?? null;
+  const scopeKey = resolveScopeKey(options);
   const maxMonths = options.maxMonths ?? 12;
-  const scopedMembers = scopedMemberId
-    ? members.filter((m) => m.id === scopedMemberId)
-    : members;
+  const scopedMembers =
+    scopeKey === "all" || scopeKey === "together"
+      ? members
+      : members.filter((m) => m.id === scopeKey);
 
-  let monthlyBudgetCents = 0;
-  for (const m of scopedMembers) {
-    for (const rawCap of Object.values(m.categoryBudgets ?? {})) {
-      if (Number.isSafeInteger(rawCap) && rawCap > 0) {
-        monthlyBudgetCents += rawCap;
-      }
-    }
-  }
+  const { totalBudgetCents: monthlyBudgetCents } = collectScopedBudgets(
+    members,
+    scopeKey,
+    options.sharedCategoryBudgets,
+  );
 
   const orderedAsc = [...monthKeysDesc]
     .slice(0, Math.max(1, maxMonths))
@@ -312,7 +518,7 @@ export function computeMonthlyTrend(
   >();
   for (const tx of transactions) {
     if (tx.status !== "logged" || tx.txDate.length < 7) continue;
-    if (scopedMemberId !== null && tx.memberId !== scopedMemberId) continue;
+    if (!matchesBudgetViewScope(tx, scopeKey)) continue;
     const mk = tx.txDate.slice(0, 7);
     const prev = totals.get(mk) ?? { totalCents: 0, count: 0 };
     totals.set(mk, {
@@ -390,16 +596,17 @@ export function computeMonthlySummary(
   monthKey: string,
   options: ComputeSummaryOptions = {},
 ): MonthlySummary {
-  const scopedMemberId = options.memberId ?? null;
-  const scopedMembers = scopedMemberId
-    ? members.filter((m) => m.id === scopedMemberId)
-    : members;
+  const scopeKey = resolveScopeKey(options);
+  const isMultiMemberScope = scopeKey === "all" || scopeKey === "together";
+  const scopedMembers = isMultiMemberScope
+    ? members
+    : members.filter((m) => m.id === scopeKey);
 
   const logged = transactions.filter(
     (t) =>
       t.status === "logged" &&
       t.txDate.startsWith(monthKey) &&
-      (scopedMemberId === null || t.memberId === scopedMemberId),
+      matchesBudgetViewScope(t, scopeKey),
   );
 
   let totalCents = 0;
@@ -442,17 +649,12 @@ export function computeMonthlySummary(
     });
   }
 
-  // Sum budget caps per category across scoped members.
-  const catBudgetMap = new Map<string, number>();
-  let totalBudgetCents = 0;
-  for (const m of scopedMembers) {
-    for (const [cat, rawCap] of Object.entries(m.categoryBudgets ?? {})) {
-      if (Number.isSafeInteger(rawCap) && rawCap > 0) {
-        catBudgetMap.set(cat, (catBudgetMap.get(cat) ?? 0) + rawCap);
-        totalBudgetCents += rawCap;
-      }
-    }
-  }
+  // Sum budget caps per category for the active scope (personal, together, or combined all).
+  const { catBudgetMap, totalBudgetCents } = collectScopedBudgets(
+    members,
+    scopeKey,
+    options.sharedCategoryBudgets,
+  );
 
   // Include configured category list + any category appearing in budgets or actuals.
   const orderedCategories: string[] = [];
@@ -527,16 +729,19 @@ export function computeMonthlySummary(
   const memberLookup = new Map(members.map((m) => [m.id, m]));
   const memberIds = Array.from(
     new Set([...scopedMembers.map((m) => m.id), ...memMap.keys()]),
-  ).filter((id) => memMap.has(id) || (scopedMemberId === null && scopedMembers.some((m) => m.id === id)));
+  ).filter((id) => memMap.has(id) || (isMultiMemberScope && scopedMembers.some((m) => m.id === id)));
 
   const byMember: MemberBreakdown[] = memberIds
     .map((memberId) => {
       const m = memberLookup.get(memberId);
       const agg = memMap.get(memberId) ?? { totalCents: 0, count: 0 };
-      const budgetCents = Object.values(m?.categoryBudgets ?? {}).reduce(
-        (sum, v) => (Number.isSafeInteger(v) && v > 0 ? sum + v : sum),
-        0,
-      );
+      const budgetCents =
+        scopeKey === "together"
+          ? 0
+          : Object.values(m?.categoryBudgets ?? {}).reduce(
+              (sum, v) => (Number.isSafeInteger(v) && v > 0 ? sum + v : sum),
+              0,
+            );
       return {
         memberId,
         displayName: m?.displayName ?? "Member",
@@ -605,16 +810,22 @@ export interface CategoryDetailBreakdown {
   shareOfMonthPercent: number;
   momDelta: MonthDelta | null;
   byMember: CategoryMemberSplit[];
-  /** Strictly scoped to `activeMemberId` so other members' individual entries remain private. */
+  /** All logged transactions matching the active scope (newest-first). */
+  visibleTransactions: BudgetTransaction[];
+  /** Subset logged directly by `activeMemberId`. */
   ownTransactions: BudgetTransaction[];
   otherMembersTxCount: number;
   otherMemberNames: string[];
 }
 
 export interface ComputeCategoryDetailOptions {
-  /** Filter totals and budgets to a single member (null = whole household). */
+  /** Unified scope (`"all"`, `"together"`, or a member UUID for personal spend). */
+  scopeKey?: BudgetScopeKey | null;
+  /** Shared monthly category budget caps for the Together bucket. */
+  sharedCategoryBudgets?: Record<string, number>;
+  /** Legacy shorthand equivalent to `scopeKey: scopedMemberId ?? "all"`. */
   scopedMemberId?: string | null;
-  /** Signed-in member id whose individual entries are permitted in `ownTransactions`. */
+  /** Signed-in member id used to identify the caller's own transactions. */
   activeMemberId?: string | null;
   /** Optional prior month key (`YYYY-MM`) for category month-over-month delta. */
   previousMonthKey?: string | null;
@@ -622,8 +833,8 @@ export interface ComputeCategoryDetailOptions {
 
 /**
  * Computes a complete integer-cent breakdown for a single category in a month,
- * including per-member share, expenses vs refunds, MoM delta, and strictly
- * private `ownTransactions` belonging only to `activeMemberId`.
+ * including per-member contribution split, expenses vs credits, MoM delta, and
+ * scoped logged transactions visible to household members.
  */
 export function computeCategoryDetailBreakdown(
   transactions: ReadonlyArray<BudgetTransaction>,
@@ -633,13 +844,17 @@ export function computeCategoryDetailBreakdown(
   options: ComputeCategoryDetailOptions = {},
 ): CategoryDetailBreakdown {
   const normalizedCat = category.trim() || "UNCATEGORISED";
-  const scopedMemberId = options.scopedMemberId ?? null;
+  const scopeKey = resolveScopeKey({
+    scopeKey: options.scopeKey,
+    memberId: options.scopedMemberId,
+  });
   const activeMemberId = options.activeMemberId ?? null;
   const previousMonthKey = options.previousMonthKey ?? null;
 
-  const scopedMembers = scopedMemberId
-    ? members.filter((m) => m.id === scopedMemberId)
-    : members;
+  const scopedMembers =
+    scopeKey === "all" || scopeKey === "together"
+      ? members
+      : members.filter((m) => m.id === scopeKey);
 
   let monthNetSpendCents = 0;
   let prevCatTotalCents = 0;
@@ -650,6 +865,7 @@ export function computeCategoryDetailBreakdown(
   let refundCount = 0;
   let otherMembersTxCount = 0;
   const otherMemberIdSet = new Set<string>();
+  const visibleTransactions: BudgetTransaction[] = [];
   const ownTransactions: BudgetTransaction[] = [];
 
   const perMember = new Map<
@@ -664,7 +880,7 @@ export function computeCategoryDetailBreakdown(
 
   for (const tx of transactions) {
     if (tx.status !== "logged") continue;
-    if (scopedMemberId !== null && tx.memberId !== scopedMemberId) continue;
+    if (!matchesBudgetViewScope(tx, scopeKey)) continue;
 
     const txCat = tx.categoryType?.trim() || "UNCATEGORISED";
 
@@ -700,6 +916,7 @@ export function computeCategoryDetailBreakdown(
       count: prev.count + 1,
     });
 
+    visibleTransactions.push(tx);
     if (activeMemberId && tx.memberId === activeMemberId) {
       ownTransactions.push(tx);
     } else {
@@ -708,20 +925,19 @@ export function computeCategoryDetailBreakdown(
     }
   }
 
-  ownTransactions.sort(
-    (a, b) =>
-      b.txDate.localeCompare(a.txDate) ||
-      (b.occurredAt || "").localeCompare(a.occurredAt || "") ||
-      b.createdAt.localeCompare(a.createdAt),
-  );
+  const sortDesc = (a: BudgetTransaction, b: BudgetTransaction) =>
+    b.txDate.localeCompare(a.txDate) ||
+    (b.occurredAt || "").localeCompare(a.occurredAt || "") ||
+    b.createdAt.localeCompare(a.createdAt);
+  visibleTransactions.sort(sortDesc);
+  ownTransactions.sort(sortDesc);
 
-  let budgetCents = 0;
-  for (const m of scopedMembers) {
-    const rawCap = m.categoryBudgets?.[normalizedCat];
-    if (typeof rawCap === "number" && Number.isSafeInteger(rawCap) && rawCap > 0) {
-      budgetCents += rawCap;
-    }
-  }
+  const { catBudgetMap } = collectScopedBudgets(
+    members,
+    scopeKey,
+    options.sharedCategoryBudgets,
+  );
+  const budgetCents = catBudgetMap.get(normalizedCat) ?? 0;
 
   const positiveMemberSum = Array.from(perMember.values()).reduce(
     (sum, agg) => (agg.totalCents > 0 ? sum + agg.totalCents : sum),
@@ -742,7 +958,7 @@ export function computeCategoryDetailBreakdown(
         refundTotalCents: 0,
         count: 0,
       };
-      const rawCap = m?.categoryBudgets?.[normalizedCat];
+      const rawCap = scopeKey === "together" ? 0 : m?.categoryBudgets?.[normalizedCat];
       const cap =
         typeof rawCap === "number" && Number.isSafeInteger(rawCap) && rawCap > 0
           ? rawCap
@@ -803,6 +1019,7 @@ export function computeCategoryDetailBreakdown(
       ? computeMonthOverMonthDelta(totalCents, prevCatTotalCents)
       : null,
     byMember,
+    visibleTransactions,
     ownTransactions,
     otherMembersTxCount,
     otherMemberNames,

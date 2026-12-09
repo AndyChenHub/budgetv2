@@ -10,6 +10,9 @@ interface TransactionRowProps {
   currencyCode: string;
   onSort: (tx: BudgetTransaction) => void;
   onEdit: (tx: BudgetTransaction) => void;
+  payerName?: string | null;
+  payerColor?: string | null;
+  showScopeBadge?: boolean;
   /** Inset-grouped presentation inside a day card (draws subtle divider unless last). */
   grouped?: boolean;
   isFirst?: boolean;
@@ -21,6 +24,9 @@ export function TransactionRow({
   currencyCode,
   onSort,
   onEdit,
+  payerName,
+  payerColor,
+  showScopeBadge = false,
   grouped = false,
   isFirst = false,
   isLast = false,
@@ -83,14 +89,19 @@ export function TransactionRow({
     );
   }
 
-  const metaParts = [vis.label, isRefund ? "Refund" : null].filter(Boolean);
+  const metaParts = [
+    vis.label,
+    payerName || null,
+    showScopeBadge && item.budgetScope === "together" ? "Together" : null,
+    isRefund ? "Credit" : null,
+  ].filter(Boolean);
 
   return (
     <Pressable
       onPress={() => onEdit(item)}
       style={({ pressed }) => [...groupedShape, pressed && styles.pressed]}
       accessibilityRole="button"
-      accessibilityLabel={`Edit ${displayMerchant} ${formattedAmount}`}
+      accessibilityLabel={`Inspect ${displayMerchant} ${formattedAmount}`}
     >
       <View style={styles.rowInner}>
         <View style={[styles.iconCircle, { backgroundColor: vis.bg }]}>
@@ -101,6 +112,9 @@ export function TransactionRow({
             {displayMerchant}
           </Text>
           <View style={styles.metaLine}>
+            {payerName && payerColor ? (
+              <View style={[styles.payerDot, { backgroundColor: payerColor }]} />
+            ) : null}
             <Text style={styles.meta} numberOfLines={1}>
               {metaParts.join(" · ")}
             </Text>
@@ -184,7 +198,13 @@ const styles = StyleSheet.create({
   metaLine: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 4,
+    gap: 5,
+  },
+  payerDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    flexShrink: 0,
   },
   meta: {
     fontSize: 12,

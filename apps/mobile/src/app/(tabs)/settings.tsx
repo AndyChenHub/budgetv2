@@ -3,6 +3,7 @@ import {
   centsToDecimalNumber,
   formatCents,
   parseCurrencyToCents,
+  type BudgetScope,
 } from "@budget-app/shared";
 import * as Clipboard from "expo-clipboard";
 import Constants from "expo-constants";
@@ -22,6 +23,8 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { CategoryManagerCard } from "../../components/CategoryManagerCard";
+import { RecurringItemsCard } from "../../components/RecurringItemsCard";
 import { useBudget } from "../../context/BudgetContext";
 import { useOtaUpdate } from "../../context/OtaUpdateContext";
 import {
@@ -29,9 +32,15 @@ import {
   getFlareStoreSourceUrl,
   normalizeGithubRepo,
 } from "../../lib/appUpdate";
+import { getLocalTodayIso } from "../../lib/id";
 import { formatShortSha } from "../../lib/otaUpdate";
 import { getCategoryVisual } from "../../lib/categories";
-import { MIN_GOAL_CENTS } from "../../lib/savingsGoal";
+import {
+  DEFAULT_YEARLY_SAVINGS_GOAL,
+  MIN_GOAL_CENTS,
+  formatYtdPeriodLabel,
+} from "../../lib/savingsGoal";
+import { computeYearlyCashflow } from "../../lib/summary";
 import {
   SHORTCUT_JSON_TEMPLATE,
   formatLastTapDate,
@@ -73,10 +82,18 @@ export default function SettingsScreen() {
     members,
     activeMember,
     setActiveMemberId,
+    transactions,
+    recurringItems,
     queuedMutations,
     syncingQueue,
     flushOfflineQueue,
     setCategoryBudget,
+    setSharedCategoryBudget,
+    addCategory,
+    renameCategory,
+    deleteCategory,
+    saveRecurringItem,
+    deleteRecurringItem,
     savingsGoal,
     updateSavingsGoal,
     walletConnection,
@@ -103,6 +120,7 @@ export default function SettingsScreen() {
   const budgetToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const goalToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  const [budgetScopeTab, setBudgetScopeTab] = useState<BudgetScope>("personal");
   const [budgetDrafts, setBudgetDrafts] = useState<Record<string, string>>({});
   const [savingBudgets, setSavingBudgets] = useState(false);
   const [budgetError, setBudgetError] = useState<string | null>(null);
@@ -111,6 +129,9 @@ export default function SettingsScreen() {
   const [goalNameInput, setGoalNameInput] = useState(savingsGoal.name);
   const [goalTargetInput, setGoalTargetInput] = useState(
     formatBudgetDraft(savingsGoal.targetCents),
+  );
+  const [goalScopeInput, setGoalScopeInput] = useState<string>(
+    savingsGoal.scope || "all",
   );
   const [goalAutoTrack, setGoalAutoTrack] = useState(
     savingsGoal.savedOverrideCents === null,
@@ -124,25 +145,34 @@ export default function SettingsScreen() {
   const [goalError, setGoalError] = useState<string | null>(null);
   const [goalSavedMsg, setGoalSavedMsg] = useState<string | null>(null);
 
+  const activeBudgetSource = useMemo<Record<string, number>>(
+    () =>
+      budgetScopeTab === "together"
+        ? (household.sharedCategoryBudgets ?? {})
+        : (activeMember?.categoryBudgets ?? {}),
+    [budgetScopeTab, household.sharedCategoryBudgets, activeMember],
+  );
+
   const activeBudgetsSignature = useMemo(() => {
     if (!activeMember) return "";
-    return `${activeMember.id}:${household.categories
-      .map((c) => `${c}=${activeMember.categoryBudgets?.[c] ?? 0}`)
+    return `${budgetScopeTab}:${activeMember.id}:${household.categories
+      .map((c) => `${c}=${activeBudgetSource[c] ?? 0}`)
       .join("|")}`;
-  }, [activeMember, household.categories]);
+  }, [budgetScopeTab, activeMember, household.categories, activeBudgetSource]);
 
   useEffect(() => {
     const next: Record<string, string> = {};
     for (const cat of household.categories) {
-      next[cat] = formatBudgetDraft(activeMember?.categoryBudgets?.[cat] ?? 0);
+      next[cat] = formatBudgetDraft(activeBudgetSource[cat] ?? 0);
     }
     setBudgetDrafts(next);
     setBudgetError(null);
-  }, [activeBudgetsSignature, household.categories, activeMember]);
+  }, [activeBudgetsSignature, household.categories, activeBudgetSource]);
 
   useEffect(() => {
     setGoalNameInput(savingsGoal.name);
     setGoalTargetInput(formatBudgetDraft(savingsGoal.targetCents));
+    setGoalScopeInput(savingsGoal.scope || "all");
     setGoalAutoTrack(savingsGoal.savedOverrideCents === null);
     setGoalSavedInput(
       savingsGoal.savedOverrideCents !== null
@@ -165,7 +195,7 @@ export default function SettingsScreen() {
       let draftTotal = 0;
       let dirty = 0;
       for (const cat of household.categories) {
-        const saved = activeMember?.categoryBudgets?.[cat] ?? 0;
+        const saved = activeBudgetSource[cat] ?? 0;
         const raw = budgetDrafts[cat] ?? "";
         const parsed = parseNonNegativeCentsOrNull(raw);
         if (parsed === null) {
@@ -184,18 +214,46 @@ export default function SettingsScreen() {
           }
         }
       }
+      for (const rawCap of Object.values(household.sharedCategoryBudgets ?? {})) {
+        if (Number.isSafeInteger(rawCap) && rawCap > 0) {
+          hhTotal += rawCap;
+        }
+      }
       return {
         myDraftTotalCents: draftTotal,
         dirtyBudgetCount: dirty,
         householdSavedTotalCents: hhTotal,
       };
-    }, [household.categories, activeMember, budgetDrafts, members]);
+    }, [
+      household.categories,
+      household.sharedCategoryBudgets,
+      activeBudgetSource,
+      budgetDrafts,
+      members,
+    ]);
+
+  const todayIso = getLocalTodayIso();
+  const currentYear = Number(todayIso.slice(0, 4));
+  const currentMonthNum = Number(todayIso.slice(5, 7));
+
+  const ytdGoalPreview = useMemo(
+    () =>
+      computeYearlyCashflow(
+        transactions,
+        recurringItems,
+        currentYear,
+        currentMonthNum,
+        goalScopeInput || "all",
+      ),
+    [transactions, recurringItems, currentYear, currentMonthNum, goalScopeInput],
+  );
 
   const goalIsDirty = useMemo(() => {
-    const nameClean = goalNameInput.trim() || "Monthly Savings Goal";
+    const nameClean = goalNameInput.trim() || DEFAULT_YEARLY_SAVINGS_GOAL.name;
     if (nameClean !== savingsGoal.name) return true;
     const targetParsed = parseNonNegativeCentsOrNull(goalTargetInput);
     if (targetParsed !== savingsGoal.targetCents) return true;
+    if ((goalScopeInput || "all") !== (savingsGoal.scope || "all")) return true;
     const savedAuto = savingsGoal.savedOverrideCents === null;
     if (goalAutoTrack !== savedAuto) return true;
     if (!goalAutoTrack) {
@@ -206,6 +264,7 @@ export default function SettingsScreen() {
   }, [
     goalNameInput,
     goalTargetInput,
+    goalScopeInput,
     goalAutoTrack,
     goalSavedInput,
     savingsGoal,
@@ -214,7 +273,7 @@ export default function SettingsScreen() {
   function resetBudgetDrafts() {
     const next: Record<string, string> = {};
     for (const cat of household.categories) {
-      next[cat] = formatBudgetDraft(activeMember?.categoryBudgets?.[cat] ?? 0);
+      next[cat] = formatBudgetDraft(activeBudgetSource[cat] ?? 0);
     }
     setBudgetDrafts(next);
     setBudgetError(null);
@@ -237,7 +296,7 @@ export default function SettingsScreen() {
         );
         return;
       }
-      const saved = activeMember.categoryBudgets?.[cat] ?? 0;
+      const saved = activeBudgetSource[cat] ?? 0;
       if (parsed !== saved) {
         updates.push({ category: cat, cents: parsed });
       }
@@ -249,7 +308,11 @@ export default function SettingsScreen() {
     try {
       // Save sequentially so each RPC merges cleanly on the latest JSONB state.
       for (const item of updates) {
-        await setCategoryBudget(activeMember.id, item.category, item.cents);
+        if (budgetScopeTab === "together") {
+          await setSharedCategoryBudget(item.category, item.cents);
+        } else {
+          await setCategoryBudget(activeMember.id, item.category, item.cents);
+        }
       }
       await Haptics.notificationAsync(
         Haptics.NotificationFeedbackType.Success,
@@ -258,7 +321,7 @@ export default function SettingsScreen() {
         clearTimeout(budgetToastTimerRef.current);
       }
       setBudgetSavedMsg(
-        `Saved ${updates.length} monthly budget cap${updates.length === 1 ? "" : "s"}.`,
+        `Saved ${updates.length} ${budgetScopeTab === "together" ? "Together" : "personal"} budget cap${updates.length === 1 ? "" : "s"}.`,
       );
       budgetToastTimerRef.current = setTimeout(
         () => setBudgetSavedMsg(null),
@@ -280,7 +343,7 @@ export default function SettingsScreen() {
 
     const targetCents = parseNonNegativeCentsOrNull(goalTargetInput);
     if (targetCents === null || targetCents < MIN_GOAL_CENTS) {
-      setGoalError("Enter a monthly savings target of at least $1.00.");
+      setGoalError("Enter a yearly savings target of at least $1.00.");
       return;
     }
 
@@ -297,18 +360,23 @@ export default function SettingsScreen() {
     setSavingGoal(true);
     try {
       await updateSavingsGoal({
-        name: goalNameInput.trim() || "Monthly Savings Goal",
+        name: goalNameInput.trim() || DEFAULT_YEARLY_SAVINGS_GOAL.name,
         targetCents,
         savedOverrideCents,
+        scope: goalScopeInput || "all",
       });
       await Haptics.notificationAsync(
         Haptics.NotificationFeedbackType.Success,
       ).catch(() => undefined);
       if (goalToastTimerRef.current) clearTimeout(goalToastTimerRef.current);
-      setGoalSavedMsg("Saved monthly savings goal.");
+      setGoalSavedMsg("Saved yearly savings goal (synced).");
       goalToastTimerRef.current = setTimeout(() => setGoalSavedMsg(null), 3200);
-    } catch {
-      setGoalError("Could not save goal. Please try again.");
+    } catch (err) {
+      setGoalError(
+        err instanceof Error
+          ? err.message
+          : "Could not save goal. Please try again.",
+      );
     } finally {
       setSavingGoal(false);
     }
@@ -531,24 +599,78 @@ export default function SettingsScreen() {
         )}
 
         {activeMember ? (
-          <View style={styles.card}>
-            <View style={styles.updateHeaderRow}>
-              <Text style={styles.cardTitle}>Monthly Budgets</Text>
-              <Text style={styles.versionPill}>
-                {formatCents(myDraftTotalCents, household.currencyCode)} / mo
-              </Text>
-            </View>
-            <Text style={styles.cardSub}>
-              Set {activeMember.displayName}&apos;s monthly category caps (
-              {household.currencyCode}). Leave blank or enter 0 for no cap.
-            </Text>
+          <>
+            <CategoryManagerCard
+              categories={household.categories}
+              onAdd={addCategory}
+              onRename={renameCategory}
+              onDelete={deleteCategory}
+            />
 
-            <View style={styles.budgetList}>
-              {household.categories.map((cat, idx) => {
-                const vis = getCategoryVisual(cat);
-                const isLast = idx === household.categories.length - 1;
-                const rawVal = budgetDrafts[cat] ?? "";
-                const savedCents = activeMember.categoryBudgets?.[cat] ?? 0;
+            <RecurringItemsCard
+              items={recurringItems}
+              members={members}
+              activeMember={activeMember}
+              categories={household.categories}
+              currencyCode={household.currencyCode}
+              onSave={saveRecurringItem}
+              onDelete={deleteRecurringItem}
+            />
+
+            <View style={styles.card}>
+              <View style={styles.updateHeaderRow}>
+                <Text style={styles.cardTitle}>Monthly Budgets</Text>
+                <Text style={styles.versionPill}>
+                  {formatCents(myDraftTotalCents, household.currencyCode)} / mo
+                </Text>
+              </View>
+              <View style={styles.goalModeRow} accessibilityRole="tablist">
+                {(
+                  [
+                    { key: "personal", label: `${activeMember.displayName} (Personal)` },
+                    { key: "together", label: "Together (Shared)" },
+                  ] as const
+                ).map((opt) => {
+                  const active = budgetScopeTab === opt.key;
+                  return (
+                    <Pressable
+                      key={opt.key}
+                      onPress={() => {
+                        setBudgetScopeTab(opt.key);
+                        setBudgetSavedMsg(null);
+                        setBudgetError(null);
+                      }}
+                      style={[
+                        styles.goalModeBtn,
+                        active && styles.goalModeBtnActive,
+                      ]}
+                      accessibilityRole="tab"
+                      accessibilityState={{ selected: active }}
+                    >
+                      <Text
+                        style={[
+                          styles.goalModeText,
+                          active && styles.goalModeTextActive,
+                        ]}
+                      >
+                        {opt.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+              <Text style={styles.cardSub}>
+                {budgetScopeTab === "together"
+                  ? `Set shared monthly category caps for Together (${household.currencyCode}). Both household members can edit these.`
+                  : `Set ${activeMember.displayName}'s personal monthly category caps (${household.currencyCode}). Leave blank or enter 0 for no cap.`}
+              </Text>
+
+              <View style={styles.budgetList}>
+                {household.categories.map((cat, idx) => {
+                  const vis = getCategoryVisual(cat);
+                  const isLast = idx === household.categories.length - 1;
+                  const rawVal = budgetDrafts[cat] ?? "";
+                  const savedCents = activeBudgetSource[cat] ?? 0;
                 const parsedVal = parseNonNegativeCentsOrNull(rawVal);
                 const isDirty = parsedVal === null || parsedVal !== savedCents;
                 const isInvalid = parsedVal === null;
@@ -651,28 +773,28 @@ export default function SettingsScreen() {
 
             {members.length > 1 ? (
               <Text style={styles.footnote}>
-                Household combined budget:{" "}
+                All budgets combined (Personal + Together):{" "}
                 <Text style={styles.codeInline}>
                   {formatCents(householdSavedTotalCents, household.currencyCode)}{" "}
                   / mo
                 </Text>
-                . Each household member sets their own caps when signed in;
-                Summary totals everyone together.
+                .
               </Text>
             ) : null}
           </View>
+          </>
         ) : null}
 
         <View style={styles.card}>
           <View style={styles.updateHeaderRow}>
-            <Text style={styles.cardTitle}>Monthly Savings Goal</Text>
+            <Text style={styles.cardTitle}>Yearly Savings Goal</Text>
             <Text style={styles.versionPill}>
-              {formatCents(savingsGoal.targetCents, household.currencyCode)}
+              {formatCents(savingsGoal.targetCents, household.currencyCode)} / yr
             </Text>
           </View>
           <Text style={styles.cardSub}>
-            Shown below the spending donut on Home. Auto mode tracks unspent
-            monthly budget automatically.
+            Synced across both devices. Auto mode tracks year-to-date recurring
+            income minus recurring expenses and logged spending.
           </Text>
 
           <View style={styles.goalField}>
@@ -684,17 +806,17 @@ export default function SettingsScreen() {
                 setGoalError(null);
                 setGoalSavedMsg(null);
               }}
-              placeholder="e.g. Emergency Fund, Holiday"
+              placeholder="e.g. Yearly Savings Goal, House Deposit"
               placeholderTextColor={COLORS.inkMuted}
               style={styles.goalTextInput}
               maxLength={60}
-              accessibilityLabel="Savings goal name"
+              accessibilityLabel="Yearly savings goal name"
             />
           </View>
 
           <View style={styles.goalField}>
             <Text style={styles.goalLabel}>
-              Monthly Target ({household.currencyCode})
+              Yearly Target ({household.currencyCode})
             </Text>
             <View style={styles.goalMoneyRow}>
               <Text style={styles.budgetPrefix}>$</Text>
@@ -705,12 +827,50 @@ export default function SettingsScreen() {
                   setGoalError(null);
                   setGoalSavedMsg(null);
                 }}
-                placeholder="1000"
+                placeholder="12000"
                 placeholderTextColor={COLORS.inkMuted}
                 keyboardType="decimal-pad"
                 style={styles.goalMoneyInput}
-                accessibilityLabel={`Monthly savings target in ${household.currencyCode}`}
+                accessibilityLabel={`Yearly savings target in ${household.currencyCode}`}
               />
+            </View>
+          </View>
+
+          <View style={styles.goalField}>
+            <Text style={styles.goalLabel}>Tracks</Text>
+            <View style={styles.goalScopeWrap} accessibilityRole="radiogroup">
+              {[
+                { key: "all", label: "All Household" },
+                { key: "together", label: "Together" },
+                ...members.map((m) => ({ key: m.id, label: m.displayName })),
+              ].map((opt) => {
+                const active = goalScopeInput === opt.key;
+                return (
+                  <Pressable
+                    key={opt.key}
+                    onPress={() => {
+                      setGoalScopeInput(opt.key);
+                      setGoalError(null);
+                      setGoalSavedMsg(null);
+                    }}
+                    style={[
+                      styles.goalScopeChip,
+                      active && styles.goalScopeChipActive,
+                    ]}
+                    accessibilityRole="radio"
+                    accessibilityState={{ checked: active }}
+                  >
+                    <Text
+                      style={[
+                        styles.goalScopeChipText,
+                        active && styles.goalScopeChipTextActive,
+                      ]}
+                    >
+                      {opt.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
             </View>
           </View>
 
@@ -735,7 +895,7 @@ export default function SettingsScreen() {
                   goalAutoTrack && styles.goalModeTextActive,
                 ]}
               >
-                Auto (unspent)
+                Auto (YTD net)
               </Text>
             </Pressable>
             <Pressable
@@ -763,10 +923,24 @@ export default function SettingsScreen() {
             </Pressable>
           </View>
 
-          {!goalAutoTrack ? (
+          {goalAutoTrack ? (
+            <Text style={styles.footnote}>
+              {formatYtdPeriodLabel(currentYear, currentMonthNum)} net preview:{" "}
+              <Text style={styles.codeInline}>
+                {ytdGoalPreview.ytdNetSavingsCents < 0 ? "−" : "+"}
+                {formatCents(
+                  Math.abs(ytdGoalPreview.ytdNetSavingsCents),
+                  household.currencyCode,
+                )}
+              </Text>
+              {!ytdGoalPreview.hasIncomeConfigured
+                ? " · Add monthly income above for accurate auto tracking."
+                : "."}
+            </Text>
+          ) : (
             <View style={styles.goalField}>
               <Text style={styles.goalLabel}>
-                Amount Saved ({household.currencyCode})
+                Amount Saved This Year ({household.currencyCode})
               </Text>
               <View style={styles.goalMoneyRow}>
                 <Text style={styles.budgetPrefix}>$</Text>
@@ -781,11 +955,11 @@ export default function SettingsScreen() {
                   placeholderTextColor={COLORS.inkMuted}
                   keyboardType="decimal-pad"
                   style={styles.goalMoneyInput}
-                  accessibilityLabel={`Amount saved in ${household.currencyCode}`}
+                  accessibilityLabel={`Amount saved this year in ${household.currencyCode}`}
                 />
               </View>
             </View>
-          ) : null}
+          )}
 
           {goalError ? (
             <View style={styles.warnBox} accessibilityRole="alert">
@@ -817,7 +991,7 @@ export default function SettingsScreen() {
               accessibilityRole="button"
             >
               <Text style={styles.actionBtnText}>
-                {savingGoal ? "Saving…" : "Save Savings Goal"}
+                {savingGoal ? "Saving…" : "Save Yearly Goal"}
               </Text>
             </Pressable>
           ) : null}
@@ -1501,6 +1675,32 @@ const styles = StyleSheet.create({
   },
   goalModeTextActive: {
     color: COLORS.ink,
+    fontWeight: "700",
+  },
+  goalScopeWrap: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
+  },
+  goalScopeChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: RADIUS.pill,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    backgroundColor: COLORS.surface,
+  },
+  goalScopeChipActive: {
+    borderColor: COLORS.ink,
+    backgroundColor: COLORS.ink,
+  },
+  goalScopeChipText: {
+    fontSize: 12.5,
+    fontWeight: "600",
+    color: COLORS.inkSecondary,
+  },
+  goalScopeChipTextActive: {
+    color: COLORS.white,
     fontWeight: "700",
   },
 });
