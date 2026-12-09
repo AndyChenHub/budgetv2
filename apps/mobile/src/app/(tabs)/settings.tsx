@@ -243,6 +243,7 @@ export default function SettingsScreen() {
     setSharedCategoryBudget,
     addCategory,
     renameCategory,
+    setCategoryStyle,
     deleteCategory,
     saveRecurringItem,
     deleteRecurringItem,
@@ -1233,8 +1234,10 @@ export default function SettingsScreen() {
             {activeSheet === "categories" && activeMember ? (
               <CategoryManagerCard
                 categories={household.categories}
+                categoryStyles={household.categoryStyles}
                 onAdd={addCategory}
                 onRename={renameCategory}
+                onSetStyle={setCategoryStyle}
                 onDelete={deleteCategory}
               />
             ) : null}

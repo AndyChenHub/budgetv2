@@ -16,6 +16,7 @@ import {
   normalizeMerchant,
   renameCategorySchema,
   setCategoryBudgetSchema,
+  setCategoryStyleSchema,
   setSharedCategoryBudgetSchema,
   setYearlySavingsGoalSchema,
   upsertRecurringItemSchema,
@@ -23,6 +24,8 @@ import {
   type ApproveInboxTxInput,
   type BudgetScope,
   type BudgetTransaction,
+  type CategoryIconKey,
+  type CategoryStyle,
   type CreateManualTxInput,
   type DeleteCategoryInput,
   type DeleteRecurringItemInput,
@@ -35,12 +38,14 @@ import {
   type RecurringItem,
   type RenameCategoryInput,
   type SetCategoryBudgetInput,
+  type SetCategoryStyleInput,
   type SetSharedCategoryBudgetInput,
   type SetYearlySavingsGoalInput,
   type TransactionSource,
   type UpsertRecurringItemInput,
 } from "@budget-app/shared";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { isValidCategoryIcon } from "./categories";
 import { generateUuid, getLocalTodayIso } from "./id";
 import {
   DEFAULT_YEARLY_SAVINGS_GOAL,
@@ -78,6 +83,7 @@ export interface BudgetRepository {
   setSharedCategoryBudget(input: SetSharedCategoryBudgetInput): Promise<Household>;
   addCategory(input: AddCategoryInput): Promise<Household>;
   renameCategory(input: RenameCategoryInput): Promise<Household>;
+  setCategoryStyle(input: SetCategoryStyleInput): Promise<Household>;
   deleteCategory(input: DeleteCategoryInput): Promise<Household>;
   setYearlySavingsGoal(input: SetYearlySavingsGoalInput): Promise<Household>;
   upsertRecurringItem(
@@ -125,6 +131,7 @@ function mapHouseholdRow(data: Record<string, unknown>): Household {
     name: String(data.name),
     currencyCode: String(data.currency_code),
     categories: rawCats.length > 0 ? rawCats : [...DEFAULT_CATEGORIES],
+    categoryStyles: normalizeCategoryStyles(data.category_styles),
     sharedCategoryBudgets: normalizeBudgets(data.shared_category_budgets),
     yearlySavingsGoal: normalizeYearlySavingsGoal(data.yearly_savings_goal),
     createdAt: String(data.created_at),
@@ -160,6 +167,60 @@ function normalizeBudgets(raw: unknown): Record<string, number> {
     }
   }
   return result;
+}
+
+const CATEGORY_HEX_RE = /^#[0-9A-Fa-f]{6}$/;
+
+function normalizeCategoryStyles(raw: unknown): Record<string, CategoryStyle> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const result: Record<string, CategoryStyle> = {};
+  for (const [key, val] of Object.entries(raw as Record<string, unknown>)) {
+    const upper = key.trim().toUpperCase();
+    if (!upper || !val || typeof val !== "object" || Array.isArray(val)) {
+      continue;
+    }
+    const rec = val as Record<string, unknown>;
+    const entry: CategoryStyle = {};
+    if (typeof rec.color === "string" && CATEGORY_HEX_RE.test(rec.color.trim())) {
+      entry.color = rec.color.trim().toUpperCase();
+    }
+    if (typeof rec.icon === "string") {
+      const trimmedIcon = rec.icon.trim();
+      if (isValidCategoryIcon(trimmedIcon)) {
+        entry.icon = trimmedIcon;
+      }
+    }
+    if (entry.color || entry.icon) {
+      result[upper] = entry;
+    }
+  }
+  return result;
+}
+
+function mergeCategoryStyleEntry(
+  existing: CategoryStyle | undefined,
+  color?: string | null,
+  icon?: CategoryIconKey | null,
+): CategoryStyle | null {
+  const next: CategoryStyle = existing ? { ...existing } : {};
+  if (typeof color === "string" && color.length > 0) {
+    next.color = color;
+  }
+  if (icon) {
+    next.icon = icon;
+  }
+  return next.color || next.icon ? next : null;
+}
+
+function cloneCategoryStyles(
+  styles?: Record<string, CategoryStyle>,
+): Record<string, CategoryStyle> {
+  if (!styles) return {};
+  const copy: Record<string, CategoryStyle> = {};
+  for (const [key, value] of Object.entries(styles)) {
+    copy[key] = { ...value };
+  }
+  return copy;
 }
 
 function mapMemberRow(m: Record<string, unknown>): Member {
@@ -241,7 +302,7 @@ export class SupabaseBudgetRepository implements BudgetRepository {
     const { data, error } = await this.client
       .from("households")
       .select(
-        "id, name, currency_code, categories, shared_category_budgets, yearly_savings_goal, created_at",
+        "id, name, currency_code, categories, category_styles, shared_category_budgets, yearly_savings_goal, created_at",
       )
       .eq("id", this.householdId)
       .maybeSingle();
@@ -427,6 +488,8 @@ export class SupabaseBudgetRepository implements BudgetRepository {
     const { data, error } = await this.client.rpc("add_household_category", {
       p_household_id: parsed.householdId,
       p_name: parsed.name,
+      p_color: parsed.color ?? null,
+      p_icon: parsed.icon ?? null,
     });
     if (error || !data) {
       throw new Error(error?.message ?? "Failed to add category");
@@ -440,9 +503,25 @@ export class SupabaseBudgetRepository implements BudgetRepository {
       p_household_id: parsed.householdId,
       p_old_name: parsed.oldName,
       p_new_name: parsed.newName,
+      p_color: parsed.color ?? null,
+      p_icon: parsed.icon ?? null,
     });
     if (error || !data) {
       throw new Error(error?.message ?? "Failed to rename category");
+    }
+    return mapHouseholdRow(data as Record<string, unknown>);
+  }
+
+  async setCategoryStyle(input: SetCategoryStyleInput): Promise<Household> {
+    const parsed = setCategoryStyleSchema.parse(input);
+    const { data, error } = await this.client.rpc("set_category_style", {
+      p_household_id: parsed.householdId,
+      p_category_type: parsed.categoryType,
+      p_color: parsed.color ?? null,
+      p_icon: parsed.icon ?? null,
+    });
+    if (error || !data) {
+      throw new Error(error?.message ?? "Failed to update category style");
     }
     return mapHouseholdRow(data as Record<string, unknown>);
   }
@@ -657,6 +736,7 @@ export class DemoBudgetRepository implements BudgetRepository {
     name: "Household Budget",
     currencyCode: "AUD",
     categories: [...DEFAULT_CATEGORIES],
+    categoryStyles: {},
     sharedCategoryBudgets: {
       GROCERIES: 50000,
       "DINING OUT": 25000,
@@ -1022,6 +1102,7 @@ export class DemoBudgetRepository implements BudgetRepository {
     return {
       ...this.household,
       categories: [...this.household.categories],
+      categoryStyles: cloneCategoryStyles(this.household.categoryStyles),
       sharedCategoryBudgets: { ...this.household.sharedCategoryBudgets },
       yearlySavingsGoal: { ...this.household.yearlySavingsGoal },
     };
@@ -1262,11 +1343,22 @@ export class DemoBudgetRepository implements BudgetRepository {
       (c) => c.trim().toUpperCase() !== PROTECTED_CATEGORY,
     );
     const hasFallback = withoutFallback.length !== this.household.categories.length;
+    const nextStyles = cloneCategoryStyles(this.household.categoryStyles);
+    delete nextStyles[parsed.name];
+    const mergedStyle = mergeCategoryStyleEntry(
+      undefined,
+      parsed.color,
+      parsed.icon,
+    );
+    if (mergedStyle) {
+      nextStyles[parsed.name] = mergedStyle;
+    }
     this.household = {
       ...this.household,
       categories: hasFallback
         ? [...withoutFallback, parsed.name, PROTECTED_CATEGORY]
         : [...this.household.categories, parsed.name],
+      categoryStyles: nextStyles,
     };
     return this.cloneHousehold();
   }
@@ -1282,7 +1374,23 @@ export class DemoBudgetRepository implements BudgetRepository {
       (c) => c.trim().toUpperCase() === parsed.oldName.trim().toUpperCase(),
     );
     if (!matched) throw new Error("Category not found");
-    if (matched.trim().toUpperCase() === parsed.newName) {
+    const matchedKey = matched.trim().toUpperCase();
+    const nextStyles = cloneCategoryStyles(this.household.categoryStyles);
+    const mergedStyle = mergeCategoryStyleEntry(
+      nextStyles[matched] ?? nextStyles[matchedKey],
+      parsed.color,
+      parsed.icon,
+    );
+    delete nextStyles[matched];
+    delete nextStyles[matchedKey];
+    if (mergedStyle) {
+      nextStyles[parsed.newName] = mergedStyle;
+    }
+    if (matchedKey === parsed.newName) {
+      this.household = {
+        ...this.household,
+        categoryStyles: nextStyles,
+      };
       return this.cloneHousehold();
     }
     if (
@@ -1305,6 +1413,7 @@ export class DemoBudgetRepository implements BudgetRepository {
       categories: this.household.categories.map((c) =>
         c === matched ? parsed.newName : c,
       ),
+      categoryStyles: nextStyles,
       sharedCategoryBudgets: renameBudgetMap(this.household.sharedCategoryBudgets),
     };
     this.members = this.members.map((m) => ({
@@ -1312,15 +1421,41 @@ export class DemoBudgetRepository implements BudgetRepository {
       categoryBudgets: renameBudgetMap(m.categoryBudgets),
     }));
     for (const [id, tx] of this.txs.entries()) {
-      if (tx.categoryType?.trim().toUpperCase() === matched.trim().toUpperCase()) {
+      if (tx.categoryType?.trim().toUpperCase() === matchedKey) {
         this.txs.set(id, { ...tx, categoryType: parsed.newName });
       }
     }
     this.recurringItems = this.recurringItems.map((r) =>
-      r.categoryType?.trim().toUpperCase() === matched.trim().toUpperCase()
+      r.categoryType?.trim().toUpperCase() === matchedKey
         ? { ...r, categoryType: parsed.newName }
         : r,
     );
+    return this.cloneHousehold();
+  }
+
+  async setCategoryStyle(input: SetCategoryStyleInput): Promise<Household> {
+    const parsed = setCategoryStyleSchema.parse(input);
+    const targetUpper = parsed.categoryType.trim().toUpperCase();
+    const matched = this.household.categories.find(
+      (c) => c.trim().toUpperCase() === targetUpper,
+    );
+    if (!matched) throw new Error("Category not found");
+    const matchedKey = matched.trim().toUpperCase();
+    const nextStyles = cloneCategoryStyles(this.household.categoryStyles);
+    const mergedStyle = mergeCategoryStyleEntry(
+      nextStyles[matched] ?? nextStyles[matchedKey],
+      parsed.color,
+      parsed.icon,
+    );
+    delete nextStyles[matched];
+    delete nextStyles[matchedKey];
+    if (mergedStyle) {
+      nextStyles[matchedKey] = mergedStyle;
+    }
+    this.household = {
+      ...this.household,
+      categoryStyles: nextStyles,
+    };
     return this.cloneHousehold();
   }
 
@@ -1345,9 +1480,13 @@ export class DemoBudgetRepository implements BudgetRepository {
     if (!nextCats.includes(PROTECTED_CATEGORY)) {
       nextCats.push(PROTECTED_CATEGORY);
     }
+    const nextStyles = cloneCategoryStyles(this.household.categoryStyles);
+    delete nextStyles[matched];
+    delete nextStyles[matched.trim().toUpperCase()];
     this.household = {
       ...this.household,
       categories: nextCats,
+      categoryStyles: nextStyles,
       sharedCategoryBudgets: stripBudgetMap(this.household.sharedCategoryBudgets),
     };
     this.members = this.members.map((m) => ({

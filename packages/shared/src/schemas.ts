@@ -57,6 +57,60 @@ export const DEFAULT_CATEGORIES = [
   "UNCATEGORISED",
 ] as const;
 
+export const CATEGORY_ICON_KEYS = [
+  "basket-outline",
+  "cart-outline",
+  "restaurant-outline",
+  "cafe-outline",
+  "fast-food-outline",
+  "wine-outline",
+  "bag-handle-outline",
+  "shirt-outline",
+  "gift-outline",
+  "pricetag-outline",
+  "home-outline",
+  "bed-outline",
+  "flash-outline",
+  "water-outline",
+  "wifi-outline",
+  "hammer-outline",
+  "leaf-outline",
+  "car-outline",
+  "train-outline",
+  "airplane-outline",
+  "bicycle-outline",
+  "film-outline",
+  "musical-notes-outline",
+  "game-controller-outline",
+  "book-outline",
+  "ticket-outline",
+  "sparkles-outline",
+  "fitness-outline",
+  "medkit-outline",
+  "heart-outline",
+  "paw-outline",
+  "happy-outline",
+  "school-outline",
+  "briefcase-outline",
+  "laptop-outline",
+  "phone-portrait-outline",
+  "card-outline",
+  "cash-outline",
+  "shield-checkmark-outline",
+  "receipt-outline",
+  "ellipsis-horizontal-circle-outline",
+] as const;
+
+export type CategoryIconKey = (typeof CATEGORY_ICON_KEYS)[number];
+
+export const categoryColorSchema = z
+  .string()
+  .trim()
+  .regex(/^#[0-9A-Fa-f]{6}$/, "Category colour must be a #RRGGBB hex value")
+  .transform((hex) => hex.toUpperCase());
+
+export const categoryIconSchema = z.enum(CATEGORY_ICON_KEYS);
+
 export const applePayIngestSchema = z.object({
   merchant: nonEmptyTrimmed("merchant", 200),
   amount: z.union([z.string().min(1).max(40), z.number().positive().finite()]),
@@ -178,6 +232,8 @@ export type SetSharedCategoryBudgetInput = z.infer<
 export const addCategorySchema = z.object({
   householdId: z.guid(),
   name: categoryNameSchema,
+  color: categoryColorSchema.nullable().optional(),
+  icon: categoryIconSchema.nullable().optional(),
 });
 
 export type AddCategoryInput = z.input<typeof addCategorySchema>;
@@ -186,9 +242,20 @@ export const renameCategorySchema = z.object({
   householdId: z.guid(),
   oldName: nonEmptyTrimmed("Current category", 80),
   newName: categoryNameSchema,
+  color: categoryColorSchema.nullable().optional(),
+  icon: categoryIconSchema.nullable().optional(),
 });
 
 export type RenameCategoryInput = z.input<typeof renameCategorySchema>;
+
+export const setCategoryStyleSchema = z.object({
+  householdId: z.guid(),
+  categoryType: nonEmptyTrimmed("Category", 80),
+  color: categoryColorSchema.nullable().optional(),
+  icon: categoryIconSchema.nullable().optional(),
+});
+
+export type SetCategoryStyleInput = z.input<typeof setCategoryStyleSchema>;
 
 export const deleteCategorySchema = z.object({
   householdId: z.guid(),

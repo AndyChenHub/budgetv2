@@ -206,6 +206,7 @@ function RootNavigator() {
           isDemo={mode === "demo"}
           pendingItems={pendingItems}
           categories={household.categories}
+          categoryStyles={household.categoryStyles}
           currencyCode={household.currencyCode}
           todayIso={getLocalTodayIso()}
           classifiedThisSession={triageSessionStats.count}

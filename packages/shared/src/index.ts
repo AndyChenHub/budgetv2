@@ -39,6 +39,7 @@ export {
 } from "./statementParser";
 
 export {
+  CATEGORY_ICON_KEYS,
   DEFAULT_CATEGORIES,
   MAX_AMOUNT_CENTS,
   MAX_BANK_STATEMENT_BATCH_SIZE,
@@ -50,6 +51,8 @@ export {
   approveInboxTxSchema,
   bankStatementItemSchema,
   budgetScopeSchema,
+  categoryColorSchema,
+  categoryIconSchema,
   createManualTxSchema,
   deleteCategorySchema,
   deleteRecurringItemSchema,
@@ -61,6 +64,7 @@ export {
   recurringItemKindSchema,
   renameCategorySchema,
   setCategoryBudgetSchema,
+  setCategoryStyleSchema,
   setSharedCategoryBudgetSchema,
   setYearlySavingsGoalSchema,
   upsertRecurringItemSchema,
@@ -68,6 +72,7 @@ export {
   type ApplePayIngestPayload,
   type ApproveInboxTxInput,
   type BankStatementItemInput,
+  type CategoryIconKey,
   type CreateManualTxInput,
   type DeleteCategoryInput,
   type DeleteRecurringItemInput,
@@ -78,6 +83,7 @@ export {
   type ParsedBankStatementItemInput,
   type RenameCategoryInput,
   type SetCategoryBudgetInput,
+  type SetCategoryStyleInput,
   type SetSharedCategoryBudgetInput,
   type SetYearlySavingsGoalInput,
   type UpsertRecurringItemInput,
@@ -87,6 +93,7 @@ export {
   OptimisticConcurrencyError,
   type BudgetScope,
   type BudgetTransaction,
+  type CategoryStyle,
   type Household,
   type Member,
   type RecurringItem,

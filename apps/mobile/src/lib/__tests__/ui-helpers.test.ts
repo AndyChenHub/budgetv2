@@ -1,8 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { BudgetTransaction, Member } from "@budget-app/shared";
 import {
+  CATEGORY_COLOR_SWATCHES,
+  CATEGORY_ICON_OPTIONS,
   formatCategoryLabel,
   getCategoryVisual,
+  getDefaultCategoryVisual,
+  isValidCategoryIcon,
+  resolveCategorySwatch,
+  setActiveCategoryStyles,
   suggestCategoryForMerchant,
 } from "../categories";
 import { buildDonutLayout } from "../donut";
@@ -90,6 +96,72 @@ describe("UI & analytics helpers", () => {
       expect(hex).toMatch(/^#[0-9A-F]{6}$/);
     }
     expect(new Set(darkHexes).size).toBe(canonical.length);
+  });
+
+  it("exposes curated swatches & icons and resolves custom category style overrides", () => {
+    expect(CATEGORY_COLOR_SWATCHES).toHaveLength(16);
+    expect(new Set(CATEGORY_COLOR_SWATCHES.map((s) => s.color)).size).toBe(16);
+    expect(new Set(CATEGORY_COLOR_SWATCHES.map((s) => s.id)).size).toBe(16);
+    expect(CATEGORY_ICON_OPTIONS).toHaveLength(41);
+    expect(new Set(CATEGORY_ICON_OPTIONS.map((i) => i.name)).size).toBe(41);
+    for (const opt of CATEGORY_ICON_OPTIONS) {
+      expect(isValidCategoryIcon(opt.name)).toBe(true);
+    }
+    expect(isValidCategoryIcon("nonexistent-icon-xyz")).toBe(false);
+
+    // Preset swatch resolves to exact tuned tokens (case-insensitive)
+    expect(resolveCategorySwatch("#0d6b4b")).toEqual({
+      color: "#0D6B4B",
+      darkColor: "#34D399",
+      bg: "#E7F7F1",
+    });
+    // Arbitrary bright and dark hexes derive clamped valid hex triples; malformed returns null
+    const pale = resolveCategorySwatch("#F9FAFB");
+    expect(pale?.color).toMatch(/^#[0-9A-F]{6}$/);
+    expect(pale?.color).not.toBe("#F9FAFB");
+    expect(pale?.bg).toMatch(/^#[0-9A-F]{6}$/);
+    const deep = resolveCategorySwatch("#050A14");
+    expect(deep?.darkColor).toMatch(/^#[0-9A-F]{6}$/);
+    expect(deep?.darkColor).not.toBe("#050A14");
+    expect(resolveCategorySwatch("not-a-hex")).toBeNull();
+
+    // Explicit overrides stay stateless and ignore invalid fields
+    const overridden = getCategoryVisual("PETS", {
+      pets: { color: "#6d28d9", icon: "paw-outline" },
+    });
+    expect(overridden.color).toBe("#6D28D9");
+    expect(overridden.bg).toBe("#F2ECFE");
+    expect(overridden.icon).toBe("paw-outline");
+    expect(getDefaultCategoryVisual("PETS").icon).toBe("pricetag-outline");
+    expect(
+      getCategoryVisual("GROCERIES", {
+        GROCERIES: {
+          color: "invalid",
+          icon: "bad-icon" as never,
+        },
+      }).icon,
+    ).toBe("basket-outline");
+
+    // Module-level active styles update defaults (including empty/UNCATEGORISED) and clear cleanly
+    try {
+      setActiveCategoryStyles({
+        groceries: { color: "#0C6962", icon: "cart-outline" },
+        UNCATEGORISED: { color: "#7C4A21", icon: "receipt-outline" },
+      });
+      expect(getCategoryVisual("GROCERIES")).toMatchObject({
+        color: "#0C6962",
+        icon: "cart-outline",
+      });
+      expect(getCategoryVisual("")).toMatchObject({
+        color: "#7C4A21",
+        icon: "receipt-outline",
+      });
+      // Explicit null override bypasses active styles
+      expect(getCategoryVisual("GROCERIES", null).icon).toBe("basket-outline");
+    } finally {
+      setActiveCategoryStyles(null);
+    }
+    expect(getCategoryVisual("GROCERIES").icon).toBe("basket-outline");
   });
 
   it("formats short month labels and compact currency values", () => {

@@ -3,6 +3,7 @@ import {
   DEFAULT_CATEGORIES,
   type BudgetScope,
   type BudgetTransaction,
+  type CategoryStyle,
   type Household,
   type Member,
   type ParsedStatementRow,
@@ -28,6 +29,7 @@ import {
   validateSignInCredentials,
   type AuthUserInfo,
 } from "../lib/auth";
+import { setActiveCategoryStyles } from "../lib/categories";
 import { generateUuid } from "../lib/id";
 import {
   clearWalletShortcutCredentials,
@@ -151,8 +153,16 @@ interface BudgetContextValue {
     categoryType: string,
     budgetCents: number,
   ) => Promise<void>;
-  addCategory: (name: string) => Promise<void>;
-  renameCategory: (oldName: string, newName: string) => Promise<void>;
+  addCategory: (name: string, style?: CategoryStyle) => Promise<void>;
+  renameCategory: (
+    oldName: string,
+    newName: string,
+    style?: CategoryStyle,
+  ) => Promise<void>;
+  setCategoryStyle: (
+    categoryType: string,
+    style: CategoryStyle,
+  ) => Promise<void>;
   deleteCategory: (name: string) => Promise<void>;
   saveRecurringItem: (values: SaveRecurringItemValues) => Promise<void>;
   deleteRecurringItem: (itemId: string) => Promise<void>;
@@ -196,6 +206,7 @@ const FALLBACK_HOUSEHOLD: Household = {
   name: "Household Budget",
   currencyCode: "AUD",
   categories: [...DEFAULT_CATEGORIES],
+  categoryStyles: {},
   sharedCategoryBudgets: {},
   yearlySavingsGoal: { ...DEFAULT_YEARLY_SAVINGS_GOAL },
   createdAt: new Date(0).toISOString(),
@@ -1040,21 +1051,24 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
   );
 
   const addCategory = useCallback(
-    async (name: string) => {
+    async (name: string, style?: CategoryStyle) => {
       if (!activeMember) {
         throw new Error("Sign in to manage household categories.");
       }
       const updated = await repo.addCategory({
         householdId: household.id,
         name,
+        ...(style?.color ? { color: style.color } : {}),
+        ...(style?.icon ? { icon: style.icon } : {}),
       });
+      setActiveCategoryStyles(updated.categoryStyles);
       setHousehold(updated);
     },
     [activeMember, household.id, repo],
   );
 
   const renameCategory = useCallback(
-    async (oldName: string, newName: string) => {
+    async (oldName: string, newName: string, style?: CategoryStyle) => {
       if (!activeMember) {
         throw new Error("Sign in to manage household categories.");
       }
@@ -1062,11 +1076,33 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
         householdId: household.id,
         oldName,
         newName,
+        ...(style?.color ? { color: style.color } : {}),
+        ...(style?.icon ? { icon: style.icon } : {}),
       });
+      setActiveCategoryStyles(updated.categoryStyles);
       setHousehold(updated);
-      await fetchLatestTransactions().catch(() => undefined);
+      if (oldName.trim().toUpperCase() !== newName.trim().toUpperCase()) {
+        await fetchLatestTransactions().catch(() => undefined);
+      }
     },
     [activeMember, household.id, repo, fetchLatestTransactions],
+  );
+
+  const setCategoryStyle = useCallback(
+    async (categoryType: string, style: CategoryStyle) => {
+      if (!activeMember) {
+        throw new Error("Sign in to manage household categories.");
+      }
+      const updated = await repo.setCategoryStyle({
+        householdId: household.id,
+        categoryType,
+        color: style.color ?? null,
+        icon: style.icon ?? null,
+      });
+      setActiveCategoryStyles(updated.categoryStyles);
+      setHousehold(updated);
+    },
+    [activeMember, household.id, repo],
   );
 
   const deleteCategory = useCallback(
@@ -1078,6 +1114,7 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
         householdId: household.id,
         name,
       });
+      setActiveCategoryStyles(updated.categoryStyles);
       setHousehold(updated);
       await fetchLatestTransactions().catch(() => undefined);
     },
@@ -1523,6 +1560,7 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
       setSharedCategoryBudget,
       addCategory,
       renameCategory,
+      setCategoryStyle,
       deleteCategory,
       saveRecurringItem,
       deleteRecurringItem,
@@ -1581,6 +1619,7 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
       setSharedCategoryBudget,
       addCategory,
       renameCategory,
+      setCategoryStyle,
       deleteCategory,
       saveRecurringItem,
       deleteRecurringItem,
@@ -1605,6 +1644,12 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
       simulateApplePayTap,
     ],
   );
+
+  // Sync module-level lookup synchronously before descendant renders (and settle on commit).
+  setActiveCategoryStyles(household.categoryStyles);
+  useEffect(() => {
+    setActiveCategoryStyles(household.categoryStyles);
+  }, [household.categoryStyles]);
 
   return (
     <BudgetContext.Provider value={value}>{children}</BudgetContext.Provider>

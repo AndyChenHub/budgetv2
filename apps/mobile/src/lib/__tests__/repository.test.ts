@@ -607,4 +607,163 @@ describe("SupabaseBudgetRepository contract & env detection", () => {
     const completed = await demo.completeMySetup(annieId);
     expect(completed.setupCompletedAt).toBeTruthy();
   });
+
+  it("persists, migrates, updates, and prunes categoryStyles in demo and supabase repos", async () => {
+    const { DemoBudgetRepository, SupabaseBudgetRepository } = await import(
+      "../repository"
+    );
+    const demo = new DemoBudgetRepository();
+    const hhId = "00000000-0000-4000-8000-000000000001";
+
+    const added = await demo.addCategory({
+      householdId: hhId,
+      name: "Pets",
+      color: "#0d6b4b",
+      icon: "paw-outline",
+    });
+    expect(added.categoryStyles?.PETS).toEqual({
+      color: "#0D6B4B",
+      icon: "paw-outline",
+    });
+    // Returned snapshot is cloned so caller mutations cannot corrupt repo state.
+    added.categoryStyles!.PETS!.color = "#000000";
+    expect((await demo.getHousehold()).categoryStyles?.PETS?.color).toBe("#0D6B4B");
+
+    const renamed = await demo.renameCategory({
+      householdId: hhId,
+      oldName: "PETS",
+      newName: "Fur Babies",
+      color: "#6d28d9",
+    });
+    expect(renamed.categoryStyles?.PETS).toBeUndefined();
+    expect(renamed.categoryStyles?.["FUR BABIES"]).toEqual({
+      color: "#6D28D9",
+      icon: "paw-outline",
+    });
+
+    const sameNameUpdated = await demo.renameCategory({
+      householdId: hhId,
+      oldName: "FUR BABIES",
+      newName: "fur babies",
+      icon: "heart-outline",
+    });
+    expect(sameNameUpdated.categoryStyles?.["FUR BABIES"]).toEqual({
+      color: "#6D28D9",
+      icon: "heart-outline",
+    });
+
+    const styledDefault = await demo.setCategoryStyle({
+      householdId: hhId,
+      categoryType: "UNCATEGORISED",
+      color: "#7c4a21",
+      icon: "receipt-outline",
+    });
+    expect(styledDefault.categoryStyles?.UNCATEGORISED).toEqual({
+      color: "#7C4A21",
+      icon: "receipt-outline",
+    });
+
+    await expect(
+      demo.setCategoryStyle({
+        householdId: hhId,
+        categoryType: "MISSING",
+        color: "#1B6E30",
+      }),
+    ).rejects.toThrow(/not found/i);
+    await expect(
+      demo.setCategoryStyle({
+        householdId: hhId,
+        categoryType: "GROCERIES",
+        color: "not-hex",
+      }),
+    ).rejects.toThrow();
+
+    const deleted = await demo.deleteCategory({
+      householdId: hhId,
+      name: "FUR BABIES",
+    });
+    expect(deleted.categoryStyles?.["FUR BABIES"]).toBeUndefined();
+
+    // Supabase repo passes style RPC arguments and normalizes mapped styles.
+    const rpcCalls: Array<{ fn: string; args: Record<string, unknown> }> = [];
+    const fakeHouseholdRow = {
+      id: hhId,
+      name: "Household",
+      currency_code: "AUD",
+      categories: ["GROCERIES", "PETS", "UNCATEGORISED"],
+      category_styles: {
+        pets: { color: "#0d6b4b", icon: "paw-outline" },
+        invalid: { color: "nope", icon: "missing-icon" },
+      },
+      shared_category_budgets: {},
+      yearly_savings_goal: {
+        name: "Goal",
+        targetCents: 100000,
+        savedOverrideCents: null,
+        scope: "all",
+      },
+      created_at: "2026-12-01T00:00:00Z",
+    };
+    const fakeClient = {
+      rpc: async (fn: string, args: Record<string, unknown>) => {
+        rpcCalls.push({ fn, args });
+        return { data: fakeHouseholdRow, error: null };
+      },
+    } as unknown as ConstructorParameters<typeof SupabaseBudgetRepository>[0];
+    const supa = new SupabaseBudgetRepository(fakeClient, hhId);
+
+    const supaAdded = await supa.addCategory({
+      householdId: hhId,
+      name: "Pets",
+      color: "#0d6b4b",
+      icon: "paw-outline",
+    });
+    expect(supaAdded.categoryStyles).toEqual({
+      PETS: { color: "#0D6B4B", icon: "paw-outline" },
+    });
+    await supa.renameCategory({
+      householdId: hhId,
+      oldName: "PETS",
+      newName: "ANIMALS",
+      color: "#6d28d9",
+      icon: "heart-outline",
+    });
+    await supa.setCategoryStyle({
+      householdId: hhId,
+      categoryType: "UNCATEGORISED",
+      color: "#7c4a21",
+      icon: "receipt-outline",
+    });
+
+    expect(rpcCalls).toEqual([
+      {
+        fn: "add_household_category",
+        args: {
+          p_household_id: hhId,
+          p_name: "PETS",
+          p_color: "#0D6B4B",
+          p_icon: "paw-outline",
+        },
+      },
+      {
+        fn: "rename_household_category",
+        args: {
+          p_household_id: hhId,
+          p_old_name: "PETS",
+          p_new_name: "ANIMALS",
+          p_color: "#6D28D9",
+          p_icon: "heart-outline",
+        },
+      },
+      {
+        fn: "set_category_style",
+        args: {
+          p_household_id: hhId,
+          p_category_type: "UNCATEGORISED",
+          p_color: "#7C4A21",
+          p_icon: "receipt-outline",
+        },
+      },
+    ]);
+  });
 });

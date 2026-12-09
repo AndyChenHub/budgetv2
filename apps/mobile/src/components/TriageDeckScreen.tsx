@@ -3,6 +3,7 @@ import {
   formatCents,
   type BudgetScope,
   type BudgetTransaction,
+  type CategoryStyle,
 } from "@budget-app/shared";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -35,6 +36,7 @@ interface TriageDeckScreenProps {
   /** Pending inbox transactions already sorted newest-first. */
   pendingItems: ReadonlyArray<BudgetTransaction>;
   categories: ReadonlyArray<string>;
+  categoryStyles?: Record<string, CategoryStyle>;
   currencyCode: string;
   todayIso: string;
   classifiedThisSession: number;
@@ -83,6 +85,7 @@ export function TriageDeckScreen({
   isDemo,
   pendingItems,
   categories,
+  categoryStyles,
   currencyCode,
   todayIso,
   classifiedThisSession,
@@ -123,15 +126,16 @@ export function TriageDeckScreen({
         : (categories[0] ?? "UNCATEGORISED"),
     [topCard, categories],
   );
-  const suggestedVis = getCategoryVisual(suggestedCategory);
+  const suggestedVis = getCategoryVisual(suggestedCategory, categoryStyles);
   const secondVis = useMemo(
     () =>
       secondCard
         ? getCategoryVisual(
             suggestCategoryForMerchant(secondCard.description, categories),
+            categoryStyles,
           )
         : null,
-    [secondCard, categories],
+    [secondCard, categories, categoryStyles],
   );
 
   const mountedRef = useRef(true);

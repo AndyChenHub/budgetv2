@@ -8,6 +8,7 @@ import {
   parseCurrencyToCents,
   type BudgetScope,
   type BudgetTransaction,
+  type CategoryStyle,
   type Household,
   type Member,
   type RecurringItem,
@@ -30,7 +31,13 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import type { SaveRecurringItemValues } from "../context/BudgetContext";
-import { getCategoryVisual } from "../lib/categories";
+import {
+  CATEGORY_COLOR_SWATCHES,
+  getCategoryVisual,
+  getDefaultCategoryVisual,
+  resolveCategorySwatch,
+  type CategoryIconName,
+} from "../lib/categories";
 import { getLocalTodayIso } from "../lib/id";
 import {
   DEFAULT_YEARLY_SAVINGS_GOAL,
@@ -45,6 +52,7 @@ import {
 } from "../lib/summary";
 import { canEditRecurringItem } from "../lib/transactions";
 import { COLORS, RADIUS, SHADOWS, SPACING, getCurrencySymbol } from "../theme";
+import { CategoryStylePicker } from "./CategoryManagerCard";
 import {
   AnimatedBar,
   SlidingSegmentedControl,
@@ -61,7 +69,7 @@ interface BudgetSetupWizardProps {
   isRerun?: boolean;
   /** Suppresses the subtle Apple Pay next-step hint when already verified live. */
   walletConnected?: boolean;
-  onAddCategory: (name: string) => Promise<void>;
+  onAddCategory: (name: string, style?: CategoryStyle) => Promise<void>;
   onDeleteCategory: (name: string) => Promise<void>;
   onSaveRecurringItem: (values: SaveRecurringItemValues) => Promise<void>;
   onDeleteRecurringItem: (itemId: string) => Promise<void>;
@@ -231,6 +239,9 @@ export function BudgetSetupWizard({
   // Step 2: Monthly Category Budgets + inline collapsible category manager
   const [categoriesExpanded, setCategoriesExpanded] = useState(false);
   const [catInput, setCatInput] = useState("");
+  const [catColor, setCatColor] = useState<string | null>(null);
+  const [catIcon, setCatIcon] = useState<CategoryIconName | null>(null);
+  const [catStylePickerOpen, setCatStylePickerOpen] = useState(false);
   const [budgetTab, setBudgetTab] = useState<BudgetScope>("personal");
   const [personalDrafts, setPersonalDrafts] = useState<Record<string, string>>(
     () =>
@@ -591,11 +602,21 @@ export function BudgetSetupWizard({
     setBusySafe(true);
     setError(null);
     setNotice(null);
+    const stylePayload: CategoryStyle | undefined =
+      catColor || catIcon
+        ? {
+            ...(catColor ? { color: catColor } : {}),
+            ...(catIcon ? { icon: catIcon } : {}),
+          }
+        : undefined;
     try {
-      await onAddCategory(clean);
+      await onAddCategory(clean, stylePayload);
       if (mountedRef.current) {
         setCatInput("");
-        setNotice(`Added ${getCategoryVisual(clean).label}.`);
+        setCatColor(null);
+        setCatIcon(null);
+        setCatStylePickerOpen(false);
+        setNotice(`Added ${getDefaultCategoryVisual(clean).label}.`);
       }
       void Haptics.selectionAsync().catch(() => undefined);
       return true;
@@ -1551,7 +1572,7 @@ export function BudgetSetupWizard({
 
               <View style={styles.group}>
                 {household.categories.map((cat, idx) => {
-                  const vis = getCategoryVisual(cat);
+                  const vis = getCategoryVisual(cat, household.categoryStyles);
                   const isLast = idx === household.categories.length - 1;
                   const rawVal = activeDrafts[cat] ?? "";
                   const saved =
@@ -1643,55 +1664,130 @@ export function BudgetSetupWizard({
                 {categoriesExpanded ? (
                   <>
                     <View style={styles.insetSeparator} />
-                    <View style={styles.catAddRow}>
-                      <TextInput
-                        value={catInput}
-                        onChangeText={(t) => {
-                          setCatInput(t);
-                          setError(null);
-                        }}
-                        placeholder={
-                          household.categories.length >= MAX_HOUSEHOLD_CATEGORIES
-                            ? `Limit of ${MAX_HOUSEHOLD_CATEGORIES} reached`
-                            : "Add category (e.g. Pets)"
-                        }
-                        placeholderTextColor={COLORS.inkMuted}
-                        maxLength={40}
-                        editable={
-                          !busy &&
-                          household.categories.length < MAX_HOUSEHOLD_CATEGORIES
-                        }
-                        onSubmitEditing={() => {
-                          if (catCanAdd) void handleAddCat();
-                        }}
-                        returnKeyType="done"
-                        style={styles.catAddInput}
-                        accessibilityLabel="New spending category name"
-                      />
-                      <Pressable
-                        onPress={() => void handleAddCat()}
-                        disabled={!catCanAdd}
-                        style={({ pressed }) => [
-                          styles.catAddAction,
-                          pressed && catCanAdd && styles.pressed,
-                        ]}
-                        accessibilityRole="button"
-                        accessibilityLabel="Add spending category"
-                      >
-                        <Text
-                          style={[
-                            styles.catAddActionText,
-                            !catCanAdd && styles.disabled,
-                          ]}
-                        >
-                          Add
-                        </Text>
-                      </Pressable>
-                    </View>
+                    {(() => {
+                      const defaultSwatch = CATEGORY_COLOR_SWATCHES[5]!;
+                      const autoVis = catInput.trim()
+                        ? getDefaultCategoryVisual(catInput)
+                        : {
+                            color: defaultSwatch.color,
+                            bg: defaultSwatch.bg,
+                            icon: "pricetag-outline" as CategoryIconName,
+                          };
+                      const previewColor = catColor ?? autoVis.color;
+                      const previewTone = resolveCategorySwatch(previewColor) ?? {
+                        color: autoVis.color,
+                        darkColor: defaultSwatch.darkColor,
+                        bg: autoVis.bg,
+                      };
+                      const previewIcon = catIcon ?? autoVis.icon;
+                      const atCatLimit =
+                        household.categories.length >= MAX_HOUSEHOLD_CATEGORIES;
+                      return (
+                        <>
+                          <View style={styles.catAddRow}>
+                            <Pressable
+                              onPress={() =>
+                                setCatStylePickerOpen((open) => !open)
+                              }
+                              disabled={busy || atCatLimit}
+                              hitSlop={4}
+                              style={({ pressed }) => [
+                                styles.catStyleTrigger,
+                                pressed && !busy && !atCatLimit && styles.pressed,
+                              ]}
+                              accessibilityRole="button"
+                              accessibilityState={{
+                                expanded: catStylePickerOpen,
+                                disabled: busy || atCatLimit,
+                              }}
+                              accessibilityLabel="Choose new category colour and icon"
+                            >
+                              <View
+                                style={[
+                                  styles.catBadgeCompact,
+                                  { backgroundColor: previewTone.bg },
+                                  catStylePickerOpen && {
+                                    borderWidth: 1.5,
+                                    borderColor: previewTone.color,
+                                  },
+                                ]}
+                              >
+                                <Ionicons
+                                  name={previewIcon}
+                                  size={15}
+                                  color={previewTone.color}
+                                />
+                              </View>
+                              <Ionicons
+                                name={
+                                  catStylePickerOpen
+                                    ? "chevron-up"
+                                    : "chevron-down"
+                                }
+                                size={12}
+                                color={COLORS.inkSubtle}
+                              />
+                            </Pressable>
+                            <TextInput
+                              value={catInput}
+                              onChangeText={(t) => {
+                                setCatInput(t);
+                                setError(null);
+                              }}
+                              placeholder={
+                                atCatLimit
+                                  ? `Limit of ${MAX_HOUSEHOLD_CATEGORIES} reached`
+                                  : "Add category (e.g. Pets)"
+                              }
+                              placeholderTextColor={COLORS.inkMuted}
+                              maxLength={40}
+                              editable={!busy && !atCatLimit}
+                              onSubmitEditing={() => {
+                                if (catCanAdd) void handleAddCat();
+                              }}
+                              returnKeyType="done"
+                              style={styles.catAddInput}
+                              accessibilityLabel="New spending category name"
+                            />
+                            <Pressable
+                              onPress={() => void handleAddCat()}
+                              disabled={!catCanAdd}
+                              style={({ pressed }) => [
+                                styles.catAddAction,
+                                pressed && catCanAdd && styles.pressed,
+                              ]}
+                              accessibilityRole="button"
+                              accessibilityLabel="Add spending category"
+                            >
+                              <Text
+                                style={[
+                                  styles.catAddActionText,
+                                  !catCanAdd && styles.disabled,
+                                ]}
+                              >
+                                Add
+                              </Text>
+                            </Pressable>
+                          </View>
+                          {catStylePickerOpen && !atCatLimit ? (
+                            <CategoryStylePicker
+                              selectedColor={previewTone.color}
+                              selectedIcon={previewIcon}
+                              onSelectColor={setCatColor}
+                              onSelectIcon={setCatIcon}
+                              disabled={busy}
+                            />
+                          ) : null}
+                        </>
+                      );
+                    })()}
                     <View style={styles.insetSeparator} />
                     <View style={styles.catChipBox}>
                       {household.categories.map((cat) => {
-                        const vis = getCategoryVisual(cat);
+                        const vis = getCategoryVisual(
+                          cat,
+                          household.categoryStyles,
+                        );
                         const isProtected =
                           cat.trim().toUpperCase() === PROTECTED_CATEGORY;
                         return (
@@ -2311,9 +2407,26 @@ const styles = StyleSheet.create({
   catAddRow: {
     flexDirection: "row",
     alignItems: "center",
-    paddingLeft: SPACING.lg,
+    paddingLeft: SPACING.md,
     paddingRight: SPACING.xs,
     minHeight: 50,
+  },
+  catStyleTrigger: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    minHeight: 44,
+    paddingLeft: 4,
+    paddingRight: SPACING.sm,
+    flexShrink: 0,
+  },
+  catBadgeCompact: {
+    width: 28,
+    height: 28,
+    borderRadius: 8,
+    alignItems: "center",
+    justifyContent: "center",
+    flexShrink: 0,
   },
   catAddInput: {
     flex: 1,

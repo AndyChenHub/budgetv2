@@ -1,3 +1,5 @@
+import type { CategoryIconKey } from "./schemas";
+
 export type TransactionSource =
   | "apple_pay_shortcut"
   | "manual"
@@ -30,11 +32,20 @@ export interface RecurringItem {
   updatedAt: string;
 }
 
+export interface CategoryStyle {
+  /** Uppercase #RRGGBB accent hex chosen for light-surface badges and charts. */
+  color?: string;
+  /** Validated Ionicons outline icon name from CATEGORY_ICON_KEYS. */
+  icon?: CategoryIconKey;
+}
+
 export interface Household {
   id: string;
   name: string;
   currencyCode: string;
   categories: string[];
+  /** Optional household-synced colour and icon overrides keyed by uppercase category name. */
+  categoryStyles?: Record<string, CategoryStyle>;
   /** Monthly category budget caps (integer cents) for the shared Together bucket. */
   sharedCategoryBudgets: Record<string, number>;
   /** Synced customizable yearly savings goal (integer cents). */

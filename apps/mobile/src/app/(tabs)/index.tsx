@@ -358,7 +358,7 @@ export default function FinanceDashboardScreen() {
         .filter((r) => r.totalCents > 0)
         .sort((a, b) => b.totalCents - a.totalCents)
         .map((row) => {
-          const vis = getCategoryVisual(row.category);
+          const vis = getCategoryVisual(row.category, household.categoryStyles);
           return {
             key: row.category,
             label: vis.label,
@@ -369,7 +369,7 @@ export default function FinanceDashboardScreen() {
             darkColor: vis.darkColor,
           };
         }),
-    [summary.byCategory],
+    [summary.byCategory, household.categoryStyles],
   );
 
   const topLegend = donutSlices.slice(0, 4);
