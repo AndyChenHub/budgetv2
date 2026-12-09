@@ -1,8 +1,21 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { BudgetTransaction, Member, RecurringItem } from "@budget-app/shared";
+
+vi.mock("react-native", () => ({
+  Platform: {
+    OS: "ios",
+    select: <T,>(spec: Record<string, T>) => spec.ios ?? spec.default,
+  },
+}));
+
+import { COLORS, getCurrencySymbol, getTabBarMetrics, pageMaxWidth } from "../../theme";
+import { getCategoryVisual } from "../categories";
 import {
   ANDREW_ACCENT,
   ANNIE_ACCENT,
+  EXTRA_MEMBER_ACCENTS,
+  FALLBACK_MEMBER_ACCENT,
+  TOGETHER_ACCENT,
   computeCategoryDetailBreakdown,
   computeMonthlyCashflow,
   computeMonthlySummary,
@@ -15,6 +28,20 @@ import {
   matchesBudgetViewScope,
 } from "../summary";
 import { getCurrentMonthKey } from "../id";
+
+function wcagContrast(fgHex: string, bgHex: string): number {
+  const lum = (hex: string) => {
+    const clean = hex.replace("#", "");
+    const channels = [0, 2, 4].map((offset) => {
+      const s = Number.parseInt(clean.slice(offset, offset + 2), 16) / 255;
+      return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * channels[0]! + 0.7152 * channels[1]! + 0.0722 * channels[2]!;
+  };
+  const l1 = lum(fgHex);
+  const l2 = lum(bgHex);
+  return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+}
 
 const MEMBERS: Member[] = [
   {
@@ -214,13 +241,27 @@ describe("summary helpers", () => {
   it("maps Annie to blue, Andrew to green, and exposes per-member slices on categories and trend", () => {
     expect(getMemberSummaryColors(MEMBERS[0]!).color).toBe(ANNIE_ACCENT.color);
     expect(getMemberSummaryColors(MEMBERS[1]!).color).toBe(ANDREW_ACCENT.color);
+    const guestPalette = getMemberSummaryColors({
+      displayName: "Guest",
+      memberCode: "GS",
+      avatarColor: "#8B5CF6",
+    });
+    expect(guestPalette.color).toMatch(/^#[0-9A-F]{6}$/);
+    expect(wcagContrast(guestPalette.color, "#FFFFFF")).toBeGreaterThanOrEqual(4.5);
+    expect(wcagContrast(guestPalette.color, "#EEEEF0")).toBeGreaterThanOrEqual(4.5);
+    expect(wcagContrast(guestPalette.color, guestPalette.softBg)).toBeGreaterThanOrEqual(4.5);
+    expect(wcagContrast(guestPalette.vivid, COLORS.obsidian)).toBeGreaterThanOrEqual(4.5);
+    expect(wcagContrast(guestPalette.muted, "#FFFFFF")).toBeGreaterThanOrEqual(3.0);
+
+    // Additional members without avatarColor receive deterministic distinct accents instead of one flat slate.
+    const sam = getMemberSummaryColors({ displayName: "Sam", memberCode: "SM", avatarColor: "" });
+    const priya = getMemberSummaryColors({ displayName: "Priya", memberCode: "PR", avatarColor: "" });
+    expect(EXTRA_MEMBER_ACCENTS).toContainEqual(sam);
+    expect(EXTRA_MEMBER_ACCENTS).toContainEqual(priya);
+    expect(sam.color).not.toBe(priya.color);
     expect(
-      getMemberSummaryColors({
-        displayName: "Guest",
-        memberCode: "GS",
-        avatarColor: "#8B5CF6",
-      }).color,
-    ).toBe("#8B5CF6");
+      getMemberSummaryColors({ displayName: "", memberCode: "", avatarColor: "" }),
+    ).toEqual(FALLBACK_MEMBER_ACCENT);
 
     const txs = [
       tx({ id: "1", memberId: "m1", txDate: "2026-12-03", categoryType: "GROCERIES", amountCents: 6000 }),
@@ -523,5 +564,56 @@ describe("summary helpers", () => {
       scopeKey: "all",
     });
     expect(trend.at(-1)!.totalCents).toBe(10000);
+  });
+
+  it("divides category spend percent by positive net category spend when refunds offset spend (UC8)", () => {
+    const txs = [
+      tx({ id: "g1", memberId: "m1", categoryType: "GROCERIES", amountCents: 10000 }),
+      tx({ id: "s1", memberId: "m1", categoryType: "SHOPPING", amountCents: -5000 }),
+    ];
+    const summary = computeMonthlySummary(txs, MEMBERS, "2026-12", {
+      categories: ["GROCERIES", "SHOPPING"],
+    });
+    expect(summary.totalCents).toBe(5000);
+    expect(summary.refundTotalCents).toBe(-5000);
+    expect(summary.byCategory.find((c) => c.category === "GROCERIES")?.percent).toBe(100);
+    expect(summary.byCategory.find((c) => c.category === "SHOPPING")?.percent).toBe(0);
+
+    const detail = computeCategoryDetailBreakdown(txs, MEMBERS, "2026-12", "GROCERIES");
+    expect(detail.shareOfMonthPercent).toBe(100);
+  });
+
+  it("keeps TOGETHER_ACCENT distinct from AUTO indigo and passes WCAG 2.1 contrast tokens", () => {
+    const autoVisual = getCategoryVisual("AUTO");
+    expect(TOGETHER_ACCENT.color).toBe("#2C3545");
+    expect(TOGETHER_ACCENT.color).not.toBe(autoVisual.color);
+    expect(TOGETHER_ACCENT.vivid).not.toBe(autoVisual.darkColor);
+
+    for (const palette of [
+      TOGETHER_ACCENT,
+      ANNIE_ACCENT,
+      ANDREW_ACCENT,
+      FALLBACK_MEMBER_ACCENT,
+      ...EXTRA_MEMBER_ACCENTS,
+    ]) {
+      expect(wcagContrast(palette.color, COLORS.white)).toBeGreaterThanOrEqual(4.5);
+      expect(wcagContrast(palette.color, palette.softBg)).toBeGreaterThanOrEqual(4.5);
+      expect(wcagContrast(palette.vivid, COLORS.obsidian)).toBeGreaterThanOrEqual(4.5);
+      expect(wcagContrast(palette.darkText, COLORS.obsidian)).toBeGreaterThanOrEqual(4.5);
+      expect(wcagContrast(palette.muted, COLORS.white)).toBeGreaterThanOrEqual(3.0);
+    }
+    expect(wcagContrast(FALLBACK_MEMBER_ACCENT.color, COLORS.surfaceSubtle)).toBeGreaterThanOrEqual(6.5);
+    expect(wcagContrast(COLORS.primaryBusy, COLORS.white)).toBeGreaterThanOrEqual(7.0);
+    expect(wcagContrast(COLORS.successBusy, COLORS.white)).toBeGreaterThanOrEqual(7.0);
+    expect(wcagContrast(COLORS.successMark, COLORS.white)).toBeGreaterThanOrEqual(4.4);
+    expect(wcagContrast(COLORS.chartBarMuted, COLORS.white)).toBeGreaterThanOrEqual(3.0);
+    expect(wcagContrast(COLORS.chartBarOverMuted, COLORS.white)).toBeGreaterThanOrEqual(3.4);
+
+    expect(pageMaxWidth).toBe(600);
+    expect(getTabBarMetrics(34, "ios")).toMatchObject({ paddingBottom: 34, height: 84 });
+    expect(getTabBarMetrics(0, "ios")).toMatchObject({ paddingBottom: 8, height: 58 });
+    expect(getTabBarMetrics(0, "android").height).toBeGreaterThanOrEqual(60);
+    expect(getCurrencySymbol("AUD", "en-AU")).toBe("$");
+    expect(getCurrencySymbol("AUD", "en-AU")).toBe("$");
   });
 });

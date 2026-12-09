@@ -1,6 +1,7 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import {
   DEFAULT_CATEGORIES,
+  PROTECTED_CATEGORY,
   type BudgetScope,
   type BudgetTransaction,
   type CategoryStyle,
@@ -36,11 +37,14 @@ import {
   saveWalletShortcutCredentials,
 } from "../lib/walletShortcutNative";
 import {
+  MAX_TRANSIENT_QUEUE_ATTEMPTS,
   OfflineMutationQueue,
   applyQueuedMutationsOverlay,
-  computeRetryBackoffMs,
+  computeRetryDelayMs,
   isTransientSyncError,
+  isUnauthorizedSyncError,
   mergeServerTransaction,
+  mergeServerTransactionsBatch,
   validateMutationCommand,
   type ConflictReport,
   type MutationCommand,
@@ -81,6 +85,17 @@ import {
 
 const ACTIVE_MEMBER_STORAGE_KEY = "budget_app_active_member_id_v1";
 const DEMO_QUEUE_STORAGE_KEY = "budget_app_offline_queue_v1";
+const SESSION_FRESH_WINDOW_MS = 5_000;
+const STORAGE_WARNING_MESSAGE =
+  "Couldn't save pending change to device storage — keep the app open until syncing finishes.";
+
+function formatBatchNotice(
+  items: ReadonlyArray<{ message: string }>,
+  fallback: string,
+): string {
+  const first = items[0]?.message || fallback;
+  return items.length > 1 ? `${first} (+${items.length - 1} more)` : first;
+}
 
 export type AuthStatus = "demo" | "loading" | "signed_out" | "signed_in";
 export type MemberLinkStatus = "loading" | "linked" | "unlinked";
@@ -116,6 +131,11 @@ interface BudgetContextValue {
   error: string | null;
   conflictNotice: string | null;
   clearConflictNotice: () => void;
+  rejectedNotice: string | null;
+  clearRejectedNotice: () => void;
+  storageWarning: string | null;
+  clearStorageWarning: () => void;
+  categoryStyles: Record<string, CategoryStyle>;
   household: Household;
   members: Member[];
   activeMember: Member | null;
@@ -194,7 +214,11 @@ interface BudgetContextValue {
    * lowercase SHA-256 hash via `rotate_my_ingest_token`. Caller holds raw token
    * strictly in ephemeral modal memory and clears it on close.
    */
-  rotateMyIngestToken: () => Promise<{ token: string; rotatedAt: string }>;
+  rotateMyIngestToken: () => Promise<{
+    token: string;
+    rotatedAt: string;
+    keychainSaved: boolean;
+  }>;
   sendWalletTestTap: (token?: string) => Promise<
     | { ok: true; deduplicated: boolean; isDemo: boolean }
     | { ok: false; error: string }
@@ -261,6 +285,9 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [conflictNotice, setConflictNotice] = useState<string | null>(null);
+  const [rejectedNotice, setRejectedNotice] = useState<string | null>(null);
+  const [storageWarning, setStorageWarning] = useState<string | null>(null);
+  const pauseNoticeActiveRef = useRef(false);
   const [household, setHousehold] = useState<Household>(FALLBACK_HOUSEHOLD);
   const [members, setMembers] = useState<Member[]>([]);
   const [demoMemberId, setDemoMemberId] = useState<string | null>(null);
@@ -288,6 +315,7 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
   const sessionEpochRef = useRef(0);
   const walletEpochRef = useRef(0);
   const prevAuthUidRef = useRef<string | null>(null);
+  const lastSessionVerifiedAtRef = useRef<number>(0);
   const drainPromiseRef = useRef<Promise<void> | null>(null);
   const syncingQueueRef = useRef(false);
   const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -333,39 +361,61 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
     if (!supabase) return;
     let active = true;
 
-    const applySession = (user: { id: string; email?: string | null } | null) => {
+    const resetSessionState = (opts?: { preserveError?: boolean }) => {
+      fetchSeqRef.current += 1;
+      sessionEpochRef.current += 1;
+      walletEpochRef.current += 1;
+      lastSessionVerifiedAtRef.current = 0;
+      setRefreshing(false);
+      setHousehold(FALLBACK_HOUSEHOLD);
+      setMembers([]);
+      setServerTransactions([]);
+      setRecurringItems([]);
+      setQueuedMutations([]);
+      syncingQueueRef.current = false;
+      setSyncingQueue(false);
+      drainPromiseRef.current = null;
+      realtimeDirtyRef.current = false;
+      if (retryTimerRef.current) {
+        clearTimeout(retryTimerRef.current);
+        retryTimerRef.current = null;
+      }
+      setTriageGateDismissed(false);
+      setTriageSessionStats({ count: 0, totalCents: 0 });
+      walletPrefsRef.current = DEFAULT_WALLET_CONNECT_PREFS;
+      setWalletPrefs(DEFAULT_WALLET_CONNECT_PREFS);
+      setWalletPrefsLoaded(false);
+      setWalletModalOpen(false);
+      setSetupWizardOpen(false);
+      if (!opts?.preserveError) {
+        setError(null);
+      }
+      setConflictNotice(null);
+      pauseNoticeActiveRef.current = false;
+      setRejectedNotice(null);
+      setStorageWarning(null);
+    };
+
+    const applySession = (
+      user: { id: string; email?: string | null } | null,
+      expiresAt?: number,
+      opts?: { preserveError?: boolean },
+    ) => {
       if (!active) return;
       if (user) {
         const nextEmail = user.email ?? null;
-        if (prevAuthUidRef.current !== user.id) {
-          prevAuthUidRef.current = user.id;
-          fetchSeqRef.current += 1;
-          sessionEpochRef.current += 1;
-          walletEpochRef.current += 1;
-          setLoading(true);
-          setRefreshing(false);
-          setHousehold(FALLBACK_HOUSEHOLD);
-          setMembers([]);
-          setServerTransactions([]);
-          setRecurringItems([]);
-          setQueuedMutations([]);
-          syncingQueueRef.current = false;
-          setSyncingQueue(false);
-          drainPromiseRef.current = null;
-          realtimeDirtyRef.current = false;
-          if (retryTimerRef.current) {
-            clearTimeout(retryTimerRef.current);
-            retryTimerRef.current = null;
+        const previousUid = prevAuthUidRef.current;
+        if (previousUid !== user.id) {
+          if (previousUid !== null) {
+            void clearWalletShortcutCredentials().catch(() => undefined);
           }
-          setTriageGateDismissed(false);
-          setTriageSessionStats({ count: 0, totalCents: 0 });
-          walletPrefsRef.current = DEFAULT_WALLET_CONNECT_PREFS;
-          setWalletPrefs(DEFAULT_WALLET_CONNECT_PREFS);
-          setWalletPrefsLoaded(false);
-          setWalletModalOpen(false);
-          setSetupWizardOpen(false);
-          setError(null);
-          setConflictNotice(null);
+          prevAuthUidRef.current = user.id;
+          resetSessionState(opts);
+          setLoading(true);
+        }
+        const nowSec = Math.floor(Date.now() / 1000);
+        if (typeof expiresAt !== "number" || expiresAt - nowSec >= 60) {
+          lastSessionVerifiedAtRef.current = Date.now();
         }
         setAuthUser((prev) =>
           prev?.id === user.id && prev?.email === nextEmail
@@ -375,49 +425,28 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
         setAuthStatus("signed_in");
       } else {
         prevAuthUidRef.current = null;
-        fetchSeqRef.current += 1;
-        sessionEpochRef.current += 1;
-        walletEpochRef.current += 1;
+        resetSessionState(opts);
         setAuthUser(null);
         setAuthStatus("signed_out");
-        setHousehold(FALLBACK_HOUSEHOLD);
-        setMembers([]);
-        setServerTransactions([]);
-        setRecurringItems([]);
-        setQueuedMutations([]);
-        syncingQueueRef.current = false;
-        setSyncingQueue(false);
-        drainPromiseRef.current = null;
-        realtimeDirtyRef.current = false;
-        if (retryTimerRef.current) {
-          clearTimeout(retryTimerRef.current);
-          retryTimerRef.current = null;
-        }
-        setTriageGateDismissed(false);
-        setTriageSessionStats({ count: 0, totalCents: 0 });
-        walletPrefsRef.current = DEFAULT_WALLET_CONNECT_PREFS;
-        setWalletPrefs(DEFAULT_WALLET_CONNECT_PREFS);
-        setWalletPrefsLoaded(false);
-        setWalletModalOpen(false);
-        setSetupWizardOpen(false);
-        setError(null);
-        setConflictNotice(null);
         setLoading(false);
-        setRefreshing(false);
       }
     };
 
     void supabase.auth
       .getSession()
       .then(({ data }) => {
-        applySession(data.session?.user ?? null);
+        applySession(data.session?.user ?? null, data.session?.expires_at);
       })
       .catch(() => {
-        applySession(null);
+        if (!active) return;
+        setError(
+          "Couldn't restore your saved session. Please retry or sign in again.",
+        );
+        applySession(null, undefined, { preserveError: true });
       });
 
     const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
-      applySession(session?.user ?? null);
+      applySession(session?.user ?? null, session?.expires_at);
     });
 
     // Keep JWT auto-refresh running only while iOS/Android app is foregrounded.
@@ -548,37 +577,62 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
     [isDemo, authStatus, authUser?.id, repo, queue],
   );
 
+  const clearConflictNotice = useCallback(() => {
+    setConflictNotice(null);
+  }, []);
+
+  const clearRejectedNotice = useCallback(() => {
+    pauseNoticeActiveRef.current = false;
+    setRejectedNotice(null);
+  }, []);
+
+  const clearStorageWarning = useCallback(() => {
+    setStorageWarning(null);
+  }, []);
+
   const handleConflicts = useCallback((conflicts: ConflictReport[]) => {
     if (conflicts.length === 0) return;
     setConflictNotice(
-      conflicts[0]?.message ??
+      formatBatchNotice(
+        conflicts,
         "Another household member updated an item. Reloaded latest state.",
+      ),
     );
   }, []);
 
   const handleRejected = useCallback((rejected: RejectedMutationReport[]) => {
     if (rejected.length === 0) return;
-    setError(
-      rejected[0]?.message ??
+    pauseNoticeActiveRef.current = false;
+    setRejectedNotice(
+      formatBatchNotice(
+        rejected,
         "Could not save one of your queued changes. Reloaded latest state.",
+      ),
     );
   }, []);
 
-  const drainQueueRef = useRef<((includeDeferred: boolean) => Promise<void>) | null>(
-    null,
-  );
+  const drainQueueRef = useRef<
+    | ((includeDeferred: boolean, opts?: { skipSessionCheck?: boolean }) => Promise<void>)
+    | null
+  >(null);
 
   const scheduleDeferredRetry = useCallback((items: ReadonlyArray<QueuedMutation>) => {
     if (retryTimerRef.current) {
       clearTimeout(retryTimerRef.current);
       retryTimerRef.current = null;
     }
-    if (items.length === 0 || !mountedRef.current) return;
-    const maxAttempts = items.reduce(
-      (max, item) => Math.max(max, item.attempts),
-      1,
-    );
-    const delayMs = computeRetryBackoffMs(maxAttempts);
+    const head = items[0];
+    if (!head || !mountedRef.current) return;
+    if (head.attempts >= MAX_TRANSIENT_QUEUE_ATTEMPTS) {
+      pauseNoticeActiveRef.current = true;
+      setRejectedNotice(
+        items.length > 1
+          ? `${items.length} pending changes paused after repeated sync failures. Tap retry when you're back online.`
+          : "A pending change paused after repeated sync failures. Tap retry when you're back online.",
+      );
+      return;
+    }
+    const delayMs = computeRetryDelayMs(head.attempts);
     retryTimerRef.current = setTimeout(() => {
       retryTimerRef.current = null;
       void drainQueueRef.current?.(true);
@@ -586,7 +640,7 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const flushOfflineQueue = useCallback(
-    async (includeDeferred = true) => {
+    async (includeDeferred = true, opts?: { skipSessionCheck?: boolean }) => {
       if (!queue) return;
       if (!isDemo && authStatus !== "signed_in") return;
 
@@ -612,6 +666,10 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
         }
         let needsReconcile = false;
         let forceFirstPass = includeDeferred;
+        let skipNextSessionCheck = Boolean(opts?.skipSessionCheck);
+        let retriedAuthRefresh = false;
+        const batchConflicts: ConflictReport[] = [];
+        const batchRejected: RejectedMutationReport[] = [];
 
         try {
           while (mountedRef.current && epoch === sessionEpochRef.current) {
@@ -622,8 +680,13 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
             }
             forceFirstPass = false;
 
+            const sessionRecentlyVerified =
+              skipNextSessionCheck ||
+              Date.now() - lastSessionVerifiedAtRef.current < SESSION_FRESH_WINDOW_MS;
+            skipNextSessionCheck = false;
+
             // Refresh an expired/near-expired JWT before draining queued RPCs after app resume.
-            if (supabase) {
+            if (supabase && !sessionRecentlyVerified) {
               const { data: sessionData } = await supabase.auth
                 .getSession()
                 .catch(() => ({ data: { session: null } }));
@@ -633,15 +696,38 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
                 typeof exp === "number" &&
                 exp - Math.floor(Date.now() / 1000) < 60
               ) {
-                await supabase.auth.refreshSession().catch(() => undefined);
+                const refreshed = await supabase.auth
+                  .refreshSession()
+                  .catch(() => ({ data: { session: null }, error: null }));
+                if (refreshed.data.session) {
+                  lastSessionVerifiedAtRef.current = Date.now();
+                } else if (refreshed.error && isUnauthorizedSyncError(refreshed.error)) {
+                  if (mountedRef.current && epoch === sessionEpochRef.current) {
+                    pauseNoticeActiveRef.current = true;
+                    setRejectedNotice(
+                      "Session expired — please sign in again to sync pending changes.",
+                    );
+                  }
+                  break;
+                }
+              } else if (sessionData.session) {
+                lastSessionVerifiedAtRef.current = Date.now();
               }
               if (!mountedRef.current || epoch !== sessionEpochRef.current) {
                 return;
               }
             }
 
+            let lastTransientError: unknown = null;
             const summary = await queue.flush(
-              (item) => executeCommand(item.command),
+              async (item) => {
+                try {
+                  return await executeCommand(item.command);
+                } catch (err) {
+                  lastTransientError = err;
+                  throw err;
+                }
+              },
               {
                 isRetryableError: isTransientSyncError,
                 stopOnTransientError: true,
@@ -664,16 +750,18 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
                     return;
                   }
                   needsReconcile = true;
+                  batchConflicts.push(report);
                   setQueuedMutations(queue.getItems());
-                  handleConflicts([report]);
+                  handleConflicts(batchConflicts);
                 },
                 onItemRejected: (report) => {
                   if (!mountedRef.current || epoch !== sessionEpochRef.current) {
                     return;
                   }
                   needsReconcile = true;
+                  batchRejected.push(report);
                   setQueuedMutations(queue.getItems());
-                  handleRejected([report]);
+                  handleRejected(batchRejected);
                 },
                 onItemDeferred: () => {
                   if (!mountedRef.current || epoch !== sessionEpochRef.current) {
@@ -687,14 +775,46 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
             if (!mountedRef.current || epoch !== sessionEpochRef.current) {
               return;
             }
-            setQueuedMutations(queue.getItems());
+            const remaining = queue.getItems();
+            setQueuedMutations(remaining);
+
+            if (summary.deferred === 0 && remaining.length === 0) {
+              setStorageWarning(null);
+              if (pauseNoticeActiveRef.current && batchRejected.length === 0) {
+                pauseNoticeActiveRef.current = false;
+                setRejectedNotice(null);
+              }
+            }
 
             if (summary.deferred > 0) {
-              scheduleDeferredRetry(queue.getItems());
+              if (supabase && isUnauthorizedSyncError(lastTransientError)) {
+                lastSessionVerifiedAtRef.current = 0;
+                if (!retriedAuthRefresh) {
+                  retriedAuthRefresh = true;
+                  const refreshed = await supabase.auth
+                    .refreshSession()
+                    .catch((err: unknown) => ({ data: { session: null }, error: err }));
+                  if (!mountedRef.current || epoch !== sessionEpochRef.current) {
+                    return;
+                  }
+                  if (refreshed.data?.session && !refreshed.error) {
+                    lastSessionVerifiedAtRef.current = Date.now();
+                    skipNextSessionCheck = true;
+                    forceFirstPass = true;
+                    continue;
+                  }
+                }
+                pauseNoticeActiveRef.current = true;
+                setRejectedNotice(
+                  "Session expired — please sign in again to sync pending changes.",
+                );
+                break;
+              }
+              scheduleDeferredRetry(remaining);
               break;
             }
             // Keep looping seamlessly if the user sorted/edited more items while flushing.
-            if (!queue.getItems().some((i) => i.attempts === 0)) {
+            if (!remaining.some((i) => i.attempts === 0)) {
               break;
             }
           }
@@ -736,6 +856,7 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
     },
     [
       queue,
+      supabase,
       isDemo,
       authStatus,
       executeCommand,
@@ -767,7 +888,9 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
     }
     void loadAll(false).then(() => {
       if (queue && queue.getItems().length > 0) {
-        void drainQueueRef.current?.(true);
+        const skipSessionCheck =
+          Date.now() - lastSessionVerifiedAtRef.current < SESSION_FRESH_WINDOW_MS;
+        void drainQueueRef.current?.(true, { skipSessionCheck });
       }
     });
     const unsub = repo.subscribe(() => {
@@ -869,7 +992,11 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
       const persistPromise = queue.enqueue(validated);
       setError(null);
       setQueuedMutations(queue.getItems());
-      void persistPromise.catch(() => undefined);
+      void persistPromise.catch(() => {
+        if (mountedRef.current) {
+          setStorageWarning(STORAGE_WARNING_MESSAGE);
+        }
+      });
       if (queue.getItems().length > 0) {
         scheduleBackgroundDrain();
       }
@@ -1082,11 +1209,33 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
       });
       setActiveCategoryStyles(updated.categoryStyles);
       setHousehold(updated);
-      if (oldName.trim().toUpperCase() !== newName.trim().toUpperCase()) {
+      const fromUpper = oldName.trim().toUpperCase();
+      const toUpper = newName.trim().toUpperCase();
+      if (fromUpper !== toUpper) {
+        if (queue) {
+          const remapPromise = queue.remapQueuedCategory(fromUpper, toUpper);
+          setQueuedMutations(queue.getItems());
+          await remapPromise.catch(() => {
+            if (mountedRef.current) {
+              setStorageWarning(STORAGE_WARNING_MESSAGE);
+            }
+          });
+        }
+        setServerTransactions((prev) => {
+          let mutated = false;
+          const next = prev.map((tx) => {
+            if (tx.categoryType && tx.categoryType.trim().toUpperCase() === fromUpper) {
+              mutated = true;
+              return { ...tx, categoryType: toUpper };
+            }
+            return tx;
+          });
+          return mutated ? next : prev;
+        });
         await fetchLatestTransactions().catch(() => undefined);
       }
     },
-    [activeMember, household.id, repo, fetchLatestTransactions],
+    [activeMember, household.id, repo, queue, fetchLatestTransactions],
   );
 
   const reorderSeqRef = useRef(0);
@@ -1157,9 +1306,35 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
       });
       setActiveCategoryStyles(updated.categoryStyles);
       setHousehold(updated);
+      const fromUpper = name.trim().toUpperCase();
+      if (fromUpper !== PROTECTED_CATEGORY) {
+        if (queue) {
+          const remapPromise = queue.remapQueuedCategory(
+            fromUpper,
+            PROTECTED_CATEGORY,
+          );
+          setQueuedMutations(queue.getItems());
+          await remapPromise.catch(() => {
+            if (mountedRef.current) {
+              setStorageWarning(STORAGE_WARNING_MESSAGE);
+            }
+          });
+        }
+        setServerTransactions((prev) => {
+          let mutated = false;
+          const next = prev.map((tx) => {
+            if (tx.categoryType && tx.categoryType.trim().toUpperCase() === fromUpper) {
+              mutated = true;
+              return { ...tx, categoryType: PROTECTED_CATEGORY };
+            }
+            return tx;
+          });
+          return mutated ? next : prev;
+        });
+      }
       await fetchLatestTransactions().catch(() => undefined);
     },
-    [activeMember, household.id, repo, fetchLatestTransactions],
+    [activeMember, household.id, repo, queue, fetchLatestTransactions],
   );
 
   const saveRecurringItem = useCallback(
@@ -1390,19 +1565,25 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
     }
     const { token, tokenHash } = await generateIngestTokenPair();
     const res = await repo.rotateMyIngestToken(tokenHash);
+    let keychainSaved = false;
     if (!isDemo && ingestWebhookUrl.toLowerCase().startsWith("https://")) {
-      await saveWalletShortcutCredentials({
-        webhookUrl: ingestWebhookUrl,
-        token,
-        memberName: activeMember.displayName,
-      }).catch(() => undefined);
+      try {
+        const status = await saveWalletShortcutCredentials({
+          webhookUrl: ingestWebhookUrl,
+          token,
+          memberName: activeMember.displayName,
+        });
+        keychainSaved = status.configured;
+      } catch {
+        keychainSaved = false;
+      }
     }
     await persistWalletPrefs((prev) => ({
       ...prev,
       tokenRotatedAt: res.rotatedAt,
       updatedAt: res.rotatedAt,
     }));
-    return { token, rotatedAt: res.rotatedAt };
+    return { token, rotatedAt: res.rotatedAt, keychainSaved };
   }, [isDemo, authStatus, activeMember, repo, ingestWebhookUrl, persistWalletPrefs]);
 
   const simulateApplePayTap = useMemo(() => {
@@ -1419,12 +1600,6 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
     async (token?: string) => {
       if (isDemo && simulateApplePayTap) {
         await simulateApplePayTap();
-        const nowIso = new Date().toISOString();
-        await persistWalletPrefs((prev) => ({
-          ...prev,
-          status: "completed",
-          updatedAt: nowIso,
-        }));
         return { ok: true as const, deduplicated: false, isDemo: true };
       }
       const res = await sendApplePayTestTap({
@@ -1438,12 +1613,6 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
         return res;
       }
       await fetchLatestTransactions().catch(() => undefined);
-      const nowIso = new Date().toISOString();
-      await persistWalletPrefs((prev) => ({
-        ...prev,
-        status: "completed",
-        updatedAt: nowIso,
-      }));
       return {
         ok: true as const,
         deduplicated: res.deduplicated,
@@ -1456,7 +1625,6 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
       ingestWebhookUrl,
       activeMember?.memberCode,
       fetchLatestTransactions,
-      persistWalletPrefs,
     ],
   );
 
@@ -1543,13 +1711,9 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
       });
       if (mountedRef.current && sessionEpochRef.current === epoch && res.transactions.length > 0) {
         fetchSeqRef.current += 1;
-        setServerTransactions((prev) => {
-          let next = prev;
-          for (const tx of res.transactions) {
-            next = mergeServerTransaction(next, tx, "create_manual");
-          }
-          return next;
-        });
+        setServerTransactions((prev) =>
+          mergeServerTransactionsBatch(prev, res.transactions),
+        );
       }
       return {
         insertedCount: res.insertedCount,
@@ -1557,6 +1721,23 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
       };
     },
     [activeMember, household.id, repo],
+  );
+
+  const categoryStyles = useMemo<Record<string, CategoryStyle>>(
+    () => household?.categoryStyles ?? {},
+    [household?.categoryStyles],
+  );
+
+  const refresh = useCallback(async () => {
+    if (activeMember) {
+      await flushOfflineQueue(true);
+    }
+    await loadAll(true);
+  }, [activeMember, flushOfflineQueue, loadAll]);
+
+  const triggerFlushOfflineQueue = useCallback(
+    () => flushOfflineQueue(true),
+    [flushOfflineQueue],
   );
 
   const value = useMemo<BudgetContextValue>(
@@ -1572,7 +1753,12 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
       refreshing,
       error,
       conflictNotice,
-      clearConflictNotice: () => setConflictNotice(null),
+      clearConflictNotice,
+      rejectedNotice,
+      clearRejectedNotice,
+      storageWarning,
+      clearStorageWarning,
+      categoryStyles,
       household,
       members,
       activeMember,
@@ -1583,13 +1769,8 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
       myUnsortedCount,
       queuedMutations,
       syncingQueue,
-      refresh: async () => {
-        if (activeMember) {
-          await flushOfflineQueue(true);
-        }
-        await loadAll(true);
-      },
-      flushOfflineQueue: () => flushOfflineQueue(true),
+      refresh,
+      flushOfflineQueue: triggerFlushOfflineQueue,
       createManual,
       extractPdfStatement,
       importBankStatement,
@@ -1638,6 +1819,12 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
       refreshing,
       error,
       conflictNotice,
+      clearConflictNotice,
+      rejectedNotice,
+      clearRejectedNotice,
+      storageWarning,
+      clearStorageWarning,
+      categoryStyles,
       household,
       members,
       activeMember,
@@ -1648,8 +1835,8 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
       myUnsortedCount,
       queuedMutations,
       syncingQueue,
-      flushOfflineQueue,
-      loadAll,
+      refresh,
+      triggerFlushOfflineQueue,
       createManual,
       extractPdfStatement,
       importBankStatement,
@@ -1688,8 +1875,6 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
     ],
   );
 
-  // Sync module-level lookup synchronously before descendant renders (and settle on commit).
-  setActiveCategoryStyles(household.categoryStyles);
   useEffect(() => {
     setActiveCategoryStyles(household.categoryStyles);
   }, [household.categoryStyles]);

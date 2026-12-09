@@ -10,7 +10,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { AppState, type AppStateStatus } from "react-native";
+import { AppState, Platform, type AppStateStatus } from "react-native";
 import {
   checkForAppUpdate,
   type AppUpdateCheckResult,
@@ -29,6 +29,7 @@ import {
   OTA_PREFS_STORAGE_KEY,
   evaluateOtaManifest,
   fetchOtaManifest,
+  friendlyOtaError,
   parseOtaPrefs,
   sameCommitSha,
   shouldAutoDownloadManifest,
@@ -40,6 +41,8 @@ import {
   type OtaManifest,
   type OtaPrefs,
 } from "../lib/otaUpdate";
+
+export { friendlyOtaError };
 
 const INITIAL_AUTO_CHECK_DELAY_MS = 2400;
 const APP_BUNDLE_ID =
@@ -62,6 +65,7 @@ export interface OtaUpdateContextValue {
   runningOta: NativeOtaMetadata | null;
   bannerDismissed: boolean;
   error: string | null;
+  technicalError?: string | null;
   modalOpen: boolean;
   openModal: (autoCheck?: boolean) => void;
   closeModal: () => void;
@@ -90,9 +94,21 @@ export function OtaUpdateProvider({ children }: { children: ReactNode }) {
   const [ipaResult, setIpaResult] = useState<AppUpdateCheckResult | null>(null);
   const [checkingIpa, setCheckingIpa] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [technicalError, setTechnicalError] = useState<string | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
 
+  const setOtaError = useCallback((raw: string | null) => {
+    if (!raw) {
+      setError(null);
+      setTechnicalError(null);
+      return;
+    }
+    setError(friendlyOtaError(raw));
+    setTechnicalError(raw);
+  }, []);
+
   const prefsRef = useRef<OtaPrefs>(DEFAULT_OTA_PREFS);
+  const prefsWriteChainRef = useRef<Promise<void>>(Promise.resolve());
   const nativeStateRef = useRef<NativeOtaState>(nativeState);
   const checkingRef = useRef(false);
   const downloadingRef = useRef(false);
@@ -112,11 +128,15 @@ export function OtaUpdateProvider({ children }: { children: ReactNode }) {
     if (mountedRef.current) {
       setPrefs(next);
     }
-    try {
-      await AsyncStorage.setItem(OTA_PREFS_STORAGE_KEY, JSON.stringify(next));
-    } catch {
-      // Non-fatal: keep in-memory state responsive.
-    }
+    const write = prefsWriteChainRef.current.then(async () => {
+      try {
+        await AsyncStorage.setItem(OTA_PREFS_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // Non-fatal: keep in-memory state responsive.
+      }
+    });
+    prefsWriteChainRef.current = write;
+    await write;
     return next;
   }, []);
 
@@ -155,7 +175,7 @@ export function OtaUpdateProvider({ children }: { children: ReactNode }) {
       const st = nativeStateRef.current;
       if (!st.supported || st.isDebug) {
         if (!options.silent && mountedRef.current) {
-          setError(
+          setOtaError(
             st.isDebug
               ? "In-app OTA applies to Release .ipa builds (Debug uses Metro live reload)."
               : "Instant in-app OTA runs inside the installed iOS Release .ipa (v1.4.0+).",
@@ -167,7 +187,7 @@ export function OtaUpdateProvider({ children }: { children: ReactNode }) {
       downloadingRef.current = true;
       if (mountedRef.current) {
         setDownloading(true);
-        if (!options.silent) setError(null);
+        if (!options.silent) setOtaError(null);
         setProgress({
           percent: 2,
           bytesWritten: 0,
@@ -216,7 +236,7 @@ export function OtaUpdateProvider({ children }: { children: ReactNode }) {
         return true;
       } catch (err) {
         if (!options.silent && mountedRef.current) {
-          setError(
+          setOtaError(
             err instanceof Error
               ? err.message
               : "Failed to download and verify OTA bundle.",
@@ -229,7 +249,7 @@ export function OtaUpdateProvider({ children }: { children: ReactNode }) {
         if (mountedRef.current) setDownloading(false);
       }
     },
-    [persistPrefs, refreshNativeState],
+    [persistPrefs, refreshNativeState, setOtaError],
   );
 
   const checkNow = useCallback(
@@ -237,6 +257,10 @@ export function OtaUpdateProvider({ children }: { children: ReactNode }) {
       silent?: boolean;
       allowAutoDownload?: boolean;
     }): Promise<OtaCheckResult | null> => {
+      if (Platform.OS === "web") {
+        if (mountedRef.current) setOtaError(null);
+        return null;
+      }
       const silent = opts?.silent ?? false;
       const allowAutoDownload = opts?.allowAutoDownload ?? false;
       if (checkingRef.current) return null;
@@ -244,7 +268,7 @@ export function OtaUpdateProvider({ children }: { children: ReactNode }) {
       checkingRef.current = true;
       if (mountedRef.current) {
         setChecking(true);
-        if (!silent) setError(null);
+        if (!silent) setOtaError(null);
       }
 
       try {
@@ -257,11 +281,15 @@ export function OtaUpdateProvider({ children }: { children: ReactNode }) {
         if (!outcome.ok) {
           const result: OtaCheckResult = outcome.notPublished
             ? { status: "not_published", checkedAt }
-            : { status: "error", message: outcome.message, checkedAt };
+            : {
+                status: "error",
+                message: friendlyOtaError(outcome.message),
+                checkedAt,
+              };
           if (mountedRef.current) {
             setCheckResult(result);
             if (!silent && !outcome.notPublished) {
-              setError(outcome.message);
+              setOtaError(outcome.message);
             }
           }
           return result;
@@ -291,7 +319,7 @@ export function OtaUpdateProvider({ children }: { children: ReactNode }) {
         if (mountedRef.current) setChecking(false);
       }
     },
-    [checkIpaFallback, installManifest, persistPrefs, refreshNativeState],
+    [checkIpaFallback, installManifest, persistPrefs, refreshNativeState, setOtaError],
   );
 
   // Subscribe to live native URLSession download progress events.
@@ -310,10 +338,9 @@ export function OtaUpdateProvider({ children }: { children: ReactNode }) {
     let delayTimer: ReturnType<typeof setTimeout> | null = null;
 
     async function bootstrap() {
-      await markNativeBootHealthy();
       const [rawPrefs, st] = await Promise.all([
         AsyncStorage.getItem(OTA_PREFS_STORAGE_KEY).catch(() => null),
-        readNativeOtaState(),
+        markNativeBootHealthy().then(() => readNativeOtaState()),
       ]);
       if (!active) return;
 
@@ -323,6 +350,15 @@ export function OtaUpdateProvider({ children }: { children: ReactNode }) {
       nativeStateRef.current = st;
       setPrefs(loadedPrefs);
       setNativeState(st);
+
+      if (
+        Platform.OS === "web" ||
+        !st.supported ||
+        st.isDebug ||
+        !shouldRunAutoCheck(loadedPrefs)
+      ) {
+        return;
+      }
 
       delayTimer = setTimeout(() => {
         if (!active) return;
@@ -348,6 +384,9 @@ export function OtaUpdateProvider({ children }: { children: ReactNode }) {
       lastState = nextState;
       if (
         resumed &&
+        Platform.OS !== "web" &&
+        nativeStateRef.current.supported &&
+        !nativeStateRef.current.isDebug &&
         prefsLoadedRef.current &&
         shouldRunAutoCheck(prefsRef.current)
       ) {
@@ -441,18 +480,18 @@ export function OtaUpdateProvider({ children }: { children: ReactNode }) {
     } catch (err) {
       if (mountedRef.current) {
         setReloading(false);
-        setError(
+        setOtaError(
           err instanceof Error ? err.message : "Could not reload the app.",
         );
       }
     }
-  }, []);
+  }, [setOtaError]);
 
   const revertToBundled = useCallback(async () => {
     if (reverting) return;
     if (mountedRef.current) {
       setReverting(true);
-      setError(null);
+      setOtaError(null);
     }
     try {
       const currentSha = nativeStateRef.current.activeOta?.sha ?? null;
@@ -467,14 +506,14 @@ export function OtaUpdateProvider({ children }: { children: ReactNode }) {
     } catch (err) {
       if (mountedRef.current) {
         setReverting(false);
-        setError(
+        setOtaError(
           err instanceof Error
             ? err.message
             : "Could not clear cached OTA bundle.",
         );
       }
     }
-  }, [persistPrefs, refreshNativeState, reverting]);
+  }, [persistPrefs, refreshNativeState, reverting, setOtaError]);
 
   const runningOta = useMemo<NativeOtaMetadata | null>(() => {
     const active = nativeState.activeOta;
@@ -529,13 +568,13 @@ export function OtaUpdateProvider({ children }: { children: ReactNode }) {
 
   const openModal = useCallback(
     (autoCheck = true) => {
-      setError(null);
+      setOtaError(null);
       setModalOpen(true);
-      if (autoCheck) {
+      if (autoCheck && Platform.OS !== "web") {
         void checkNow({ silent: false, allowAutoDownload: false });
       }
     },
-    [checkNow],
+    [checkNow, setOtaError],
   );
 
   const closeModal = useCallback(() => {
@@ -558,6 +597,7 @@ export function OtaUpdateProvider({ children }: { children: ReactNode }) {
       runningOta,
       bannerDismissed,
       error,
+      technicalError,
       modalOpen,
       openModal,
       closeModal,
@@ -584,6 +624,7 @@ export function OtaUpdateProvider({ children }: { children: ReactNode }) {
       runningOta,
       bannerDismissed,
       error,
+      technicalError,
       modalOpen,
       openModal,
       closeModal,

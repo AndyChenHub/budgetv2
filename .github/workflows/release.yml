@@ -42,8 +42,10 @@ jobs:
     steps:
       - name: Ensure release runs from main
         if: github.ref != 'refs/heads/main'
+        env:
+          GITHUB_REF_RAW: ${{ github.ref }}
         run: |
-          echo "::error::Cut Versioned Release must be run from the main branch (got ${{ github.ref }})."
+          printf '::error::Cut Versioned Release must be run from the main branch (got %s).\n' "$GITHUB_REF_RAW"
           exit 1
 
       - name: Checkout repository
@@ -126,4 +128,5 @@ jobs:
     with:
       release_tag: ${{ needs.bump-and-tag.outputs.release_tag }}
       publish_release: true
+    # build-ios-ipa.yml consumes optional EXPO_PUBLIC_* secrets implicitly (no workflow_call.secrets declared yet).
     secrets: inherit

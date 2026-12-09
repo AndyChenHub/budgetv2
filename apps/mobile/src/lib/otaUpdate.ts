@@ -14,7 +14,90 @@ export const MAX_OTA_BUNDLE_BYTES = 45 * 1024 * 1024;
 const RUNTIME_KEY_PATTERN = /^rt-[0-9a-f]{12}$/i;
 const COMMIT_SHA_PATTERN = /^[0-9a-f]{7,40}$/i;
 const SHA256_HEX_PATTERN = /^[0-9a-f]{64}$/i;
+const UNSAFE_URL_PATH_PATTERN = /(?:%2e%2e|\.\.|%2e\.|\.%2e|%2f|%5c|\\)/i;
 const MANIFEST_TIMEOUT_MS = 10_000;
+
+/** Maps raw OTA network, HTTP, hash, or runtime messages to calm, plain-English copy. */
+export function friendlyOtaError(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return "Couldn't complete the update right now. Please try again later.";
+  }
+  const lower = trimmed.toLowerCase();
+  if (lower.includes("metro live reload") || lower.includes("debug")) {
+    return "In-app updates are only available in the installed release build of the app.";
+  }
+  if (
+    lower.includes("installed ios release") ||
+    lower.includes("installed budget app release")
+  ) {
+    return "In-app updates are only available in the installed iOS app.";
+  }
+  if (lower.includes("cors") || lower.includes("web preview")) {
+    return "Update checks aren't available in the web preview. Check from the iOS app instead.";
+  }
+  if (
+    lower.includes("timed out") ||
+    lower.includes("timeout") ||
+    lower.includes("abort")
+  ) {
+    return "The update check timed out. Check your connection and try again.";
+  }
+  if (
+    lower.includes("rate limit") ||
+    /\b(?:http\s*)?(?:403|429)\b/.test(lower)
+  ) {
+    return "Updates are temporarily busy. Please try again in a few minutes.";
+  }
+  if (
+    /\b(?:http\s*)?5\d{2}\b/.test(lower) ||
+    lower.includes("service unavailable")
+  ) {
+    return "The update server is temporarily unavailable. Please try again shortly.";
+  }
+  if (/\b(?:http\s*)?4\d{2}\b/.test(lower)) {
+    return "Couldn't check for updates right now. Please try again later.";
+  }
+  if (
+    lower.includes("sha-256") ||
+    lower.includes("sha256") ||
+    lower.includes("checksum") ||
+    lower.includes("hash") ||
+    lower.includes("signature") ||
+    lower.includes("integrity") ||
+    lower.includes("hermes") ||
+    lower.includes("magic")
+  ) {
+    return "The downloaded update couldn't be verified, so your current version was kept. Please try again.";
+  }
+  if (lower.includes("untrusted") || lower.includes("blocked")) {
+    return "This update link couldn't be verified and was skipped for your safety.";
+  }
+  if (
+    lower.includes("network") ||
+    lower.includes("failed to fetch") ||
+    lower.includes("load failed") ||
+    lower.includes("could not reach") ||
+    lower.includes("offline") ||
+    lower.includes("internet")
+  ) {
+    return "You appear to be offline or the update service couldn't be reached. Try again when connected.";
+  }
+  if (
+    lower.includes("manifest") ||
+    lower.includes("schema") ||
+    lower.includes("metadata")
+  ) {
+    return "The update details couldn't be read right now. Please try again later.";
+  }
+  if (lower.includes("reload")) {
+    return "The update is ready, but the app couldn't restart automatically. Close and reopen the app to apply it.";
+  }
+  if (lower.includes("clear") || lower.includes("revert")) {
+    return "Couldn't restore the bundled version right now. Please restart the app and try again.";
+  }
+  return "Couldn't complete the update right now. Please try again later.";
+}
 
 export type OtaBundleFormat = "hbc" | "js";
 
@@ -102,6 +185,7 @@ export const DEFAULT_OTA_PREFS: OtaPrefs = {
 
 export type OtaUpToDateReason =
   | "ota_current"
+  | "ota_newer"
   | "bundled_current"
   | "bundled_newer";
 
@@ -161,12 +245,30 @@ export function isAllowedOtaBundleUrl(
   expectedRepo = DEFAULT_GITHUB_REPO,
 ): boolean {
   try {
+    const trimmed = rawUrl.trim();
+    if (!trimmed) return false;
     const slug = normalizeGithubRepo(expectedRepo).toLowerCase();
-    const parsed = new URL(rawUrl.trim());
+    const parsed = new URL(trimmed);
     if (parsed.protocol !== "https:") return false;
     if (parsed.hostname.toLowerCase() !== "github.com") return false;
+    if (parsed.username || parsed.password) return false;
+    // Reject literal and percent-encoded traversal segments prior to URL normalization/prefix checks.
+    const afterScheme = trimmed.slice("https://".length);
+    const pathStart = afterScheme.indexOf("/");
+    if (pathStart === -1) return false;
+    const rawPath = afterScheme.slice(pathStart).split(/[?#]/, 1)[0] ?? "";
+    if (
+      UNSAFE_URL_PATH_PATTERN.test(rawPath) ||
+      UNSAFE_URL_PATH_PATTERN.test(parsed.pathname)
+    ) {
+      return false;
+    }
     const expectedPrefix = `/${slug}/releases/download/`;
-    return parsed.pathname.toLowerCase().startsWith(expectedPrefix);
+    const lowerPath = parsed.pathname.toLowerCase();
+    return (
+      lowerPath.startsWith(expectedPrefix) &&
+      lowerPath.length > expectedPrefix.length
+    );
   } catch {
     return false;
   }
@@ -312,13 +414,15 @@ export function evaluateOtaManifest(
   >,
 ): OtaEvaluationResult {
   const localRuntime = localState.runtimeKey.trim().toLowerCase();
-  if (localRuntime.length > 0 && manifest.runtimeKey !== localRuntime) {
+  if (localRuntime.length === 0 || manifest.runtimeKey !== localRuntime) {
     return {
       status: "native_update_required",
       manifest,
       localRuntimeKey: localRuntime,
       reason:
-        "This update changes native iOS code or packages. Install the newest .ipa once, then automatic in-app updates resume.",
+        localRuntime.length === 0
+          ? "This build is missing a native runtime key, so automatic in-app updates are disabled. Install the newest .ipa release instead."
+          : "This update changes native iOS code or packages. Install the newest .ipa once, then automatic in-app updates resume.",
     };
   }
 
@@ -356,6 +460,19 @@ export function evaluateOtaManifest(
         status: "ready_to_reload",
         manifest,
         stagedOta: active,
+      };
+    }
+
+    const activeSemver = parseVersionTag(active.version, 0);
+    if (
+      manifestSemver &&
+      activeSemver &&
+      compareAppVersions(manifestSemver, activeSemver) < 0
+    ) {
+      return {
+        status: "up_to_date",
+        manifest,
+        reason: "ota_newer",
       };
     }
   }

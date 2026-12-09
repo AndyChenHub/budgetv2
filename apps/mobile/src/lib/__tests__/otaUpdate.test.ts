@@ -9,6 +9,7 @@ import {
   fetchOtaManifest,
   formatOtaTimestamp,
   formatShortSha,
+  friendlyOtaError,
   getGithubRepoUrl,
   getOtaManifestUrl,
   isAllowedOtaBundleUrl,
@@ -118,6 +119,43 @@ describe("otaUpdate URL helpers & pinning", () => {
       ),
     ).toBe(false);
     expect(isAllowedOtaBundleUrl("not a url", REPO)).toBe(false);
+    // Reject literal and percent-encoded path traversal segments & credentials (SD16).
+    expect(
+      isAllowedOtaBundleUrl(
+        `https://github.com/${REPO}/releases/download/ota-latest/../../evil/bundle.hbc`,
+        REPO,
+      ),
+    ).toBe(false);
+    expect(
+      isAllowedOtaBundleUrl(
+        `https://github.com/${REPO}/releases/download/%2e%2e/bundle.hbc`,
+        REPO,
+      ),
+    ).toBe(false);
+    expect(
+      isAllowedOtaBundleUrl(
+        `https://github.com/${REPO}/releases/download/ota-latest%2fbundle.hbc`,
+        REPO,
+      ),
+    ).toBe(false);
+    expect(
+      isAllowedOtaBundleUrl(
+        `https://github.com/${REPO}/releases/download/ota-latest%5cbundle.hbc`,
+        REPO,
+      ),
+    ).toBe(false);
+    expect(
+      isAllowedOtaBundleUrl(
+        `https://user:pass@github.com/${REPO}/releases/download/ota-latest/bundle.hbc`,
+        REPO,
+      ),
+    ).toBe(false);
+    expect(
+      isAllowedOtaBundleUrl(
+        `https://github.com/${REPO}/releases/download/`,
+        REPO,
+      ),
+    ).toBe(false);
   });
 
   it("appends deterministic sha cache-buster query param", () => {
@@ -205,6 +243,49 @@ describe("evaluateOtaManifest & auto-download guardrails", () => {
       rollback: null,
     });
     expect(ev.status).toBe("native_update_required");
+  });
+
+  it("fails closed when local runtimeKey is empty and blocks downgrades below active OTA version (SD16)", () => {
+    const emptyRuntimeEv = evaluateOtaManifest(makeManifest(), {
+      bundledVersion: "1.4.0",
+      bundledCommitSha: OLD_SHA,
+      runtimeKey: "   ",
+      bootedBundleSha: "",
+      activeOta: null,
+      rollback: null,
+    });
+    expect(emptyRuntimeEv.status).toBe("native_update_required");
+
+    const activeNewer = makeNativeMeta({
+      version: "1.5.0",
+      sha: OLD_SHA,
+      bundleSha256: OTHER_HASH,
+    });
+    const downgradeEv = evaluateOtaManifest(
+      makeManifest({ version: "1.4.9", sha: VALID_SHA, bundleSha256: VALID_HASH }),
+      {
+        bundledVersion: "1.4.0",
+        bundledCommitSha: OLD_SHA,
+        runtimeKey: "rt-4d8c4280a260",
+        bootedBundleSha: OTHER_HASH,
+        activeOta: activeNewer,
+        rollback: null,
+      },
+    );
+    expect(downgradeEv).toMatchObject({ status: "up_to_date", reason: "ota_newer" });
+  });
+
+  it("maps raw OTA runtime, HTTP, CORS, and integrity errors to friendly copy (US8)", () => {
+    expect(friendlyOtaError("GitHub OTA check failed (HTTP 503).")).not.toMatch(/503/);
+    expect(friendlyOtaError("GitHub OTA check failed (HTTP 429).")).toMatch(/few minutes/i);
+    expect(
+      friendlyOtaError("In-app OTA applies to Release .ipa builds (Debug uses Metro live reload)."),
+    ).not.toMatch(/Metro/i);
+    expect(friendlyOtaError("browser CORS blocks direct release JSON fetches")).toMatch(
+      /web preview/i,
+    );
+    expect(friendlyOtaError("SHA-256 checksum mismatch for bundle")).toMatch(/verified/i);
+    expect(friendlyOtaError("Network request failed")).toMatch(/offline|reached/i);
   });
 
   it("never downgrades a newly sideloaded .ipa with a higher SemVer", () => {

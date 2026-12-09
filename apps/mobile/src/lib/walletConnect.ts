@@ -11,6 +11,8 @@ export const EMPTY_STRING_SHA256 =
   "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 
 export const SHORTCUT_TOKEN_PLACEHOLDER = "<PASTE_YOUR_X_INGEST_TOKEN>";
+export const SYNTHETIC_TEST_TAP_MERCHANT = "Apple Wallet Test Tap";
+export const SYNTHETIC_TEST_TAP_AMOUNT_CENTS = 1;
 
 /**
  * Minimal 2-field JSON payload for the single-action Apple Shortcuts automation.
@@ -212,14 +214,36 @@ export function parseWalletConnectPrefs(
   }
 }
 
+export type WalletStatusTransaction = Pick<
+  BudgetTransaction,
+  "source" | "status" | "occurredAt"
+> &
+  Partial<
+    Pick<BudgetTransaction, "amountCents" | "description" | "merchantRaw">
+  >;
+
 /**
- * Derives live Apple Wallet Shortcut connectivity purely from the signed-in
- * member's own transactions and local setup preferences.
+ * Returns true for synthetic `$0.01` server-connection test rows emitted by
+ * `sendApplePayTestTap()` so direct webhook checks never masquerade as a
+ * verified physical Apple Pay Shortcut tap.
+ */
+export function isSyntheticWalletTestTap(
+  tx: WalletStatusTransaction,
+): boolean {
+  if (tx.source !== "apple_pay_shortcut") return false;
+  if (tx.amountCents !== SYNTHETIC_TEST_TAP_AMOUNT_CENTS) return false;
+  const expected = SYNTHETIC_TEST_TAP_MERCHANT.toLowerCase();
+  const description = tx.description?.trim().toLowerCase() ?? "";
+  const merchantRaw = tx.merchantRaw?.trim().toLowerCase() ?? "";
+  return description === expected || merchantRaw === expected;
+}
+
+/**
+ * Derives live Apple Pay Shortcut connectivity purely from the signed-in
+ * member's own non-test transactions and local setup preferences.
  */
 export function deriveWalletConnectionStatus(
-  myTransactions: ReadonlyArray<
-    Pick<BudgetTransaction, "source" | "status" | "occurredAt">
-  >,
+  myTransactions: ReadonlyArray<WalletStatusTransaction>,
   prefs: WalletConnectPrefs,
 ): WalletConnectionStatus {
   let shortcutTxCount = 0;
@@ -228,6 +252,7 @@ export function deriveWalletConnectionStatus(
 
   for (const tx of myTransactions) {
     if (tx.source !== "apple_pay_shortcut") continue;
+    if (isSyntheticWalletTestTap(tx)) continue;
     shortcutTxCount += 1;
     const ms = Date.parse(tx.occurredAt);
     if (!Number.isNaN(ms) && ms > lastTapMs) {
@@ -323,7 +348,7 @@ export async function sendApplePayTestTap(params: {
         "X-Ingest-Token": token,
       },
       body: JSON.stringify({
-        merchant: params.merchant ?? "Apple Wallet Test Tap",
+        merchant: params.merchant ?? SYNTHETIC_TEST_TAP_MERCHANT,
         amount: params.amount ?? "$0.01",
         card_label: params.cardLabel ?? "Apple Wallet",
         occurred_at: now.toISOString(),

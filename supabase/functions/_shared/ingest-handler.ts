@@ -8,8 +8,12 @@ import {
 
 const MAX_BODY_BYTES = 16_384;
 const MAX_TIMESTAMP_LEN = 64;
+const MAX_CLIENT_EVENT_ID_LEN = 128;
+const MIN_OCCURRED_YEAR = 1970;
+const MAX_OCCURRED_YEAR = 2100;
 const DEFAULT_TIMEZONE = "Australia/Sydney";
 const LEADING_DATE_PATTERN = /^(\d{4}-\d{2}-\d{2})/;
+const LEADING_YMD_PATTERN = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:$|[T\s])/;
 const EXPLICIT_NON_UTC_OFFSET_PATTERN = /[+-](?!00:?00)\d{2}:?\d{2}$/;
 
 export interface IngestMemberRecord {
@@ -42,8 +46,35 @@ export interface IngestRepository {
 function jsonResponse(body: unknown, status: number): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { "Content-Type": "application/json" },
+    headers: {
+      "Content-Type": "application/json",
+      "Cache-Control": "no-store, private",
+    },
   });
+}
+
+function parseValidatedOccurredAt(raw: string): Date | null {
+  if (raw.length > MAX_TIMESTAMP_LEN) return null;
+  const leadingYmd = LEADING_YMD_PATTERN.exec(raw);
+  if (leadingYmd) {
+    const year = Number(leadingYmd[1]);
+    const padded = `${leadingYmd[1]}-${leadingYmd[2]!.padStart(2, "0")}-${leadingYmd[3]!.padStart(2, "0")}`;
+    if (
+      !isValidIsoDate(padded) ||
+      year < MIN_OCCURRED_YEAR ||
+      year > MAX_OCCURRED_YEAR
+    ) {
+      return null;
+    }
+  }
+  const ms = Date.parse(raw);
+  if (!Number.isFinite(ms)) return null;
+  const parsedDate = new Date(ms);
+  const utcYear = parsedDate.getUTCFullYear();
+  if (utcYear < MIN_OCCURRED_YEAR || utcYear > MAX_OCCURRED_YEAR) {
+    return null;
+  }
+  return parsedDate;
 }
 
 function formatDateInTimeZone(date: Date, timeZone: string): string {
@@ -185,10 +216,8 @@ export function createIngestHandler(deps: {
         ? parsed.occurred_at.trim()
         : nowDate.toISOString();
 
-    if (
-      occurredAtRaw.length > MAX_TIMESTAMP_LEN ||
-      Number.isNaN(Date.parse(occurredAtRaw))
-    ) {
+    const occurredAtDate = parseValidatedOccurredAt(occurredAtRaw);
+    if (!occurredAtDate) {
       return jsonResponse({ error: "Invalid occurred_at timestamp" }, 400);
     }
 
@@ -218,11 +247,17 @@ export function createIngestHandler(deps: {
     const cardLabel =
       rawCard.trim().length > 0 ? rawCard.trim().slice(0, 100) : null;
 
-    const clientEventId =
-      typeof parsed.client_event_id === "string" &&
-      parsed.client_event_id.trim().length > 0
-        ? parsed.client_event_id.trim().slice(0, 128)
-        : null;
+    const rawClientEventId =
+      typeof parsed.client_event_id === "string"
+        ? parsed.client_event_id.trim()
+        : "";
+    if (rawClientEventId.length > MAX_CLIENT_EVENT_ID_LEN) {
+      return jsonResponse(
+        { error: "client_event_id must be 128 characters or fewer" },
+        400,
+      );
+    }
+    const clientEventId = rawClientEventId.length > 0 ? rawClientEventId : null;
 
     const canonicalInput = buildIngestDedupeInput({
       memberId: member.id,
@@ -240,7 +275,7 @@ export function createIngestHandler(deps: {
         householdId: member.householdId,
         memberId: member.id,
         txDate,
-        occurredAt: new Date(Date.parse(occurredAtRaw)).toISOString(),
+        occurredAt: occurredAtDate.toISOString(),
         merchantRaw,
         description: merchantRaw,
         amountCents,

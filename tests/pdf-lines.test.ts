@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { parseBankStatementText } from "@budget-app/shared";
 import {
+  MAX_ITEMS_PER_PAGE,
+  MAX_LINE_CHARS,
   classifyPdfError,
   groupPdfTextItemsToLines,
   hasPdfMagicHeader,
@@ -77,5 +79,22 @@ describe("pdf-lines helpers", () => {
     expect(unknown.status).toBe(500);
     expect(unknown.code).toBe("PARSE_FAILED");
     expect(unknown.message).not.toContain("sensitive");
+  });
+
+  it("skips split-column amount regex tagging for cells longer than 40 chars and caps line length / item count", () => {
+    const longCell = `AUD ${"9".repeat(50)}.00`;
+    const items: PositionedPdfTextItem[] = [
+      { str: "Date", x: 40, y: 720, width: 28, height: 10 },
+      { str: "Debit", x: 340, y: 720, width: 32, height: 10 },
+      { str: "Credit", x: 420, y: 720, width: 34, height: 10 },
+      { str: "03 Dec", x: 40, y: 700, width: 34, height: 10 },
+      { str: longCell, x: 340, y: 700, width: 32, height: 10 },
+      { str: "X".repeat(MAX_LINE_CHARS + 200), x: 40, y: 680, width: 400, height: 10 },
+    ];
+    const grouped = groupPdfTextItemsToLines(items, null);
+    expect(grouped.lines[1]).not.toContain(" DR");
+    expect(grouped.lines[1]).not.toContain(" CR");
+    expect(grouped.lines[2]?.length).toBe(MAX_LINE_CHARS);
+    expect(MAX_ITEMS_PER_PAGE).toBe(5_000);
   });
 });

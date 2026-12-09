@@ -21,6 +21,10 @@ interface ColumnAnchors {
 const PDF_MAGIC = [0x25, 0x50, 0x44, 0x46, 0x2d] as const; // "%PDF-"
 export const MAX_PDF_UPLOAD_BYTES = 10 * 1024 * 1024; // 10 MB
 export const MAX_PDF_PAGES = 60;
+export const MAX_ITEMS_PER_PAGE = 5_000;
+export const MAX_TOTAL_LINES = 15_000;
+export const MAX_LINE_CHARS = 1_000;
+export const MAX_TOTAL_CHARS = 2_000_000;
 const MIN_TEXT_CHARS_PER_DOCUMENT = 20;
 
 const DEBIT_HEADER_RE =
@@ -89,14 +93,16 @@ function mergeAdjacentTokens(items: PositionedPdfTextItem[]): PositionedPdfTextI
           gap > avgChar * 0.24 &&
           !prev.str.endsWith(" ") &&
           !str.startsWith(" ");
-        prev.str = `${prev.str}${needsSpace ? " " : ""}${str}`;
+        if (prev.str.length < MAX_LINE_CHARS) {
+          prev.str = `${prev.str}${needsSpace ? " " : ""}${str}`.slice(0, MAX_LINE_CHARS);
+        }
         prev.width = Math.max(prev.x + prev.width, raw.x + raw.width) - prev.x;
         prev.height = Math.max(prev.height, raw.height);
         continue;
       }
     }
     merged.push({
-      str: str.trim(),
+      str: str.trim().slice(0, MAX_LINE_CHARS),
       x: raw.x,
       y: raw.y,
       width: Math.max(0, raw.width),
@@ -141,7 +147,7 @@ function annotateSplitColumnToken(
   cell: PositionedPdfTextItem,
   anchors: ColumnAnchors | null,
 ): string {
-  if (!anchors) return cell.str;
+  if (!anchors || cell.str.length > 40) return cell.str;
   if (!UNSIGNED_AMOUNT_RE.test(cell.str)) return cell.str;
 
   const anchor = (itemCenterX(cell) + cell.x + Math.max(0, cell.width)) / 2;
@@ -176,13 +182,15 @@ export function groupPdfTextItemsToLines(
   rawItems: ReadonlyArray<PositionedPdfTextItem>,
   inheritedAnchors: ColumnAnchors | null = null,
 ): { lines: string[]; anchors: ColumnAnchors | null } {
-  const usable = rawItems.filter(
-    (it) =>
-      typeof it.str === "string" &&
-      it.str.trim().length > 0 &&
-      Number.isFinite(it.x) &&
-      Number.isFinite(it.y),
-  );
+  const usable = rawItems
+    .filter(
+      (it) =>
+        typeof it.str === "string" &&
+        it.str.trim().length > 0 &&
+        Number.isFinite(it.x) &&
+        Number.isFinite(it.y),
+    )
+    .slice(0, MAX_ITEMS_PER_PAGE);
   if (usable.length === 0) {
     return { lines: [], anchors: inheritedAnchors };
   }
@@ -234,9 +242,10 @@ export function groupPdfTextItemsToLines(
       if (idx === 0) return c.str;
       return annotateSplitColumnToken(c, anchors);
     });
-    const line = rendered.join("\t").trim();
+    const line = rendered.join("\t").trim().slice(0, MAX_LINE_CHARS);
     if (line.length > 0) {
       lines.push(line);
+      if (lines.length >= MAX_TOTAL_LINES) break;
     }
   }
 

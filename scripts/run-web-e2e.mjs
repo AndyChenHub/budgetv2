@@ -30,6 +30,7 @@ if (!fs.existsSync(path.join(ROOT, "index.html")) || process.argv.includes("--re
       "web",
       "--output-dir",
       "../../test-results/web-dist",
+      "--clear",
     ],
     {
       stdio: "inherit",

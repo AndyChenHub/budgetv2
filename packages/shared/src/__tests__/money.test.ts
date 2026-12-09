@@ -59,6 +59,17 @@ describe("parseCurrencyToCents", () => {
   it("rejects absurdly large amounts beyond safe minor-unit cap", () => {
     expect(() => parseCurrencyToCents("1000000000.00")).toThrow();
   });
+
+  it("normalizes Unicode minus (U+2212) and NBSP/narrow NBSP separators", () => {
+    expect(parseCurrencyToCents("\u221215.99", { allowNegative: true })).toBe(-1599);
+    expect(parseCurrencyToCents("\u2212$15.99", { allowNegative: true })).toBe(-1599);
+    expect(parseCurrencyToCents("$\u221215.99", { allowNegative: true })).toBe(-1599);
+    expect(() => parseCurrencyToCents("\u221215.99")).toThrow();
+    expect(parseCurrencyToCents("AUD\u00A042.90")).toBe(4290);
+    expect(parseCurrencyToCents("$1\u00A0234.56")).toBe(123456);
+    expect(parseCurrencyToCents("$1\u202F234\u202F567.89")).toBe(123456789);
+    expect(() => parseCurrencyToCents("1 2")).toThrow();
+  });
 });
 
 describe("centsToDecimalNumber", () => {
@@ -84,5 +95,7 @@ describe("formatCents", () => {
     expect(formatCents(1450, "AUD", "en-AU")).toContain("14.50");
     expect(formatCents(-1599, "USD", "en-US")).toBe("-$15.99");
     expect(formatCents(123456, "USD", "en-US")).toBe("$1,234.56");
+    // Exercise repeated lookups via the bounded Intl.NumberFormat cache.
+    expect(formatCents(9900, "USD", "en-US")).toBe("$99.00");
   });
 });

@@ -188,6 +188,28 @@ export interface DateTransactionSection {
   data: BudgetTransaction[];
 }
 
+const MAX_DATE_FORMATTER_CACHE = 32;
+const dateFormatterCache = new Map<string, Intl.DateTimeFormat>();
+
+function getCachedDateFormatter(
+  key: string,
+  locale: string,
+  options: Intl.DateTimeFormatOptions,
+): Intl.DateTimeFormat {
+  const existing = dateFormatterCache.get(key);
+  if (existing) return existing;
+  if (dateFormatterCache.size >= MAX_DATE_FORMATTER_CACHE) {
+    const oldest = dateFormatterCache.keys().next().value;
+    if (oldest !== undefined) dateFormatterCache.delete(oldest);
+  }
+  const formatter = new Intl.DateTimeFormat(locale, options);
+  dateFormatterCache.set(key, formatter);
+  return formatter;
+}
+
+let cachedTodayIso = "";
+let cachedYesterdayIso = "";
+
 function shiftIsoDay(isoDate: string, deltaDays: number): string {
   if (!isValidIsoDate(isoDate)) return "";
   const [y, m, d] = isoDate.split("-").map(Number);
@@ -195,21 +217,34 @@ function shiftIsoDay(isoDate: string, deltaDays: number): string {
   return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}-${String(dt.getUTCDate()).padStart(2, "0")}`;
 }
 
+function getYesterdayIso(todayIso: string): string {
+  if (todayIso === cachedTodayIso) return cachedYesterdayIso;
+  const yesterday = shiftIsoDay(todayIso, -1);
+  cachedTodayIso = todayIso;
+  cachedYesterdayIso = yesterday;
+  return yesterday;
+}
+
 /** Formats an ISO date into a crisp calendar group label (`Today`, `Yesterday`, `Fri, 4 Dec`). */
 export function formatFriendlyDateLabel(isoDate: string, todayIso: string): string {
   if (isoDate === todayIso) return "Today";
-  if (isoDate === shiftIsoDay(todayIso, -1)) return "Yesterday";
+  if (isoDate === getYesterdayIso(todayIso)) return "Yesterday";
   if (!isValidIsoDate(isoDate)) return isoDate;
   const [y, m, d] = isoDate.split("-").map(Number);
   const dt = new Date(Date.UTC(y!, m! - 1, d!));
   const sameYear = todayIso.slice(0, 4) === isoDate.slice(0, 4);
-  return new Intl.DateTimeFormat("en-AU", {
-    weekday: "short",
-    day: "numeric",
-    month: "short",
-    ...(sameYear ? {} : { year: "2-digit" }),
-    timeZone: "UTC",
-  }).format(dt);
+  const formatter = getCachedDateFormatter(
+    sameYear ? "friendly:same" : "friendly:diff",
+    "en-AU",
+    {
+      weekday: "short",
+      day: "numeric",
+      month: "short",
+      ...(sameYear ? {} : { year: "2-digit" }),
+      timeZone: "UTC",
+    },
+  );
+  return formatter.format(dt);
 }
 
 /** Groups logged transactions descending by calendar date with exact integer-cent day totals. */
@@ -266,12 +301,13 @@ function isExactUtcMidnight(dt: Date): boolean {
 
 function getCalendarDateInTimeZone(dt: Date, timeZone?: string): string {
   if (timeZone) {
-    const parts = new Intl.DateTimeFormat("en-CA", {
+    const formatter = getCachedDateFormatter(`cal:${timeZone}`, "en-CA", {
       year: "numeric",
       month: "2-digit",
       day: "2-digit",
       timeZone,
-    }).formatToParts(dt);
+    });
+    const parts = formatter.formatToParts(dt);
     const y = parts.find((p) => p.type === "year")?.value ?? "";
     const m = parts.find((p) => p.type === "month")?.value ?? "";
     const d = parts.find((p) => p.type === "day")?.value ?? "";
@@ -302,7 +338,7 @@ export function formatRecentTransactionTimestamp(
   let dayLabel: string;
   if (tx.txDate === todayIso) {
     dayLabel = "Today";
-  } else if (tx.txDate === shiftIsoDay(todayIso, -1)) {
+  } else if (tx.txDate === getYesterdayIso(todayIso)) {
     dayLabel = "Yesterday";
   } else if (isValidIsoDate(tx.txDate)) {
     const [y, m, d] = tx.txDate.split("-").map(Number);
@@ -338,7 +374,7 @@ export function formatRecentTransactionTimestamp(
   }
 
   const hhmm = options.timeZone
-    ? new Intl.DateTimeFormat("en-GB", {
+    ? getCachedDateFormatter(`hhmm:${options.timeZone}`, "en-GB", {
         hour: "2-digit",
         minute: "2-digit",
         hour12: false,

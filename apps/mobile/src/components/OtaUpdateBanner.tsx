@@ -1,7 +1,7 @@
-import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  AccessibilityInfo,
   ActivityIndicator,
   Animated,
   Platform,
@@ -12,8 +12,15 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useOtaUpdate } from "../context/OtaUpdateContext";
-import { formatShortSha } from "../lib/otaUpdate";
-import { COLORS, MOTION, RADIUS, SHADOWS, SPACING } from "../theme";
+import {
+  COLORS,
+  MOTION,
+  RADIUS,
+  SHADOWS,
+  SPACING,
+  getTabBarMetrics,
+} from "../theme";
+import { Ionicons } from "./Icon";
 import { useReducedMotion } from "./Motion";
 
 interface OtaUpdateBannerProps {
@@ -50,6 +57,23 @@ export function OtaUpdateBanner({ suppressed = false }: OtaUpdateBannerProps) {
 
   const [rendered, setRendered] = useState(visible);
   const anim = useRef(new Animated.Value(visible ? 1 : 0)).current;
+  const wasVisibleRef = useRef(false);
+
+  const pendingVer = pendingReload?.version?.trim() ?? "";
+  const nativeVer =
+    checkResult?.status === "native_update_required"
+      ? checkResult.manifest.version.trim()
+      : "";
+  const label = pendingReload
+    ? pendingVer
+      ? `Version ${pendingVer}`
+      : "Update ready"
+    : nativeVer
+      ? `Reinstall v${nativeVer} required`
+      : "App reinstall required";
+  const sub = pendingReload
+    ? "Update ready · Applies next launch"
+    : "Tap for install options";
 
   useEffect(() => {
     if (visible) {
@@ -70,30 +94,27 @@ export function OtaUpdateBanner({ suppressed = false }: OtaUpdateBannerProps) {
     });
   }, [visible, reducedMotion, anim]);
 
+  useEffect(() => {
+    const justAppeared = visible && !wasVisibleRef.current;
+    wasVisibleRef.current = visible;
+    if (justAppeared && Platform.OS === "ios") {
+      AccessibilityInfo.announceForAccessibility(`${label}. ${sub}.`);
+    }
+  }, [visible, label, sub]);
+
+  const translateY = useMemo(
+    () =>
+      anim.interpolate({
+        inputRange: [0, 1],
+        outputRange: [20, 0],
+      }),
+    [anim],
+  );
+
   if (!rendered) return null;
 
-  const translateY = anim.interpolate({
-    inputRange: [0, 1],
-    outputRange: [20, 0],
-  });
-
-  // Sit gently above the bottom tab bar so top header controls (like + Quick Add) stay unobstructed.
-  const bottomOffset = (Platform.OS === "ios" ? 96 : 78) + (insets.bottom > 34 ? insets.bottom - 24 : 0);
-  const pendingVer = pendingReload?.version?.trim() ?? "";
-  const nativeVer =
-    checkResult?.status === "native_update_required"
-      ? checkResult.manifest.version.trim()
-      : "";
-  const label = pendingReload
-    ? pendingVer
-      ? `Update v${pendingVer} ready`
-      : "Update ready"
-    : nativeVer
-      ? `Reinstall v${nativeVer} required`
-      : "App reinstall required";
-  const sub = pendingReload
-    ? `${formatShortSha(pendingReload.sha)} · Applies next launch`
-    : "Tap for install options";
+  // Sit cleanly above the bottom tab bar using the shared safe-area metrics.
+  const bottomOffset = getTabBarMetrics(insets.bottom, Platform.OS).height + 10;
 
   return (
     <View
@@ -121,13 +142,15 @@ export function OtaUpdateBanner({ suppressed = false }: OtaUpdateBannerProps) {
             pressed && styles.btnPressed,
           ]}
           accessibilityRole="button"
-          accessibilityLabel={`${label}. View update details.`}
+          accessibilityLabel={`${label}. ${sub}. View update details.`}
         >
           <View
             style={[
               styles.dot,
               isNativeRequired ? styles.dotAmber : styles.dotGreen,
             ]}
+            accessibilityElementsHidden
+            importantForAccessibility="no"
           />
           <View style={styles.textCol}>
             <Text style={styles.title} numberOfLines={1}>
@@ -139,62 +162,69 @@ export function OtaUpdateBanner({ suppressed = false }: OtaUpdateBannerProps) {
           </View>
         </Pressable>
 
-        {pendingReload ? (
-          <Pressable
-            onPress={() => {
-              void Haptics.notificationAsync(
-                Haptics.NotificationFeedbackType.Success,
-              ).catch(() => undefined);
-              void reloadNow();
-            }}
-            disabled={reloading}
-            hitSlop={{ top: 4, bottom: 4 }}
-            style={({ pressed }) => [
-              styles.reloadBtn,
-              pressed && styles.btnPressed,
-              reloading && styles.btnDisabled,
-            ]}
-            accessibilityRole="button"
-            accessibilityLabel="Restart app to apply update now"
-          >
-            {reloading ? (
-              <ActivityIndicator size="small" color={COLORS.white} />
-            ) : (
-              <>
-                <Ionicons name="refresh" size={13} color={COLORS.white} />
-                <Text style={styles.reloadText}>Restart</Text>
-              </>
-            )}
-          </Pressable>
-        ) : (
-          <Pressable
-            onPress={() => openModal(false)}
-            hitSlop={{ top: 4, bottom: 4 }}
-            style={({ pressed }) => [
-              styles.ipaBtn,
-              pressed && styles.btnPressed,
-            ]}
-            accessibilityRole="button"
-            accessibilityLabel="View app update options"
-          >
-            <Text style={styles.reloadText}>View</Text>
-          </Pressable>
-        )}
+        <View style={styles.actionsRow}>
+          {pendingReload ? (
+            <Pressable
+              onPress={() => {
+                void Haptics.notificationAsync(
+                  Haptics.NotificationFeedbackType.Success,
+                ).catch(() => undefined);
+                void reloadNow();
+              }}
+              disabled={reloading}
+              hitSlop={{ top: 4, bottom: 4 }}
+              style={({ pressed }) => [
+                styles.reloadBtn,
+                reloading && styles.reloadBtnBusy,
+                pressed && !reloading && styles.btnPressed,
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel="Restart app to apply update now"
+              accessibilityState={{ disabled: reloading, busy: reloading }}
+            >
+              {reloading ? (
+                <ActivityIndicator size="small" color={COLORS.white} />
+              ) : (
+                <>
+                  <Ionicons name="refresh" size={13} color={COLORS.white} />
+                  <Text style={styles.reloadText}>Restart</Text>
+                </>
+              )}
+            </Pressable>
+          ) : (
+            <Pressable
+              onPress={() => {
+                void Haptics.selectionAsync().catch(() => undefined);
+                openModal(false);
+              }}
+              hitSlop={{ top: 4, bottom: 4 }}
+              style={({ pressed }) => [
+                styles.ipaBtn,
+                pressed && styles.btnPressed,
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel="View app update options"
+            >
+              <Text style={styles.reloadText}>View</Text>
+            </Pressable>
+          )}
 
-        <Pressable
-          onPress={dismissBanner}
-          disabled={reloading}
-          style={({ pressed }) => [
-            styles.closeBtn,
-            pressed && styles.btnPressed,
-            reloading && styles.btnDisabled,
-          ]}
-          hitSlop={6}
-          accessibilityRole="button"
-          accessibilityLabel="Dismiss update notice"
-        >
-          <Ionicons name="close" size={16} color={COLORS.obsidianInkMuted} />
-        </Pressable>
+          <Pressable
+            onPress={dismissBanner}
+            disabled={reloading}
+            style={({ pressed }) => [
+              styles.closeBtn,
+              pressed && !reloading && styles.btnPressed,
+              reloading && styles.closeBtnDisabled,
+            ]}
+            hitSlop={4}
+            accessibilityRole="button"
+            accessibilityLabel="Dismiss update notice"
+            accessibilityState={{ disabled: reloading, busy: false }}
+          >
+            <Ionicons name="close" size={16} color={COLORS.obsidianInkMuted} />
+          </Pressable>
+        </View>
       </Animated.View>
     </View>
   );
@@ -228,6 +258,7 @@ const styles = StyleSheet.create({
   },
   infoArea: {
     flex: 1,
+    minWidth: 0,
     flexDirection: "row",
     alignItems: "center",
     gap: 10,
@@ -248,11 +279,12 @@ const styles = StyleSheet.create({
   },
   textCol: {
     flex: 1,
+    minWidth: 0,
     gap: 1,
   },
   title: {
     fontSize: 13.5,
-    fontWeight: "700",
+    fontWeight: "600",
     color: COLORS.obsidianInk,
     letterSpacing: -0.2,
     fontVariant: ["tabular-nums"],
@@ -262,6 +294,12 @@ const styles = StyleSheet.create({
     fontWeight: "500",
     color: COLORS.obsidianInkMuted,
     fontVariant: ["tabular-nums"],
+  },
+  actionsRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    flexShrink: 0,
   },
   reloadBtn: {
     flexDirection: "row",
@@ -274,6 +312,10 @@ const styles = StyleSheet.create({
     minHeight: 36,
     minWidth: 76,
   },
+  reloadBtnBusy: {
+    backgroundColor: COLORS.primaryBusy,
+    opacity: 1,
+  },
   ipaBtn: {
     alignItems: "center",
     justifyContent: "center",
@@ -285,7 +327,7 @@ const styles = StyleSheet.create({
   },
   reloadText: {
     fontSize: 12.5,
-    fontWeight: "700",
+    fontWeight: "600",
     color: COLORS.white,
   },
   closeBtn: {
@@ -298,7 +340,7 @@ const styles = StyleSheet.create({
   btnPressed: {
     opacity: 0.78,
   },
-  btnDisabled: {
-    opacity: 0.55,
+  closeBtnDisabled: {
+    opacity: 0.45,
   },
 });

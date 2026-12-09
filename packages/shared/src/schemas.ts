@@ -37,6 +37,19 @@ export const MAX_HOUSEHOLD_CATEGORIES = 30;
 export const isIncomeCategory = (raw: string | null | undefined): boolean =>
   (raw ?? "").trim().toUpperCase() === INCOME_CATEGORY;
 
+const rejectPositiveIncome = (
+  val: { categoryType: string | null; amountCents: number },
+  ctx: z.RefinementCtx,
+) => {
+  if (isIncomeCategory(val.categoryType) && val.amountCents > 0) {
+    ctx.addIssue({
+      code: "custom",
+      message: "Income entries must have a negative amount",
+      path: ["amountCents"],
+    });
+  }
+};
+
 const signedAmountCentsSchema = z
   .number()
   .int()
@@ -145,16 +158,18 @@ export const applePayIngestSchema = z.object({
 
 export type ApplePayIngestPayload = z.infer<typeof applePayIngestSchema>;
 
-export const approveInboxTxSchema = z.object({
-  transactionId: z.guid(),
-  expectedVersion: z.number().int().positive(),
-  txDate: isoDateSchema,
-  description: nonEmptyTrimmed("description", 200),
-  categoryType: nonEmptyTrimmed("categoryType", 80),
-  amountCents: signedAmountCentsSchema,
-  budgetScope: budgetScopeSchema.default("personal"),
-  idempotencyKey: z.guid(),
-});
+export const approveInboxTxSchema = z
+  .object({
+    transactionId: z.guid(),
+    expectedVersion: z.number().int().positive(),
+    txDate: isoDateSchema,
+    description: nonEmptyTrimmed("description", 200),
+    categoryType: nonEmptyTrimmed("categoryType", 80),
+    amountCents: signedAmountCentsSchema,
+    budgetScope: budgetScopeSchema.default("personal"),
+    idempotencyKey: z.guid(),
+  })
+  .superRefine(rejectPositiveIncome);
 
 export type ApproveInboxTxInput = z.input<typeof approveInboxTxSchema>;
 
@@ -194,20 +209,23 @@ export const createManualTxSchema = z
         path: ["categoryType"],
       });
     }
+    rejectPositiveIncome(val, ctx);
   });
 
 export type CreateManualTxInput = z.input<typeof createManualTxSchema>;
 
-export const editLoggedTxSchema = z.object({
-  transactionId: z.guid(),
-  expectedVersion: z.number().int().positive(),
-  txDate: isoDateSchema,
-  description: nonEmptyTrimmed("description", 200),
-  categoryType: nonEmptyTrimmed("categoryType", 80),
-  amountCents: signedAmountCentsSchema,
-  budgetScope: budgetScopeSchema.optional(),
-  idempotencyKey: z.guid(),
-});
+export const editLoggedTxSchema = z
+  .object({
+    transactionId: z.guid(),
+    expectedVersion: z.number().int().positive(),
+    txDate: isoDateSchema,
+    description: nonEmptyTrimmed("description", 200),
+    categoryType: nonEmptyTrimmed("categoryType", 80),
+    amountCents: signedAmountCentsSchema,
+    budgetScope: budgetScopeSchema.optional(),
+    idempotencyKey: z.guid(),
+  })
+  .superRefine(rejectPositiveIncome);
 
 export type EditLoggedTxInput = z.input<typeof editLoggedTxSchema>;
 

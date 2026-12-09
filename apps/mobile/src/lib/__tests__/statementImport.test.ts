@@ -225,6 +225,42 @@ describe("buildStatementImportItems & chunkStatementImportItems", () => {
     expect(batches[0]).toHaveLength(1);
     expect(batches[1]).toHaveLength(2);
   });
+
+  it("hashes more than 32 rows across bounded parallel batches while preserving exact index order (PA14)", async () => {
+    const skipped = Array.from({ length: 5 }, (_, i) => ({
+      id: `skip-${i}`,
+      txDate: "2026-12-01",
+      description: `Skipped ${i}`,
+      merchantRaw: `SKIPPED ${i}`,
+      amountCents: 100 + i,
+      cardLabel: null,
+      occurrenceIndex: 1,
+    }));
+    const selected = Array.from({ length: 75 }, (_, i) => ({
+      id: `row-${i}`,
+      txDate: "2026-12-02",
+      description: `Charge ${i}`,
+      merchantRaw: `CHARGE ${i}`,
+      amountCents: 200 + i,
+      cardLabel: null,
+      occurrenceIndex: 1,
+    }));
+
+    const out = await buildStatementImportItems(
+      selected,
+      "00000000-0000-4000-8000-000000000011",
+      null,
+      skipped,
+    );
+    expect(out).toHaveLength(80);
+    expect(out.slice(0, 5).map((item) => [item.description, item.skipInsert])).toEqual(
+      skipped.map((s) => [s.description, true]),
+    );
+    expect(out.slice(5).map((item) => [item.description, item.skipInsert])).toEqual(
+      selected.map((r) => [r.description, undefined]),
+    );
+    expect(new Set(out.map((item) => item.ingestDedupeKey)).size).toBe(80);
+  });
 });
 
 describe("repository.importBankStatement & date-only rendering", () => {

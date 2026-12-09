@@ -55,6 +55,7 @@ import {
 } from "./savingsGoal";
 import { chunkStatementImportItems } from "./statementImport";
 import { isValidSha256Hex } from "./walletConnect";
+import { COLORS } from "../tokens";
 
 export interface RotateIngestTokenResult {
   memberId: string;
@@ -141,6 +142,22 @@ function mapHouseholdRow(data: Record<string, unknown>): Household {
   };
 }
 
+function parseSafeAmountCents(raw: unknown, context: string): number {
+  if (
+    raw === null ||
+    raw === undefined ||
+    typeof raw === "boolean" ||
+    (typeof raw === "string" && raw.trim().length === 0)
+  ) {
+    throw new Error(`Invalid ${context} amount_cents: expected a safe integer.`);
+  }
+  const num = Number(raw);
+  if (!Number.isSafeInteger(num)) {
+    throw new Error(`Invalid ${context} amount_cents: expected a safe integer.`);
+  }
+  return num;
+}
+
 function mapRecurringRow(row: Record<string, unknown>): RecurringItem {
   return {
     id: String(row.id),
@@ -153,7 +170,7 @@ function mapRecurringRow(row: Record<string, unknown>): RecurringItem {
       typeof row.category_type === "string" && row.category_type.trim().length > 0
         ? row.category_type.trim()
         : null,
-    amountCents: Number(row.amount_cents),
+    amountCents: parseSafeAmountCents(row.amount_cents, "recurring item"),
     isActive: row.is_active !== false,
     createdAt: String(row.created_at),
     updatedAt: String(row.updated_at),
@@ -261,7 +278,7 @@ function mapTransactionRow(row: RpcRow): BudgetTransaction {
     merchantRaw: row.merchant_raw,
     description: row.description,
     categoryType: row.category_type,
-    amountCents: Number(row.amount_cents),
+    amountCents: parseSafeAmountCents(row.amount_cents, "transaction"),
     cardLabel: row.card_label,
     version: Number(row.version),
     createdAt: row.created_at,
@@ -353,6 +370,7 @@ export class SupabaseBudgetRepository implements BudgetRepository {
   async listTransactions(): Promise<BudgetTransaction[]> {
     const size = Math.max(1, this.pageSize);
     const seen = new Map<string, BudgetTransaction>();
+    let reachedPageLimit = true;
 
     for (let page = 0; page < MAX_TRANSACTION_PAGES; page += 1) {
       const from = page * size;
@@ -379,8 +397,15 @@ export class SupabaseBudgetRepository implements BudgetRepository {
         }
       }
       if (rows.length < size) {
+        reachedPageLimit = false;
         break;
       }
+    }
+
+    if (reachedPageLimit) {
+      console.warn(
+        `[BudgetRepository] listTransactions reached MAX_TRANSACTION_PAGES (${MAX_TRANSACTION_PAGES} x ${size}); older rows may be truncated.`,
+      );
     }
 
     return Array.from(seen.values());
@@ -822,7 +847,7 @@ export class DemoBudgetRepository implements BudgetRepository {
         AUTO: 10000,
         UNCATEGORISED: 10000,
       },
-      avatarColor: "#0066D6",
+      avatarColor: COLORS.primary,
       isActive: true,
       setupCompletedAt: "2026-12-01T00:00:00Z",
       createdAt: "2026-12-01T00:00:00Z",
@@ -843,7 +868,7 @@ export class DemoBudgetRepository implements BudgetRepository {
         AUTO: 15000,
         UNCATEGORISED: 5000,
       },
-      avatarColor: "#1B7A34",
+      avatarColor: COLORS.success,
       isActive: true,
       setupCompletedAt: "2026-12-01T00:00:00Z",
       createdAt: "2026-12-01T00:01:00Z",

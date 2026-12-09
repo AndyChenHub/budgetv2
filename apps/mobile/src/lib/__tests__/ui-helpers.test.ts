@@ -1,16 +1,38 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { BudgetTransaction, Member } from "@budget-app/shared";
+
+const rnMock = vi.hoisted(() => ({
+  os: "ios" as "ios" | "android" | "web",
+  alert: vi.fn(),
+}));
+
+vi.mock("react-native", () => ({
+  Platform: {
+    get OS() {
+      return rnMock.os;
+    },
+    select: <T,>(spec: Record<string, T>) => spec[rnMock.os] ?? spec.default,
+  },
+  Alert: {
+    alert: (...args: unknown[]) => rnMock.alert(...args),
+  },
+}));
+
 import {
   CATEGORY_COLOR_SWATCHES,
   CATEGORY_ICON_OPTIONS,
+  clampAccessibleAccent,
   formatCategoryLabel,
   getCategoryVisual,
   getDefaultCategoryVisual,
+  guessConfidentCategory,
   isValidCategoryIcon,
   resolveCategorySwatch,
   setActiveCategoryStyles,
   suggestCategoryForMerchant,
 } from "../categories";
+import { confirmAction } from "../confirm";
+import { centsToDraft, formatWholeOrExact, parseNonNegativeCents } from "../moneyDraft";
 import { buildDonutLayout } from "../donut";
 import {
   DEFAULT_YEARLY_SAVINGS_GOAL,
@@ -141,6 +163,32 @@ describe("UI & analytics helpers", () => {
     expect(deep?.darkColor).not.toBe("#050A14");
     expect(resolveCategorySwatch("not-a-hex")).toBeNull();
 
+    // Arbitrary bright hexes (e.g. #DD0044) pass WCAG 2.1 AA (>= 4.5:1, 0.04045 threshold) on bg, #F2F2F7, and #FFFFFF.
+    const contrast21 = (fg: string, bg: string) => {
+      const lum = (hex: string) => {
+        const c = hex.replace("#", "");
+        const [r, g, b] = [0, 2, 4].map((o) => {
+          const s = Number.parseInt(c.slice(o, o + 2), 16) / 255;
+          return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+        });
+        return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+      };
+      const l1 = lum(fg);
+      const l2 = lum(bg);
+      return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+    };
+    const crimson = resolveCategorySwatch("#DD0044")!;
+    expect(crimson).not.toBeNull();
+    expect(contrast21(crimson.color, crimson.bg)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast21(crimson.color, "#F2F2F7")).toBeGreaterThanOrEqual(4.5);
+    expect(contrast21(crimson.color, "#FFFFFF")).toBeGreaterThanOrEqual(4.5);
+    expect(contrast21(crimson.darkColor, "#111214")).toBeGreaterThanOrEqual(5.0);
+
+    const clampedYellow = clampAccessibleAccent("#FDE047");
+    expect(contrast21(clampedYellow, "#FFFFFF")).toBeGreaterThanOrEqual(4.5);
+    expect(contrast21(clampedYellow, "#EEEEF0")).toBeGreaterThanOrEqual(4.5);
+    expect(clampAccessibleAccent("invalid")).toBe("#475569");
+
     // Explicit overrides stay stateless (mapping legacy hexes cleanly) and ignore invalid fields
     const overridden = getCategoryVisual("PETS", {
       pets: { color: "#7928ca", icon: "paw-outline" },
@@ -262,6 +310,13 @@ describe("UI & analytics helpers", () => {
     expect(suggestCategoryForMerchant("AMAZON AU STORE", cats)).toBe("SHOPPING");
     expect(suggestCategoryForMerchant("Mystery Transfer 123", cats)).toBe("UNCATEGORISED");
     expect(suggestCategoryForMerchant("", cats)).toBe("UNCATEGORISED");
+
+    expect(guessConfidentCategory("WOOLWORTHS METRO", cats)).toBe("GROCERIES");
+    expect(guessConfidentCategory("WOOLWORTHS METRO")).toBe("GROCERIES");
+    expect(guessConfidentCategory("XYZ RANDOM PTY", cats)).toBeNull();
+    expect(guessConfidentCategory("XYZ RANDOM PTY")).toBeNull();
+    expect(guessConfidentCategory("", cats)).toBeNull();
+    expect(guessConfidentCategory("WOOLWORTHS METRO", [])).toBeNull();
   });
 
   it("builds donut chart sub-arcs strictly <= 180 degrees with empty and single-slice cases", () => {
@@ -376,20 +431,26 @@ describe("UI & analytics helpers", () => {
     expect(customDone.isAutoFromCashflow).toBe(false);
   });
 
-  it("builds a continuous descending month/year range from earliest data up to this month", () => {
+  it("builds a continuous descending month/year range including future logged months safely (UC6)", () => {
     const range = buildContinuousMonthRange(
-      ["2025-10", "2026-08", "2027-03"], // stray future date should not push past currentMonth
+      ["2025-10", "2026-08", "2027-03"], // future logged month remains reachable in MonthStrip
       "2026-12",
     );
     expect(range.minMonth).toBe("2025-10");
-    expect(range.maxMonth).toBe("2026-12");
-    expect(range.monthsDesc).toHaveLength(15);
-    expect(range.monthsDesc[0]).toBe("2026-12");
+    expect(range.maxMonth).toBe("2027-03");
+    expect(range.monthsDesc).toHaveLength(18);
+    expect(range.monthsDesc[0]).toBe("2027-03");
     expect(range.monthsDesc[range.monthsDesc.length - 1]).toBe("2025-10");
+    expect(range.monthsDesc).toContain("2026-12");
     expect(range.monthsDesc).toContain("2026-01"); // gap month filled continuously
-    expect(range.yearsDesc).toEqual([2026, 2025]);
+    expect(range.yearsDesc).toEqual([2027, 2026, 2025]);
     expect(range.dataMonthSet.has("2025-10")).toBe(true);
+    expect(range.dataMonthSet.has("2027-03")).toBe(true);
     expect(range.dataMonthSet.has("2026-01")).toBe(false);
+
+    const extremeFuture = buildContinuousMonthRange(["2099-06"], "2026-12");
+    expect(extremeFuture.monthsDesc.length).toBeLessThanOrEqual(120);
+    expect(extremeFuture.monthsDesc).toContain("2026-12");
 
     const clamped = buildContinuousMonthRange(["2005-01"], "2026-12", {
       maxSpanMonths: 24,
@@ -526,5 +587,54 @@ describe("UI & analytics helpers", () => {
     );
     expect(formatMerchantDisplayName("Harbour Bistro")).toBe("Harbour Bistro");
     expect(formatMerchantDisplayName("JB Hi-Fi")).toBe("JB Hi-Fi");
+  });
+
+  it("formats and parses non-negative money drafts without float drift", () => {
+    expect(centsToDraft(0)).toBe("");
+    expect(centsToDraft(-500)).toBe("");
+    expect(centsToDraft(12000)).toBe("120");
+    expect(centsToDraft(1250)).toBe("12.50");
+    expect(centsToDraft(105)).toBe("1.05");
+
+    expect(parseNonNegativeCents("")).toBe(0);
+    expect(parseNonNegativeCents("   ")).toBe(0);
+    expect(parseNonNegativeCents("AUD $0.00")).toBe(0);
+    expect(parseNonNegativeCents("£0")).toBe(0);
+    expect(parseNonNegativeCents("€42.50")).toBe(4250);
+    expect(parseNonNegativeCents("US$ 1,234.56")).toBe(123456);
+    expect(parseNonNegativeCents("¥ 500")).toBe(50000);
+    expect(parseNonNegativeCents("AUD 99")).toBe(9900);
+    expect(parseNonNegativeCents(".")).toBeNull();
+    expect(parseNonNegativeCents("abc")).toBeNull();
+    expect(parseNonNegativeCents("-$10")).toBeNull();
+
+    expect(formatWholeOrExact(12000, "AUD")).toBe("$120");
+    expect(formatWholeOrExact(1250, "AUD")).toBe("$12.50");
+  });
+
+  it("prompts via Alert.alert on native and window.confirm on web", async () => {
+    rnMock.os = "ios";
+    rnMock.alert.mockImplementationOnce((_t, _m, buttons: Array<{ onPress?: () => void }>) => {
+      buttons[1]?.onPress?.();
+    });
+    expect(
+      await confirmAction({ title: "Delete?", message: "Gone forever", confirmLabel: "Delete", destructive: true }),
+    ).toBe(true);
+
+    rnMock.alert.mockImplementationOnce((_t, _m, buttons: Array<{ onPress?: () => void }>) => {
+      buttons[0]?.onPress?.();
+    });
+    expect(await confirmAction({ title: "Discard?", confirmLabel: "Discard" })).toBe(false);
+
+    rnMock.os = "web";
+    const confirmSpy = vi.fn(() => true);
+    vi.stubGlobal("window", { confirm: confirmSpy });
+    try {
+      expect(await confirmAction({ title: "Remove", message: "Item", confirmLabel: "Remove" })).toBe(true);
+      expect(confirmSpy).toHaveBeenCalledWith("Remove\n\nItem");
+    } finally {
+      vi.unstubAllGlobals();
+      rnMock.os = "ios";
+    }
   });
 });

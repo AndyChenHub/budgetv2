@@ -110,7 +110,7 @@ jobs:
         run: |
           set -euo pipefail
           rm -rf dist-ota
-          pnpm exec expo export --platform ios --output-dir dist-ota
+          pnpm exec expo export --platform ios --output-dir dist-ota --clear
 
       - name: Package & verify Hermes .hbc and manifest
         id: pack

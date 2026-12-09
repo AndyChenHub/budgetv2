@@ -1,10 +1,19 @@
-import { Ionicons } from "@expo/vector-icons";
-import { formatCents, type BudgetTransaction } from "@budget-app/shared";
+import {
+  formatCents,
+  type BudgetTransaction,
+  type CategoryStyle,
+} from "@budget-app/shared";
+import { memo } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { getCategoryVisual } from "../lib/categories";
+import { getLocalTodayIso } from "../lib/id";
 import { isIncomeTransaction } from "../lib/summary";
-import { formatMerchantDisplayName } from "../lib/transactions";
+import {
+  formatMerchantDisplayName,
+  formatRecentTransactionTimestamp,
+} from "../lib/transactions";
 import { COLORS, RADIUS, SPACING } from "../theme";
+import { Ionicons } from "./Icon";
 
 interface TransactionRowProps {
   item: BudgetTransaction;
@@ -14,13 +23,15 @@ interface TransactionRowProps {
   payerName?: string | null;
   payerColor?: string | null;
   showScopeBadge?: boolean;
+  categoryStyles?: Record<string, CategoryStyle>;
+  todayIso?: string;
   /** Inset-grouped presentation inside a day card (draws subtle divider unless last). */
   grouped?: boolean;
   isFirst?: boolean;
   isLast?: boolean;
 }
 
-export function TransactionRow({
+export const TransactionRow = memo(function TransactionRow({
   item,
   currencyCode,
   onSort,
@@ -28,6 +39,8 @@ export function TransactionRow({
   payerName,
   payerColor,
   showScopeBadge = false,
+  categoryStyles,
+  todayIso,
   grouped = false,
   isFirst = false,
   isLast = false,
@@ -37,9 +50,13 @@ export function TransactionRow({
     ? `+${formatCents(Math.abs(item.amountCents), currencyCode)}`
     : `−${formatCents(item.amountCents, currencyCode)}`;
   const displayMerchant = formatMerchantDisplayName(item.description);
-  const vis = getCategoryVisual(item.categoryType);
+  const vis = getCategoryVisual(item.categoryType, categoryStyles);
 
   if (item.status === "inbox") {
+    const inboxTime = formatRecentTransactionTimestamp(
+      item,
+      todayIso ?? getLocalTodayIso(),
+    );
     return (
       <Pressable
         onPress={() => onSort(item)}
@@ -52,16 +69,21 @@ export function TransactionRow({
         accessibilityLabel={`Sort ${displayMerchant} ${formattedAmount}`}
       >
         <View style={[styles.iconCircle, styles.inboxIcon]}>
-          <Ionicons name="wallet-outline" size={18} color={COLORS.primary} />
+          <Ionicons
+            name="wallet-outline"
+            size={18}
+            color={COLORS.primary}
+            importantForAccessibility="no"
+          />
         </View>
         <View style={styles.mid}>
           <Text style={styles.desc} numberOfLines={1}>
             {displayMerchant}
           </Text>
           <Text style={styles.meta} numberOfLines={1}>
-            {item.txDate}
+            {inboxTime}
             {item.cardLabel ? ` · ${item.cardLabel}` : ""}
-            {isRefund ? " · Credit" : ""}
+            {isRefund ? " · Refund" : ""}
           </Text>
         </View>
         <View style={styles.right}>
@@ -77,6 +99,7 @@ export function TransactionRow({
               name="arrow-forward"
               size={11}
               color={COLORS.primaryText}
+              importantForAccessibility="no"
             />
           </View>
         </View>
@@ -89,7 +112,7 @@ export function TransactionRow({
     vis.label,
     payerName || null,
     showScopeBadge && item.budgetScope === "together" ? "Together" : null,
-    isRefund && !isIncome ? "Credit" : null,
+    isRefund && !isIncome ? "Refund" : null,
   ].filter(Boolean);
 
   return (
@@ -111,7 +134,12 @@ export function TransactionRow({
       >
         <View style={styles.rowInner}>
           <View style={[styles.iconCircle, { backgroundColor: vis.bg }]}>
-            <Ionicons name={vis.icon} size={18} color={vis.color} />
+            <Ionicons
+              name={vis.icon}
+              size={18}
+              color={vis.color}
+              importantForAccessibility="no"
+            />
           </View>
           <View style={styles.mid}>
             <Text style={styles.desc} numberOfLines={1}>
@@ -143,7 +171,7 @@ export function TransactionRow({
       ) : null}
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   standaloneRow: {

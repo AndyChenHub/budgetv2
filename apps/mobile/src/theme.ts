@@ -1,88 +1,165 @@
 import { Platform } from "react-native";
 
-/**
- * Native iOS light-mode grouped design tokens.
- * - Grouped canvas: `#F2F2F7`
- * - Elevated card surface: `#FFFFFF`
- * - Neutral fills & separators: `#E5E5EA`, `#EEEEF0`, `#D1D1D6`
- * - Single system interactive tint: `#007AFF` (graphic/UI marks) and `#0066D6`
- *   (accessible text links and filled action buttons, >= 4.8:1 WCAG AA contrast).
- * - Secondary ink `#636366` meets WCAG AA (>= 5.4:1) on both `#FFFFFF` and `#F2F2F7`.
- */
-export const COLORS = {
-  // Grouped canvas & layered neutral surfaces
-  bg: "#F2F2F7",
-  surface: "#FFFFFF",
-  surfaceSubtle: "#EEEEF0",
-  surfaceMuted: "#F6F6F9",
-  surfaceTinted: "#FAFAFC",
-  border: "#E5E5EA",
-  divider: "#E5E5EA",
-  separator: "#D1D1D6",
+export {
+  ANDREW_ACCENT,
+  ANNIE_ACCENT,
+  COLORS,
+  EXTRA_MEMBER_ACCENTS,
+  FALLBACK_MEMBER_ACCENT,
+  TOGETHER_ACCENT,
+  type MemberAccentPalette,
+} from "./tokens";
 
-  // Label / ink scale
-  ink: "#000000",
-  inkPrimary: "#1C1C1E",
-  inkSecondary: "#48484A",
-  inkMuted: "#636366",
-  /** Non-text decorative cues (chevrons, disabled icons, muted glyphs) only. */
-  inkSubtle: "#8E8E93",
+/** Maximum readable column width (pt/px) for centered wide-viewport/tablet containers. */
+export const pageMaxWidth = 600;
 
-  // System blue interactive tint
-  tint: "#007AFF",
-  primary: "#0066D6",
-  primaryBright: "#007AFF",
-  primarySoft: "#EBF3FF",
-  primaryBorder: "#C2DCFF",
-  primaryText: "#0066D6",
-
-  // Semantic statuses (AA-verified on white and paired soft surfaces)
-  danger: "#C41E24",
-  dangerMark: "#FF3B30",
-  dangerSoft: "#FEECEE",
-  dangerBorder: "#F7C5C8",
-  warning: "#9A5100",
-  warningSoft: "#FFF4E5",
-  success: "#1B7A34",
-  successMark: "#30B050",
-  successSoft: "#EAF7ED",
-  info: "#005EA8",
-  infoSoft: "#EAF3FB",
-
-  white: "#FFFFFF",
-  scrim: "rgba(0, 0, 0, 0.36)",
-
-  // Inverted obsidian hero card tokens (Apple Card flagship slab; AA/AAA verified on #111214)
-  obsidian: "#111214",
-  obsidianRaised: "#18191D",
-  obsidianRim: "rgba(255, 255, 255, 0.09)",
-  obsidianRimTop: "rgba(255, 255, 255, 0.19)",
-  obsidianDivider: "rgba(255, 255, 255, 0.11)",
-  obsidianTrack: "rgba(255, 255, 255, 0.14)",
-  obsidianPillTrack: "rgba(255, 255, 255, 0.11)",
-  obsidianInk: "#FFFFFF",
-  obsidianInkSecondary: "#D1D1D8",
-  /** Cool-slate secondary ink on #111214 (~8.0:1 contrast). */
-  obsidianInkMuted: "#A8A8B2",
-  obsidianSuccess: "#7AE596",
-  obsidianSuccessSoft: "rgba(48, 209, 88, 0.19)",
-  obsidianDanger: "#FF8A82",
-  obsidianDangerSoft: "rgba(255, 69, 58, 0.22)",
-  obsidianTint: "#0A84FF",
-  obsidianInfo: "#70B8FF",
-  obsidianInfoSoft: "rgba(10, 132, 255, 0.22)",
-  obsidianWarning: "#FFD60A",
-  obsidianWarningSoft: "rgba(255, 214, 10, 0.2)",
-
-  // Stacked triage card deck edges & inactive trend chart bars
-  cardDeckMidBg: "#F9F9FB",
-  cardDeckMidBorder: "#DCDCE2",
-  cardDeckBackBg: "#EAEAEF",
-  cardDeckBackBorder: "#DADAE0",
-  cardHairline: "rgba(0, 0, 0, 0.06)",
-  chartBarMuted: "#D8D8DF",
-  chartBarOverMuted: "#F5B8BC",
+export const LAYOUT = {
+  pageMaxWidth,
 } as const;
+
+/** Shared semantic SF typography scale with an 11pt legibility floor. */
+export const TYPOGRAPHY = {
+  heroDisplay: {
+    fontSize: 42,
+    lineHeight: 46,
+    fontWeight: "700" as const,
+    letterSpacing: -1.2,
+  },
+  largeTitle: {
+    fontSize: 34,
+    lineHeight: 40,
+    fontWeight: "700" as const,
+    letterSpacing: -0.8,
+  },
+  title1: {
+    fontSize: 28,
+    lineHeight: 34,
+    fontWeight: "700" as const,
+    letterSpacing: -0.6,
+  },
+  title2: {
+    fontSize: 22,
+    lineHeight: 28,
+    fontWeight: "700" as const,
+    letterSpacing: -0.4,
+  },
+  title3: {
+    fontSize: 20,
+    lineHeight: 25,
+    fontWeight: "600" as const,
+    letterSpacing: -0.3,
+  },
+  headline: {
+    fontSize: 17,
+    lineHeight: 22,
+    fontWeight: "600" as const,
+    letterSpacing: -0.2,
+  },
+  body: {
+    fontSize: 16,
+    lineHeight: 22,
+    fontWeight: "400" as const,
+    letterSpacing: -0.2,
+  },
+  bodyMedium: {
+    fontSize: 16,
+    lineHeight: 22,
+    fontWeight: "500" as const,
+    letterSpacing: -0.2,
+  },
+  callout: {
+    fontSize: 15,
+    lineHeight: 20,
+    fontWeight: "400" as const,
+    letterSpacing: -0.1,
+  },
+  calloutSemibold: {
+    fontSize: 15,
+    lineHeight: 20,
+    fontWeight: "600" as const,
+    letterSpacing: -0.1,
+  },
+  subhead: {
+    fontSize: 14,
+    lineHeight: 19,
+    fontWeight: "400" as const,
+    letterSpacing: 0,
+  },
+  subheadSemibold: {
+    fontSize: 14,
+    lineHeight: 19,
+    fontWeight: "600" as const,
+    letterSpacing: 0,
+  },
+  footnote: {
+    fontSize: 13,
+    lineHeight: 18,
+    fontWeight: "400" as const,
+    letterSpacing: 0,
+  },
+  footnoteSemibold: {
+    fontSize: 13,
+    lineHeight: 18,
+    fontWeight: "600" as const,
+    letterSpacing: 0,
+  },
+  caption1: {
+    fontSize: 12,
+    lineHeight: 16,
+    fontWeight: "500" as const,
+    letterSpacing: 0.05,
+  },
+  caption1Bold: {
+    fontSize: 12,
+    lineHeight: 16,
+    fontWeight: "600" as const,
+    letterSpacing: 0.05,
+  },
+  caption2: {
+    fontSize: 11,
+    lineHeight: 14,
+    fontWeight: "500" as const,
+    letterSpacing: 0.15,
+  },
+  sectionLabel: {
+    fontSize: 11,
+    lineHeight: 14,
+    fontWeight: "600" as const,
+    letterSpacing: 0.6,
+  },
+} as const;
+
+export interface TabBarMetrics {
+  height: number;
+  paddingTop: number;
+  paddingBottom: number;
+}
+
+/**
+ * Computes bottom tab bar height & padding dynamically from the active safe-area
+ * bottom inset so Home-indicator devices, iPhone SE, Android, and web stay aligned.
+ */
+export function getTabBarMetrics(
+  bottomInset: number,
+  platformOs: string = Platform.OS,
+): TabBarMetrics {
+  const safeBottom = Number.isFinite(bottomInset) ? Math.max(0, bottomInset) : 0;
+  if (platformOs === "ios") {
+    const paddingBottom = Math.max(safeBottom, 8);
+    return {
+      paddingTop: 6,
+      paddingBottom,
+      height: 50 + paddingBottom,
+    };
+  }
+  const paddingBottom = Math.max(safeBottom, 10);
+  const baseHeight = platformOs === "android" ? 54 : 56;
+  return {
+    paddingTop: 6,
+    paddingBottom,
+    height: baseHeight + paddingBottom,
+  };
+}
 
 /** Shared crisp iOS spring & timing calibration (150–400ms). */
 export const MOTION = {
@@ -137,6 +214,23 @@ export const SHADOWS = {
       shadowOpacity: 0.05,
       shadowRadius: 14,
       shadowOffset: { width: 0, height: 3 },
+    },
+  }),
+  cardExit: Platform.select({
+    ios: {
+      shadowColor: "#000000",
+      shadowOpacity: 0.14,
+      shadowRadius: 18,
+      shadowOffset: { width: 0, height: 8 },
+    },
+    android: {
+      elevation: 10,
+    },
+    default: {
+      shadowColor: "#000000",
+      shadowOpacity: 0.14,
+      shadowRadius: 18,
+      shadowOffset: { width: 0, height: 8 },
     },
   }),
   elevated: Platform.select({
@@ -222,14 +316,36 @@ export function splitFormattedCurrency(formatted: string): {
   };
 }
 
-/** Extracts the display currency prefix (e.g. `"$"`, `"£"`, `"€"`) via Intl formatting. */
+const MAX_CURRENCY_FORMATTER_CACHE = 32;
+const currencyFormatterCache = new Map<string, Intl.NumberFormat>();
+const currencySymbolCache = new Map<string, string>();
+
+function setBoundedCache<V>(map: Map<string, V>, key: string, value: V): void {
+  if (map.size >= MAX_CURRENCY_FORMATTER_CACHE) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) map.delete(oldest);
+  }
+  map.set(key, value);
+}
+
+/** Extracts the display currency prefix (e.g. `"$"`, `"£"`, `"€"`) via cached `Intl.NumberFormat`. */
 export function getCurrencySymbol(currencyCode = "AUD", locale = "en-AU"): string {
+  const cacheKey = `${locale}::${currencyCode}`;
+  const cachedSymbol = currencySymbolCache.get(cacheKey);
+  if (cachedSymbol !== undefined) return cachedSymbol;
   try {
-    const parts = new Intl.NumberFormat(locale, {
-      style: "currency",
-      currency: currencyCode,
-    }).formatToParts(0);
-    return parts.find((p) => p.type === "currency")?.value ?? "$";
+    let formatter = currencyFormatterCache.get(cacheKey);
+    if (!formatter) {
+      formatter = new Intl.NumberFormat(locale, {
+        style: "currency",
+        currency: currencyCode,
+      });
+      setBoundedCache(currencyFormatterCache, cacheKey, formatter);
+    }
+    const symbol =
+      formatter.formatToParts(0).find((p) => p.type === "currency")?.value ?? "$";
+    setBoundedCache(currencySymbolCache, cacheKey, symbol);
+    return symbol;
   } catch {
     return "$";
   }

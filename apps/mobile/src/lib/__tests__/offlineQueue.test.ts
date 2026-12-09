@@ -4,11 +4,15 @@ import {
   type BudgetTransaction,
 } from "@budget-app/shared";
 import {
+  MAX_TRANSIENT_QUEUE_ATTEMPTS,
   OfflineMutationQueue,
   applyQueuedMutationsOverlay,
   computeRetryBackoffMs,
+  computeRetryDelayMs,
   isTransientSyncError,
+  isUnauthorizedSyncError,
   mergeServerTransaction,
+  mergeServerTransactionsBatch,
   validateMutationCommand,
   type KeyValueStorage,
   type QueuedMutation,
@@ -639,5 +643,371 @@ describe("OfflineMutationQueue (AC-008)", () => {
     expect(deleted.map((t) => t.id)).toEqual([
       "00000000-0000-4000-8000-000000000002",
     ]);
+  });
+
+  it("batch-merges authoritative server rows in one pass with ASCII descending order (PA1)", () => {
+    const makeTx = (overrides: Partial<BudgetTransaction>): BudgetTransaction => ({
+      id: "00000000-0000-4000-8000-000000000001",
+      householdId: "h1",
+      memberId: "m1",
+      source: "bank_statement",
+      status: "inbox",
+      budgetScope: "personal",
+      txDate: "2026-12-08",
+      occurredAt: "2026-12-08T00:00:00Z",
+      merchantRaw: "SHOP",
+      description: "Shop",
+      categoryType: null,
+      amountCents: 1000,
+      cardLabel: null,
+      version: 1,
+      createdAt: "2026-12-08T01:00:00Z",
+      updatedAt: "2026-12-08T01:00:00Z",
+      ...overrides,
+    });
+
+    const base = [
+      makeTx({ id: "tx-a", txDate: "2026-12-07", description: "Old" }),
+      makeTx({ id: "tx-del", txDate: "2026-12-09" }),
+      makeTx({ id: "tx-b", txDate: "2026-12-08", createdAt: "2026-12-08T01:00:00Z" }),
+    ];
+    expect(mergeServerTransactionsBatch(base, [])).toEqual(base);
+
+    const merged = mergeServerTransactionsBatch(base, [
+      makeTx({ id: "tx-a", txDate: "2026-12-07", description: "Updated", version: 2 }),
+      makeTx({ id: "tx-del", txDate: "2026-12-09", status: "deleted" }),
+      makeTx({ id: "tx-c", txDate: "2026-12-08", createdAt: "2026-12-08T01:00:00Z" }),
+      makeTx({ id: "tx-d", txDate: "2026-12-08", createdAt: "2026-12-08T02:00:00Z" }),
+      makeTx({ id: "tx-e", txDate: "2026-12-10", createdAt: "2026-12-10T00:00:00Z" }),
+    ]);
+
+    expect(merged.map((t) => t.id)).toEqual(["tx-e", "tx-d", "tx-c", "tx-b", "tx-a"]);
+    expect(merged.find((t) => t.id === "tx-a")?.description).toBe("Updated");
+  });
+
+  it("quarantines malformed persisted queue entries and resets corrupt JSON to [] (PA4)", async () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      const storage = makeMemoryStorage();
+      await storage.setItem("budget_app_offline_queue_v1", "{not valid json");
+      const qBadJson = new OfflineMutationQueue(storage);
+      expect(await qBadJson.load()).toEqual([]);
+      expect(await storage.getItem("budget_app_offline_queue_v1")).toBe("[]");
+
+      await storage.setItem("budget_app_offline_queue_v1", JSON.stringify({ not: "array" }));
+      const qNonArray = new OfflineMutationQueue(storage);
+      expect(await qNonArray.load()).toEqual([]);
+      expect(await storage.getItem("budget_app_offline_queue_v1")).toBe("[]");
+
+      const validEntry: QueuedMutation = {
+        idempotencyKey: "00000000-0000-4000-8000-000000001111",
+        enqueuedAt: "2026-12-09T00:00:00.000Z",
+        attempts: 1,
+        lastError: "Load failed",
+        command: {
+          kind: "dismiss_inbox",
+          payload: {
+            transactionId: "00000000-0000-4000-8000-000000001101",
+            expectedVersion: 1,
+            idempotencyKey: "00000000-0000-4000-8000-000000001111",
+          },
+        },
+      };
+      await storage.setItem(
+        "budget_app_offline_queue_v1",
+        JSON.stringify([
+          null,
+          { idempotencyKey: "", enqueuedAt: "2026-12-09T00:00:00Z", attempts: 0, lastError: null, command: {} },
+          { ...validEntry, attempts: -1 },
+          { ...validEntry, enqueuedAt: "not-a-date" },
+          { ...validEntry, idempotencyKey: "00000000-0000-4000-8000-000000009999" },
+          { ...validEntry, command: { kind: "unknown_kind", payload: {} } },
+          {
+            ...validEntry,
+            command: {
+              kind: "dismiss_inbox",
+              payload: { transactionId: "not-a-uuid", expectedVersion: 1, idempotencyKey: validEntry.idempotencyKey },
+            },
+          },
+          validEntry,
+          validEntry, // duplicate idempotencyKey dropped
+        ]),
+      );
+
+      const qMixed = new OfflineMutationQueue(storage);
+      const loaded = await qMixed.load();
+      expect(loaded).toHaveLength(1);
+      expect(loaded[0]?.idempotencyKey).toBe(validEntry.idempotencyKey);
+      const persisted = JSON.parse((await storage.getItem("budget_app_offline_queue_v1"))!);
+      expect(persisted).toHaveLength(1);
+
+      const failingStorage: KeyValueStorage = {
+        getItem: async () => {
+          throw new Error("disk error");
+        },
+        setItem: async () => {
+          throw new Error("disk full");
+        },
+      };
+      const qFail = new OfflineMutationQueue(failingStorage);
+      await expect(qFail.load()).resolves.toEqual([]);
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it("coalesces pending edit_logged mutations with the same (transactionId, expectedVersion) in place (PA22)", async () => {
+    const queue = new OfflineMutationQueue(makeMemoryStorage());
+    await queue.load();
+    const txA = "00000000-0000-4000-8000-000000002001";
+    const txB = "00000000-0000-4000-8000-000000002002";
+
+    await queue.enqueue({
+      kind: "edit_logged",
+      payload: {
+        transactionId: txA,
+        expectedVersion: 2,
+        txDate: "2026-12-09",
+        description: "First Draft",
+        categoryType: "DINING OUT",
+        amountCents: 1200,
+        idempotencyKey: "00000000-0000-4000-8000-000000002101",
+      },
+    });
+    await queue.enqueue({
+      kind: "dismiss_inbox",
+      payload: {
+        transactionId: txB,
+        expectedVersion: 1,
+        idempotencyKey: "00000000-0000-4000-8000-000000002102",
+      },
+    });
+    await queue.enqueue({
+      kind: "edit_logged",
+      payload: {
+        transactionId: txA,
+        expectedVersion: 2,
+        txDate: "2026-12-09",
+        description: "Second Draft",
+        categoryType: "GROCERIES",
+        amountCents: 1550,
+        idempotencyKey: "00000000-0000-4000-8000-000000002103",
+      },
+    });
+    // Sequential edit targeting the next optimistic version remains separate.
+    await queue.enqueue({
+      kind: "edit_logged",
+      payload: {
+        transactionId: txA,
+        expectedVersion: 3,
+        txDate: "2026-12-09",
+        description: "Chained Edit",
+        categoryType: "GROCERIES",
+        amountCents: 1700,
+        idempotencyKey: "00000000-0000-4000-8000-000000002104",
+      },
+    });
+
+    const items = queue.getItems();
+    expect(items).toHaveLength(3);
+    expect(items[0]?.idempotencyKey).toBe("00000000-0000-4000-8000-000000002103");
+    expect(items[0]?.command.kind === "edit_logged" && items[0].command.payload.description).toBe(
+      "Second Draft",
+    );
+    expect(items[1]?.idempotencyKey).toBe("00000000-0000-4000-8000-000000002102");
+    expect(items[2]?.idempotencyKey).toBe("00000000-0000-4000-8000-000000002104");
+  });
+
+  it("drops subsequent chained mutations for the same transactionId on 409 conflict or permanent rejection (PA3)", async () => {
+    const queue = new OfflineMutationQueue(makeMemoryStorage());
+    await queue.load();
+    const txConflict = "00000000-0000-4000-8000-000000003001";
+    const txReject = "00000000-0000-4000-8000-000000003002";
+    const txOk = "00000000-0000-4000-8000-000000003003";
+
+    await queue.enqueue({
+      kind: "edit_logged",
+      payload: {
+        transactionId: txConflict,
+        expectedVersion: 1,
+        txDate: "2026-12-09",
+        description: "Edit 1",
+        categoryType: "DINING OUT",
+        amountCents: 500,
+        idempotencyKey: "00000000-0000-4000-8000-000000003101",
+      },
+    });
+    await queue.enqueue({
+      kind: "edit_logged",
+      payload: {
+        transactionId: txConflict,
+        expectedVersion: 2,
+        txDate: "2026-12-09",
+        description: "Edit 2 chained",
+        categoryType: "DINING OUT",
+        amountCents: 600,
+        idempotencyKey: "00000000-0000-4000-8000-000000003102",
+      },
+    });
+    await queue.enqueue({
+      kind: "edit_logged",
+      payload: {
+        transactionId: txReject,
+        expectedVersion: 1,
+        txDate: "2026-12-09",
+        description: "Bad edit",
+        categoryType: "DINING OUT",
+        amountCents: 500,
+        idempotencyKey: "00000000-0000-4000-8000-000000003201",
+      },
+    });
+    await queue.enqueue({
+      kind: "delete_tx",
+      payload: {
+        transactionId: txReject,
+        expectedVersion: 2,
+        idempotencyKey: "00000000-0000-4000-8000-000000003202",
+      },
+    });
+    await queue.enqueue({
+      kind: "dismiss_inbox",
+      payload: {
+        transactionId: txOk,
+        expectedVersion: 1,
+        idempotencyKey: "00000000-0000-4000-8000-000000003301",
+      },
+    });
+
+    const executed: string[] = [];
+    const conflictKeys: string[] = [];
+    const rejectedKeys: string[] = [];
+    const summary = await queue.flush(
+      async (item) => {
+        executed.push(item.idempotencyKey.slice(-4));
+        if (item.idempotencyKey.endsWith("3101")) {
+          throw new OptimisticConcurrencyError("Version conflict", null);
+        }
+        if (item.idempotencyKey.endsWith("3201")) {
+          throw new Error("permission denied");
+        }
+      },
+      {
+        isRetryableError: isTransientSyncError,
+        onItemConflict: (r) => conflictKeys.push(r.mutation.idempotencyKey.slice(-4)),
+        onItemRejected: (r) => rejectedKeys.push(r.mutation.idempotencyKey.slice(-4)),
+      },
+    );
+
+    expect(executed).toEqual(["3101", "3201", "3301"]);
+    expect(summary.succeeded).toBe(1);
+    expect(summary.conflicts.map((c) => c.mutation.idempotencyKey.slice(-4))).toEqual([
+      "3101",
+      "3102",
+    ]);
+    expect(conflictKeys).toEqual(["3101", "3102"]);
+    expect(summary.rejected.map((r) => r.mutation.idempotencyKey.slice(-4))).toEqual([
+      "3201",
+      "3202",
+    ]);
+    expect(rejectedKeys).toEqual(["3201", "3202"]);
+    expect(queue.getItems()).toHaveLength(0);
+  });
+
+  it("strictly classifies transient errors without blank/UUID false positives and computes jittered delay (PA6)", () => {
+    expect(isTransientSyncError("")).toBe(false);
+    expect(isTransientSyncError("   ")).toBe(false);
+    expect(isTransientSyncError(new Error(""))).toBe(false);
+    expect(isTransientSyncError(new Error("   "))).toBe(false);
+    expect(isTransientSyncError(null)).toBe(false);
+    expect(isTransientSyncError(undefined)).toBe(false);
+    expect(
+      isTransientSyncError(
+        new Error("Transaction 00000000-0000-4010-8000-000000000500 not found"),
+      ),
+    ).toBe(false);
+    expect(isTransientSyncError(new Error("User aborted validation"))).toBe(false);
+    expect(isTransientSyncError(new Error("Could not prefetch category"))).toBe(false);
+    expect(isTransientSyncError(new TypeError("Cannot read properties of undefined"))).toBe(
+      false,
+    );
+    expect(isTransientSyncError({ status: 400, message: "Bad request" })).toBe(false);
+    expect(isTransientSyncError({ status: 403, message: "Forbidden" })).toBe(false);
+    expect(isTransientSyncError({ status: 422, message: "Unprocessable" })).toBe(false);
+
+    expect(isTransientSyncError({ status: 401, message: "" })).toBe(true);
+    expect(isTransientSyncError({ status: 408 })).toBe(true);
+    expect(isTransientSyncError({ status: 425 })).toBe(true);
+    expect(isTransientSyncError({ status: 429 })).toBe(true);
+    expect(isTransientSyncError({ status: 500 })).toBe(true);
+    expect(isTransientSyncError({ statusCode: 504 })).toBe(true);
+
+    const abortErr = new Error("canceled");
+    abortErr.name = "AbortError";
+    const timeoutErr = new Error("elapsed");
+    timeoutErr.name = "TimeoutError";
+    expect(isTransientSyncError(abortErr)).toBe(true);
+    expect(isTransientSyncError(timeoutErr)).toBe(true);
+    expect(isTransientSyncError(new TypeError("Failed to fetch"))).toBe(true);
+    expect(isTransientSyncError(new Error("socket hang up"))).toBe(true);
+    expect(isTransientSyncError(new Error("read ECONNRESET"))).toBe(true);
+    expect(isTransientSyncError(new Error("Request timed out"))).toBe(true);
+    expect(isTransientSyncError(new Error("Device is offline"))).toBe(true);
+
+    expect(isUnauthorizedSyncError({ status: 401 })).toBe(true);
+    expect(isUnauthorizedSyncError(new Error("JWT expired"))).toBe(true);
+    expect(
+      isUnauthorizedSyncError(new Error("Row 00000000-0000-4010-8000-000000000401 missing")),
+    ).toBe(false);
+
+    expect(MAX_TRANSIENT_QUEUE_ATTEMPTS).toBe(8);
+    expect(computeRetryDelayMs(1, () => 0)).toBe(1_700);
+    expect(computeRetryDelayMs(1, () => 1)).toBe(2_000);
+    expect(computeRetryDelayMs(3, () => 1)).toBe(8_000);
+    expect(computeRetryDelayMs(20, () => 1)).toBe(60_000);
+    expect(computeRetryDelayMs(20, () => 0)).toBe(51_000);
+  });
+
+  it("remaps matching categoryType entries on queued offline commands (SD6)", async () => {
+    const storage = makeMemoryStorage();
+    const queue = new OfflineMutationQueue(storage);
+    await queue.load();
+
+    await queue.enqueue({
+      kind: "create_manual",
+      payload: {
+        householdId: "00000000-0000-4000-8000-000000000001",
+        memberId: "00000000-0000-4000-8000-000000000010",
+        status: "logged",
+        txDate: "2026-12-09",
+        description: "Vet",
+        categoryType: "Pet Care",
+        amountCents: 9000,
+        clientMutationId: "00000000-0000-4000-8000-000000004001",
+      },
+    });
+    await queue.enqueue({
+      kind: "edit_logged",
+      payload: {
+        transactionId: "00000000-0000-4000-8000-000000004100",
+        expectedVersion: 1,
+        txDate: "2026-12-09",
+        description: "Grocer",
+        categoryType: "GROCERIES",
+        amountCents: 4500,
+        idempotencyKey: "00000000-0000-4000-8000-000000004002",
+      },
+    });
+
+    const changed = await queue.remapQueuedCategory("PET CARE", "ANIMALS");
+    expect(changed).toBe(1);
+
+    const reloaded = new OfflineMutationQueue(storage);
+    const items = await reloaded.load();
+    expect(items[0]?.command.kind === "create_manual" && items[0].command.payload.categoryType).toBe(
+      "ANIMALS",
+    );
+    expect(items[1]?.command.kind === "edit_logged" && items[1].command.payload.categoryType).toBe(
+      "GROCERIES",
+    );
   });
 });

@@ -89,6 +89,38 @@ describe("appUpdate version parsing & comparison", () => {
     expect(isAllowedGithubDownloadUrl("https://evil.example.com/app.ipa")).toBe(
       false,
     );
+    // Scope github.com URLs strictly to /<repo>/releases and reject traversal (SD16).
+    expect(
+      isAllowedGithubDownloadUrl(
+        "https://github.com/AndyChenHub/budgetv2/releases",
+      ),
+    ).toBe(true);
+    expect(
+      isAllowedGithubDownloadUrl(
+        "https://github.com/evil/budgetv2/releases/download/v1.0.0/app.ipa",
+      ),
+    ).toBe(false);
+    expect(
+      isAllowedGithubDownloadUrl(
+        "https://github.com/AndyChenHub/budgetv2/blob/main/app.ipa",
+      ),
+    ).toBe(false);
+    expect(
+      isAllowedGithubDownloadUrl(
+        "https://github.com/AndyChenHub/budgetv2/releases/download/%2e%2e/app.ipa",
+      ),
+    ).toBe(false);
+    expect(
+      isAllowedGithubDownloadUrl(
+        "https://raw.githubusercontent.com/evil/repo/main/app.ipa",
+      ),
+    ).toBe(false);
+    expect(
+      isAllowedGithubDownloadUrl(
+        "https://github.com/other/app/releases/download/v1.0.0/app.ipa",
+        "other/app",
+      ),
+    ).toBe(true);
   });
 
   it("normalizes GitHub repo slugs and builds FlareStore source.json URL", () => {

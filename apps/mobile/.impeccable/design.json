@@ -1,12 +1,12 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-08T09:10:00Z",
+  "generatedAt": "2026-12-09T13:00:00Z",
   "title": "Design System: Budget App",
   "extensions": {
     "colorMeta": {
       "primary": {
         "role": "primary",
-        "displayName": "Accessible System Blue",
+        "displayName": "Accessible System Blue (also primaryText & ANNIE_ACCENT.color)",
         "canonical": "oklch(53% 0.19 257.2)",
         "tonalRamp": [
           "oklch(15% 0.066 257.2)",
@@ -19,9 +19,24 @@
           "oklch(95% 0.03 257.2)"
         ]
       },
+      "primary-busy": {
+        "role": "primary",
+        "displayName": "Primary Busy Blue (opacity: 1 submitting CTA)",
+        "canonical": "oklch(44.2% 0.155 256.8)",
+        "tonalRamp": [
+          "oklch(15% 0.054 256.8)",
+          "oklch(27% 0.096 256.8)",
+          "oklch(39% 0.132 256.8)",
+          "oklch(51% 0.155 256.8)",
+          "oklch(63% 0.143 256.8)",
+          "oklch(75% 0.105 256.8)",
+          "oklch(86% 0.059 256.8)",
+          "oklch(95% 0.025 256.8)"
+        ]
+      },
       "tint": {
         "role": "primary",
-        "displayName": "iOS System Blue",
+        "displayName": "iOS System Blue (non-text marks; also primaryBright)",
         "canonical": "oklch(60.3% 0.218 257.4)",
         "tonalRamp": [
           "oklch(15% 0.076 257.4)",
@@ -66,7 +81,7 @@
       },
       "grouped-canvas": {
         "role": "neutral",
-        "displayName": "iOS Grouped Canvas",
+        "displayName": "iOS Grouped Canvas (COLORS.bg)",
         "canonical": "oklch(96.3% 0.007 286.3)",
         "tonalRamp": [
           "oklch(15% 0.002 286.3)",
@@ -81,7 +96,7 @@
       },
       "elevated-surface": {
         "role": "neutral",
-        "displayName": "Pure Card White",
+        "displayName": "Pure Card White (surface / white / obsidianInk)",
         "canonical": "oklch(100% 0 0)",
         "tonalRamp": [
           "oklch(15% 0 0)",
@@ -96,7 +111,7 @@
       },
       "surface-tinted": {
         "role": "neutral",
-        "displayName": "Docked Whisper Gray",
+        "displayName": "Docked Whisper Grey",
         "canonical": "oklch(98.6% 0.003 286.4)",
         "tonalRamp": [
           "oklch(15% 0.001 286.4)",
@@ -106,7 +121,7 @@
           "oklch(63% 0.003 286.4)",
           "oklch(75% 0.002 286.4)",
           "oklch(86% 0.001 286.4)",
-          "oklch(95% 0 286.4)"
+          "oklch(95% 0 0)"
         ]
       },
       "surface-muted": {
@@ -126,7 +141,7 @@
       },
       "surface-subtle": {
         "role": "neutral",
-        "displayName": "Segmented Track Gray",
+        "displayName": "Segmented Track Grey",
         "canonical": "oklch(95% 0.003 286.3)",
         "tonalRamp": [
           "oklch(15% 0.001 286.3)",
@@ -136,12 +151,12 @@
           "oklch(63% 0.003 286.3)",
           "oklch(75% 0.002 286.3)",
           "oklch(86% 0.001 286.3)",
-          "oklch(95% 0 286.3)"
+          "oklch(95% 0 0)"
         ]
       },
       "hairline-divider": {
         "role": "neutral",
-        "displayName": "Hairline Mist",
+        "displayName": "Hairline Mist (border / divider)",
         "canonical": "oklch(92.3% 0.007 286.3)",
         "tonalRamp": [
           "oklch(15% 0.002 286.3)",
@@ -156,7 +171,7 @@
       },
       "separator-strong": {
         "role": "neutral",
-        "displayName": "System Separator Gray",
+        "displayName": "System Separator Grey",
         "canonical": "oklch(86.2% 0.007 286.3)",
         "tonalRamp": [
           "oklch(15% 0.002 286.3)",
@@ -167,6 +182,156 @@
           "oklch(75% 0.005 286.3)",
           "oklch(86% 0.003 286.3)",
           "oklch(95% 0.001 286.3)"
+        ]
+      },
+      "tab-bar-ios": {
+        "role": "neutral",
+        "displayName": "iOS Translucent Tab Bar",
+        "canonical": "oklch(100% 0 0 / 0.94)",
+        "tonalRamp": [
+          "oklch(15% 0 0)",
+          "oklch(27% 0 0)",
+          "oklch(39% 0 0)",
+          "oklch(51% 0 0)",
+          "oklch(63% 0 0)",
+          "oklch(75% 0 0)",
+          "oklch(86% 0 0)",
+          "oklch(95% 0 0)"
+        ]
+      },
+      "scroll-edge-light": {
+        "role": "neutral",
+        "displayName": "Light Horizontal Scroll Edge Fade",
+        "canonical": "oklch(95% 0.003 286.3 / 0.9)",
+        "tonalRamp": [
+          "oklch(15% 0.001 286.3)",
+          "oklch(27% 0.002 286.3)",
+          "oklch(39% 0.003 286.3)",
+          "oklch(51% 0.003 286.3)",
+          "oklch(63% 0.003 286.3)",
+          "oklch(75% 0.002 286.3)",
+          "oklch(86% 0.001 286.3)",
+          "oklch(95% 0 0)"
+        ]
+      },
+      "scroll-edge-obsidian": {
+        "role": "neutral",
+        "displayName": "Obsidian Horizontal Scroll Edge Fade",
+        "canonical": "oklch(21.4% 0.008 274.5 / 0.88)",
+        "tonalRamp": [
+          "oklch(15% 0.003 274.5)",
+          "oklch(27% 0.005 274.5)",
+          "oklch(39% 0.007 274.5)",
+          "oklch(51% 0.008 274.5)",
+          "oklch(63% 0.007 274.5)",
+          "oklch(75% 0.005 274.5)",
+          "oklch(86% 0.003 274.5)",
+          "oklch(95% 0.001 274.5)"
+        ]
+      },
+      "card-deck-mid-bg": {
+        "role": "neutral",
+        "displayName": "Triage Deck Mid Card Surface",
+        "canonical": "oklch(98.3% 0.003 286.4)",
+        "tonalRamp": [
+          "oklch(15% 0.001 286.4)",
+          "oklch(27% 0.002 286.4)",
+          "oklch(39% 0.003 286.4)",
+          "oklch(51% 0.003 286.4)",
+          "oklch(63% 0.003 286.4)",
+          "oklch(75% 0.002 286.4)",
+          "oklch(86% 0.001 286.4)",
+          "oklch(95% 0 0)"
+        ]
+      },
+      "card-deck-mid-border": {
+        "role": "neutral",
+        "displayName": "Triage Deck Mid Card Border",
+        "canonical": "oklch(89.6% 0.008 286.2)",
+        "tonalRamp": [
+          "oklch(15% 0.003 286.2)",
+          "oklch(27% 0.005 286.2)",
+          "oklch(39% 0.007 286.2)",
+          "oklch(51% 0.008 286.2)",
+          "oklch(63% 0.007 286.2)",
+          "oklch(75% 0.005 286.2)",
+          "oklch(86% 0.003 286.2)",
+          "oklch(95% 0.001 286.2)"
+        ]
+      },
+      "card-deck-back-bg": {
+        "role": "neutral",
+        "displayName": "Triage Deck Back Card Surface",
+        "canonical": "oklch(93.8% 0.007 286.3)",
+        "tonalRamp": [
+          "oklch(15% 0.002 286.3)",
+          "oklch(27% 0.004 286.3)",
+          "oklch(39% 0.006 286.3)",
+          "oklch(51% 0.007 286.3)",
+          "oklch(63% 0.006 286.3)",
+          "oklch(75% 0.005 286.3)",
+          "oklch(86% 0.003 286.3)",
+          "oklch(95% 0.001 286.3)"
+        ]
+      },
+      "card-deck-back-border": {
+        "role": "neutral",
+        "displayName": "Triage Deck Back Card Border",
+        "canonical": "oklch(89% 0.008 286.2)",
+        "tonalRamp": [
+          "oklch(15% 0.003 286.2)",
+          "oklch(27% 0.005 286.2)",
+          "oklch(39% 0.007 286.2)",
+          "oklch(51% 0.008 286.2)",
+          "oklch(63% 0.007 286.2)",
+          "oklch(75% 0.005 286.2)",
+          "oklch(86% 0.003 286.2)",
+          "oklch(95% 0.001 286.2)"
+        ]
+      },
+      "card-hairline": {
+        "role": "neutral",
+        "displayName": "Triage Front Card Hairline",
+        "canonical": "oklch(0% 0 0 / 0.06)",
+        "tonalRamp": [
+          "oklch(15% 0 0)",
+          "oklch(27% 0 0)",
+          "oklch(39% 0 0)",
+          "oklch(51% 0 0)",
+          "oklch(63% 0 0)",
+          "oklch(75% 0 0)",
+          "oklch(86% 0 0)",
+          "oklch(95% 0 0)"
+        ]
+      },
+      "chart-bar-muted": {
+        "role": "neutral",
+        "displayName": "Inactive Trend Bar Grey (3.08:1 SC 1.4.11)",
+        "canonical": "oklch(66.3% 0.017 266.2)",
+        "tonalRamp": [
+          "oklch(15% 0.006 266.2)",
+          "oklch(27% 0.011 266.2)",
+          "oklch(39% 0.014 266.2)",
+          "oklch(51% 0.017 266.2)",
+          "oklch(63% 0.016 266.2)",
+          "oklch(75% 0.012 266.2)",
+          "oklch(86% 0.006 266.2)",
+          "oklch(95% 0.003 266.2)"
+        ]
+      },
+      "chart-bar-over-muted": {
+        "role": "semantic",
+        "displayName": "Inactive Over-Budget Trend Bar Rose (3.58:1 SC 1.4.11)",
+        "canonical": "oklch(64.3% 0.15 22.2)",
+        "tonalRamp": [
+          "oklch(15% 0.053 22.2)",
+          "oklch(27% 0.093 22.2)",
+          "oklch(39% 0.128 22.2)",
+          "oklch(51% 0.15 22.2)",
+          "oklch(63% 0.138 22.2)",
+          "oklch(75% 0.102 22.2)",
+          "oklch(86% 0.057 22.2)",
+          "oklch(95% 0.024 22.2)"
         ]
       },
       "ink-black": {
@@ -211,12 +376,12 @@
           "oklch(63% 0.003 286.3)",
           "oklch(75% 0.002 286.3)",
           "oklch(86% 0.001 286.3)",
-          "oklch(95% 0 286.3)"
+          "oklch(95% 0 0)"
         ]
       },
       "ink-muted": {
         "role": "neutral",
-        "displayName": "Accessible Slate Ink",
+        "displayName": "Accessible Slate Ink (lightest readable text ink)",
         "canonical": "oklch(50.1% 0.005 286.2)",
         "tonalRamp": [
           "oklch(15% 0.002 286.2)",
@@ -231,7 +396,7 @@
       },
       "ink-subtle": {
         "role": "neutral",
-        "displayName": "Decorative Chrome Gray",
+        "displayName": "Decorative Chrome Grey (non-text cues only)",
         "canonical": "oklch(64.8% 0.007 286.2)",
         "tonalRamp": [
           "oklch(15% 0.002 286.2)",
@@ -242,6 +407,21 @@
           "oklch(75% 0.005 286.2)",
           "oklch(86% 0.003 286.2)",
           "oklch(95% 0.001 286.2)"
+        ]
+      },
+      "modal-scrim": {
+        "role": "neutral",
+        "displayName": "Modal Backdrop Scrim",
+        "canonical": "oklch(0% 0 0 / 0.36)",
+        "tonalRamp": [
+          "oklch(15% 0 0)",
+          "oklch(27% 0 0)",
+          "oklch(39% 0 0)",
+          "oklch(51% 0 0)",
+          "oklch(63% 0 0)",
+          "oklch(75% 0 0)",
+          "oklch(86% 0 0)",
+          "oklch(95% 0 0)"
         ]
       },
       "danger": {
@@ -261,7 +441,7 @@
       },
       "danger-mark": {
         "role": "semantic",
-        "displayName": "iOS Signal Red",
+        "displayName": "iOS Signal Red (non-text bar & cap mark)",
         "canonical": "oklch(65.4% 0.232 28.7)",
         "tonalRamp": [
           "oklch(15% 0.081 28.7)",
@@ -336,7 +516,7 @@
       },
       "success": {
         "role": "semantic",
-        "displayName": "Accessible Credit Green",
+        "displayName": "Accessible Credit Green (also ANDREW_ACCENT.color)",
         "canonical": "oklch(51% 0.136 147.6)",
         "tonalRamp": [
           "oklch(15% 0.048 147.6)",
@@ -349,19 +529,34 @@
           "oklch(95% 0.022 147.6)"
         ]
       },
+      "success-busy": {
+        "role": "semantic",
+        "displayName": "Success Busy Green (opacity: 1 submitting CTA)",
+        "canonical": "oklch(42.1% 0.11 148.3)",
+        "tonalRamp": [
+          "oklch(15% 0.039 148.3)",
+          "oklch(27% 0.068 148.3)",
+          "oklch(39% 0.094 148.3)",
+          "oklch(51% 0.11 148.3)",
+          "oklch(63% 0.101 148.3)",
+          "oklch(75% 0.075 148.3)",
+          "oklch(86% 0.042 148.3)",
+          "oklch(95% 0.018 148.3)"
+        ]
+      },
       "success-mark": {
         "role": "semantic",
-        "displayName": "Goal Completion Green",
-        "canonical": "oklch(66.7% 0.175 147.6)",
+        "displayName": "Verified Status Green (4.52:1 on white)",
+        "canonical": "oklch(55.2% 0.145 148.2)",
         "tonalRamp": [
-          "oklch(15% 0.061 147.6)",
-          "oklch(27% 0.108 147.6)",
-          "oklch(39% 0.149 147.6)",
-          "oklch(51% 0.175 147.6)",
-          "oklch(63% 0.161 147.6)",
-          "oklch(75% 0.119 147.6)",
-          "oklch(86% 0.066 147.6)",
-          "oklch(95% 0.028 147.6)"
+          "oklch(15% 0.051 148.2)",
+          "oklch(27% 0.09 148.2)",
+          "oklch(39% 0.123 148.2)",
+          "oklch(51% 0.145 148.2)",
+          "oklch(63% 0.133 148.2)",
+          "oklch(75% 0.099 148.2)",
+          "oklch(86% 0.055 148.2)",
+          "oklch(95% 0.023 148.2)"
         ]
       },
       "success-soft": {
@@ -409,190 +604,40 @@
           "oklch(95% 0.002 244.7)"
         ]
       },
-      "category-groceries": {
-        "role": "category",
-        "displayName": "Groceries Forest Green",
-        "canonical": "oklch(47.5% 0.123 147.7)",
+      "obsidian": {
+        "role": "obsidian",
+        "displayName": "Matte Obsidian Hero Body (#111214)",
+        "canonical": "oklch(18.2% 0.004 264.5)",
         "tonalRamp": [
-          "oklch(15% 0.043 147.7)",
-          "oklch(27% 0.076 147.7)",
-          "oklch(39% 0.105 147.7)",
-          "oklch(51% 0.123 147.7)",
-          "oklch(63% 0.113 147.7)",
-          "oklch(75% 0.084 147.7)",
-          "oklch(86% 0.047 147.7)",
-          "oklch(95% 0.02 147.7)"
+          "oklch(15% 0.001 264.5)",
+          "oklch(27% 0.002 264.5)",
+          "oklch(39% 0.003 264.5)",
+          "oklch(51% 0.004 264.5)",
+          "oklch(63% 0.004 264.5)",
+          "oklch(75% 0.003 264.5)",
+          "oklch(86% 0.002 264.5)",
+          "oklch(95% 0.001 264.5)"
         ]
       },
-      "category-dining": {
-        "role": "category",
-        "displayName": "Dining Out Burnt Amber",
-        "canonical": "oklch(51.5% 0.128 54.5)",
+      "obsidian-raised": {
+        "role": "obsidian",
+        "displayName": "Stepped Obsidian Telemetry Deck (#18191D)",
+        "canonical": "oklch(21.4% 0.008 274.5)",
         "tonalRamp": [
-          "oklch(15% 0.045 54.5)",
-          "oklch(27% 0.079 54.5)",
-          "oklch(39% 0.109 54.5)",
-          "oklch(51% 0.128 54.5)",
-          "oklch(63% 0.118 54.5)",
-          "oklch(75% 0.087 54.5)",
-          "oklch(86% 0.049 54.5)",
-          "oklch(95% 0.02 54.5)"
+          "oklch(15% 0.003 274.5)",
+          "oklch(27% 0.005 274.5)",
+          "oklch(39% 0.007 274.5)",
+          "oklch(51% 0.008 274.5)",
+          "oklch(63% 0.007 274.5)",
+          "oklch(75% 0.005 274.5)",
+          "oklch(86% 0.003 274.5)",
+          "oklch(95% 0.001 274.5)"
         ]
       },
-      "category-shopping": {
-        "role": "category",
-        "displayName": "Shopping Berry Rose",
-        "canonical": "oklch(50.7% 0.19 13.1)",
-        "tonalRamp": [
-          "oklch(15% 0.066 13.1)",
-          "oklch(27% 0.118 13.1)",
-          "oklch(39% 0.162 13.1)",
-          "oklch(51% 0.19 13.1)",
-          "oklch(63% 0.175 13.1)",
-          "oklch(75% 0.129 13.1)",
-          "oklch(86% 0.072 13.1)",
-          "oklch(95% 0.03 13.1)"
-        ]
-      },
-      "category-shopping-soft": {
-        "role": "category",
-        "displayName": "Shopping Rose Wash",
-        "canonical": "oklch(95.7% 0.023 0.5)",
-        "tonalRamp": [
-          "oklch(15% 0.008 0.5)",
-          "oklch(27% 0.014 0.5)",
-          "oklch(39% 0.02 0.5)",
-          "oklch(51% 0.023 0.5)",
-          "oklch(63% 0.021 0.5)",
-          "oklch(75% 0.016 0.5)",
-          "oklch(86% 0.009 0.5)",
-          "oklch(95% 0.004 0.5)"
-        ]
-      },
-      "category-travel": {
-        "role": "category",
-        "displayName": "Travel Cobalt Blue",
-        "canonical": "oklch(49.8% 0.176 256.9)",
-        "tonalRamp": [
-          "oklch(15% 0.062 256.9)",
-          "oklch(27% 0.109 256.9)",
-          "oklch(39% 0.15 256.9)",
-          "oklch(51% 0.176 256.9)",
-          "oklch(63% 0.162 256.9)",
-          "oklch(75% 0.12 256.9)",
-          "oklch(86% 0.067 256.9)",
-          "oklch(95% 0.028 256.9)"
-        ]
-      },
-      "category-auto": {
-        "role": "category",
-        "displayName": "Auto Indigo",
-        "canonical": "oklch(44.6% 0.182 277.5)",
-        "tonalRamp": [
-          "oklch(15% 0.064 277.5)",
-          "oklch(27% 0.113 277.5)",
-          "oklch(39% 0.155 277.5)",
-          "oklch(51% 0.182 277.5)",
-          "oklch(63% 0.167 277.5)",
-          "oklch(75% 0.124 277.5)",
-          "oklch(86% 0.069 277.5)",
-          "oklch(95% 0.029 277.5)"
-        ]
-      },
-      "category-auto-soft": {
-        "role": "category",
-        "displayName": "Auto Indigo Wash",
-        "canonical": "oklch(95.6% 0.019 286)",
-        "tonalRamp": [
-          "oklch(15% 0.007 286)",
-          "oklch(27% 0.012 286)",
-          "oklch(39% 0.016 286)",
-          "oklch(51% 0.019 286)",
-          "oklch(63% 0.017 286)",
-          "oklch(75% 0.013 286)",
-          "oklch(86% 0.007 286)",
-          "oklch(95% 0.003 286)"
-        ]
-      },
-      "category-entertainment": {
-        "role": "category",
-        "displayName": "Entertainment Plum",
-        "canonical": "oklch(47.5% 0.168 312.8)",
-        "tonalRamp": [
-          "oklch(15% 0.059 312.8)",
-          "oklch(27% 0.104 312.8)",
-          "oklch(39% 0.143 312.8)",
-          "oklch(51% 0.168 312.8)",
-          "oklch(63% 0.155 312.8)",
-          "oklch(75% 0.114 312.8)",
-          "oklch(86% 0.064 312.8)",
-          "oklch(95% 0.027 312.8)"
-        ]
-      },
-      "category-entertainment-soft": {
-        "role": "category",
-        "displayName": "Entertainment Plum Wash",
-        "canonical": "oklch(95.5% 0.023 310.7)",
-        "tonalRamp": [
-          "oklch(15% 0.008 310.7)",
-          "oklch(27% 0.014 310.7)",
-          "oklch(39% 0.02 310.7)",
-          "oklch(51% 0.023 310.7)",
-          "oklch(63% 0.021 310.7)",
-          "oklch(75% 0.016 310.7)",
-          "oklch(86% 0.009 310.7)",
-          "oklch(95% 0.004 310.7)"
-        ]
-      },
-      "category-personal-care": {
-        "role": "category",
-        "displayName": "Personal Care Cerulean",
-        "canonical": "oklch(48.1% 0.094 229.5)",
-        "tonalRamp": [
-          "oklch(15% 0.033 229.5)",
-          "oklch(27% 0.058 229.5)",
-          "oklch(39% 0.08 229.5)",
-          "oklch(51% 0.094 229.5)",
-          "oklch(63% 0.086 229.5)",
-          "oklch(75% 0.064 229.5)",
-          "oklch(86% 0.036 229.5)",
-          "oklch(95% 0.015 229.5)"
-        ]
-      },
-      "category-personal-care-soft": {
-        "role": "category",
-        "displayName": "Personal Care Wash",
-        "canonical": "oklch(96.4% 0.017 225.2)",
-        "tonalRamp": [
-          "oklch(15% 0.006 225.2)",
-          "oklch(27% 0.011 225.2)",
-          "oklch(39% 0.014 225.2)",
-          "oklch(51% 0.017 225.2)",
-          "oklch(63% 0.016 225.2)",
-          "oklch(75% 0.012 225.2)",
-          "oklch(86% 0.006 225.2)",
-          "oklch(95% 0.003 225.2)"
-        ]
-      },
-      "category-uncategorised": {
-        "role": "category",
-        "displayName": "Uncategorised Pewter",
-        "canonical": "oklch(44.7% 0.006 286.1)",
-        "tonalRamp": [
-          "oklch(15% 0.002 286.1)",
-          "oklch(27% 0.004 286.1)",
-          "oklch(39% 0.005 286.1)",
-          "oklch(51% 0.006 286.1)",
-          "oklch(63% 0.006 286.1)",
-          "oklch(75% 0.004 286.1)",
-          "oklch(86% 0.002 286.1)",
-          "oklch(95% 0.001 286.1)"
-        ]
-      },
-      "modal-scrim": {
-        "role": "neutral",
-        "displayName": "Modal Backdrop Scrim",
-        "canonical": "oklch(0% 0 0 / 0.36)",
+      "obsidian-rim": {
+        "role": "obsidian",
+        "displayName": "Obsidian Outer Rim Hairline",
+        "canonical": "oklch(100% 0 0 / 0.09)",
         "tonalRamp": [
           "oklch(15% 0 0)",
           "oklch(27% 0 0)",
@@ -604,10 +649,10 @@
           "oklch(95% 0 0)"
         ]
       },
-      "tab-bar-ios": {
-        "role": "neutral",
-        "displayName": "iOS Translucent Tab Bar",
-        "canonical": "oklch(100% 0 0 / 0.94)",
+      "obsidian-rim-top": {
+        "role": "obsidian",
+        "displayName": "Obsidian Overhead Rim Highlight",
+        "canonical": "oklch(100% 0 0 / 0.19)",
         "tonalRamp": [
           "oklch(15% 0 0)",
           "oklch(27% 0 0)",
@@ -617,166 +662,703 @@
           "oklch(75% 0 0)",
           "oklch(86% 0 0)",
           "oklch(95% 0 0)"
+        ]
+      },
+      "obsidian-divider": {
+        "role": "obsidian",
+        "displayName": "Obsidian Divider & Pill Track (obsidianDivider / obsidianPillTrack)",
+        "canonical": "oklch(100% 0 0 / 0.11)",
+        "tonalRamp": [
+          "oklch(15% 0 0)",
+          "oklch(27% 0 0)",
+          "oklch(39% 0 0)",
+          "oklch(51% 0 0)",
+          "oklch(63% 0 0)",
+          "oklch(75% 0 0)",
+          "oklch(86% 0 0)",
+          "oklch(95% 0 0)"
+        ]
+      },
+      "obsidian-track": {
+        "role": "obsidian",
+        "displayName": "Obsidian Capacity Bar Track",
+        "canonical": "oklch(100% 0 0 / 0.14)",
+        "tonalRamp": [
+          "oklch(15% 0 0)",
+          "oklch(27% 0 0)",
+          "oklch(39% 0 0)",
+          "oklch(51% 0 0)",
+          "oklch(63% 0 0)",
+          "oklch(75% 0 0)",
+          "oklch(86% 0 0)",
+          "oklch(95% 0 0)"
+        ]
+      },
+      "obsidian-ink-secondary": {
+        "role": "obsidian",
+        "displayName": "Obsidian Secondary Ink (12.34:1)",
+        "canonical": "oklch(86.3% 0.01 286.2)",
+        "tonalRamp": [
+          "oklch(15% 0.003 286.2)",
+          "oklch(27% 0.006 286.2)",
+          "oklch(39% 0.009 286.2)",
+          "oklch(51% 0.01 286.2)",
+          "oklch(63% 0.009 286.2)",
+          "oklch(75% 0.007 286.2)",
+          "oklch(86% 0.004 286.2)",
+          "oklch(95% 0.002 286.2)"
+        ]
+      },
+      "obsidian-ink-muted": {
+        "role": "obsidian",
+        "displayName": "Obsidian Muted Ink (7.95:1)",
+        "canonical": "oklch(73.5% 0.014 286)",
+        "tonalRamp": [
+          "oklch(15% 0.005 286)",
+          "oklch(27% 0.009 286)",
+          "oklch(39% 0.012 286)",
+          "oklch(51% 0.014 286)",
+          "oklch(63% 0.013 286)",
+          "oklch(75% 0.01 286)",
+          "oklch(86% 0.005 286)",
+          "oklch(95% 0.002 286)"
+        ]
+      },
+      "obsidian-success": {
+        "role": "obsidian",
+        "displayName": "Obsidian Positive / Credit Green",
+        "canonical": "oklch(83.8% 0.149 150.6)",
+        "tonalRamp": [
+          "oklch(15% 0.052 150.6)",
+          "oklch(27% 0.092 150.6)",
+          "oklch(39% 0.127 150.6)",
+          "oklch(51% 0.149 150.6)",
+          "oklch(63% 0.137 150.6)",
+          "oklch(75% 0.101 150.6)",
+          "oklch(86% 0.057 150.6)",
+          "oklch(95% 0.024 150.6)"
+        ]
+      },
+      "obsidian-success-soft": {
+        "role": "obsidian",
+        "displayName": "Obsidian Positive Pill Wash",
+        "canonical": "oklch(75.6% 0.208 147 / 0.19)",
+        "tonalRamp": [
+          "oklch(15% 0.073 147)",
+          "oklch(27% 0.129 147)",
+          "oklch(39% 0.177 147)",
+          "oklch(51% 0.208 147)",
+          "oklch(63% 0.191 147)",
+          "oklch(75% 0.141 147)",
+          "oklch(86% 0.079 147)",
+          "oklch(95% 0.033 147)"
+        ]
+      },
+      "obsidian-danger": {
+        "role": "obsidian",
+        "displayName": "Obsidian Over-Budget Coral-Red",
+        "canonical": "oklch(76% 0.143 25.1)",
+        "tonalRamp": [
+          "oklch(15% 0.05 25.1)",
+          "oklch(27% 0.089 25.1)",
+          "oklch(39% 0.122 25.1)",
+          "oklch(51% 0.143 25.1)",
+          "oklch(63% 0.132 25.1)",
+          "oklch(75% 0.097 25.1)",
+          "oklch(86% 0.054 25.1)",
+          "oklch(95% 0.023 25.1)"
+        ]
+      },
+      "obsidian-danger-soft": {
+        "role": "obsidian",
+        "displayName": "Obsidian Over-Budget Pill Wash",
+        "canonical": "oklch(66.3% 0.224 28.3 / 0.22)",
+        "tonalRamp": [
+          "oklch(15% 0.078 28.3)",
+          "oklch(27% 0.139 28.3)",
+          "oklch(39% 0.19 28.3)",
+          "oklch(51% 0.224 28.3)",
+          "oklch(63% 0.206 28.3)",
+          "oklch(75% 0.152 28.3)",
+          "oklch(86% 0.085 28.3)",
+          "oklch(95% 0.036 28.3)"
+        ]
+      },
+      "obsidian-tint": {
+        "role": "obsidian",
+        "displayName": "Obsidian System Blue Tint (5.14:1)",
+        "canonical": "oklch(62.4% 0.206 255.5)",
+        "tonalRamp": [
+          "oklch(15% 0.072 255.5)",
+          "oklch(27% 0.128 255.5)",
+          "oklch(39% 0.175 255.5)",
+          "oklch(51% 0.206 255.5)",
+          "oklch(63% 0.19 255.5)",
+          "oklch(75% 0.14 255.5)",
+          "oklch(86% 0.078 255.5)",
+          "oklch(95% 0.033 255.5)"
+        ]
+      },
+      "obsidian-info": {
+        "role": "obsidian",
+        "displayName": "Obsidian Info Sky Blue (8.92:1)",
+        "canonical": "oklch(76.4% 0.126 249.5)",
+        "tonalRamp": [
+          "oklch(15% 0.044 249.5)",
+          "oklch(27% 0.078 249.5)",
+          "oklch(39% 0.107 249.5)",
+          "oklch(51% 0.126 249.5)",
+          "oklch(63% 0.116 249.5)",
+          "oklch(75% 0.086 249.5)",
+          "oklch(86% 0.048 249.5)",
+          "oklch(95% 0.02 249.5)"
+        ]
+      },
+      "obsidian-info-soft": {
+        "role": "obsidian",
+        "displayName": "Obsidian Info Pill Wash",
+        "canonical": "oklch(62.4% 0.206 255.5 / 0.22)",
+        "tonalRamp": [
+          "oklch(15% 0.072 255.5)",
+          "oklch(27% 0.128 255.5)",
+          "oklch(39% 0.175 255.5)",
+          "oklch(51% 0.206 255.5)",
+          "oklch(63% 0.19 255.5)",
+          "oklch(75% 0.14 255.5)",
+          "oklch(86% 0.078 255.5)",
+          "oklch(95% 0.033 255.5)"
+        ]
+      },
+      "obsidian-warning": {
+        "role": "obsidian",
+        "displayName": "Obsidian Warning Amber-Yellow (13.28:1)",
+        "canonical": "oklch(88.5% 0.181 94.8)",
+        "tonalRamp": [
+          "oklch(15% 0.063 94.8)",
+          "oklch(27% 0.112 94.8)",
+          "oklch(39% 0.154 94.8)",
+          "oklch(51% 0.181 94.8)",
+          "oklch(63% 0.167 94.8)",
+          "oklch(75% 0.123 94.8)",
+          "oklch(86% 0.069 94.8)",
+          "oklch(95% 0.029 94.8)"
+        ]
+      },
+      "obsidian-warning-soft": {
+        "role": "obsidian",
+        "displayName": "Obsidian Warning Pill Wash",
+        "canonical": "oklch(88.5% 0.181 94.8 / 0.2)",
+        "tonalRamp": [
+          "oklch(15% 0.063 94.8)",
+          "oklch(27% 0.112 94.8)",
+          "oklch(39% 0.154 94.8)",
+          "oklch(51% 0.181 94.8)",
+          "oklch(63% 0.167 94.8)",
+          "oklch(75% 0.123 94.8)",
+          "oklch(86% 0.069 94.8)",
+          "oklch(95% 0.029 94.8)"
+        ]
+      },
+      "together-accent": {
+        "role": "accent",
+        "displayName": "Together Graphite Slate (light; avoids AUTO indigo #3F38C7)",
+        "canonical": "oklch(32.8% 0.031 261.8)",
+        "tonalRamp": [
+          "oklch(15% 0.011 261.8)",
+          "oklch(27% 0.019 261.8)",
+          "oklch(39% 0.026 261.8)",
+          "oklch(51% 0.031 261.8)",
+          "oklch(63% 0.029 261.8)",
+          "oklch(75% 0.021 261.8)",
+          "oklch(86% 0.012 261.8)",
+          "oklch(95% 0.005 261.8)"
+        ]
+      },
+      "together-accent-vivid": {
+        "role": "accent",
+        "displayName": "Together Graphite Slate (obsidian bar segment)",
+        "canonical": "oklch(71.1% 0.035 256.8)",
+        "tonalRamp": [
+          "oklch(15% 0.012 256.8)",
+          "oklch(27% 0.022 256.8)",
+          "oklch(39% 0.03 256.8)",
+          "oklch(51% 0.035 256.8)",
+          "oklch(63% 0.032 256.8)",
+          "oklch(75% 0.024 256.8)",
+          "oklch(86% 0.013 256.8)",
+          "oklch(95% 0.006 256.8)"
+        ]
+      },
+      "together-accent-obsidian": {
+        "role": "accent",
+        "displayName": "Together Graphite Slate (obsidianColor / darkText)",
+        "canonical": "oklch(81.7% 0.029 258.4)",
+        "tonalRamp": [
+          "oklch(15% 0.01 258.4)",
+          "oklch(27% 0.018 258.4)",
+          "oklch(39% 0.025 258.4)",
+          "oklch(51% 0.029 258.4)",
+          "oklch(63% 0.027 258.4)",
+          "oklch(75% 0.02 258.4)",
+          "oklch(86% 0.011 258.4)",
+          "oklch(95% 0.005 258.4)"
+        ]
+      },
+      "together-accent-muted": {
+        "role": "accent",
+        "displayName": "Together Graphite Slate (unselected trend bar)",
+        "canonical": "oklch(63.1% 0.03 260.3)",
+        "tonalRamp": [
+          "oklch(15% 0.01 260.3)",
+          "oklch(27% 0.019 260.3)",
+          "oklch(39% 0.026 260.3)",
+          "oklch(51% 0.03 260.3)",
+          "oklch(63% 0.028 260.3)",
+          "oklch(75% 0.02 260.3)",
+          "oklch(86% 0.011 260.3)",
+          "oklch(95% 0.005 260.3)"
+        ]
+      },
+      "together-accent-soft": {
+        "role": "accent",
+        "displayName": "Together Graphite Slate Wash",
+        "canonical": "oklch(95.1% 0.007 260.7)",
+        "tonalRamp": [
+          "oklch(15% 0.002 260.7)",
+          "oklch(27% 0.004 260.7)",
+          "oklch(39% 0.006 260.7)",
+          "oklch(51% 0.007 260.7)",
+          "oklch(63% 0.006 260.7)",
+          "oklch(75% 0.005 260.7)",
+          "oklch(86% 0.003 260.7)",
+          "oklch(95% 0.001 260.7)"
+        ]
+      },
+      "fallback-member-accent": {
+        "role": "accent",
+        "displayName": "Fallback Member Neutral Slate",
+        "canonical": "oklch(44.6% 0.037 257.3)",
+        "tonalRamp": [
+          "oklch(15% 0.013 257.3)",
+          "oklch(27% 0.023 257.3)",
+          "oklch(39% 0.031 257.3)",
+          "oklch(51% 0.037 257.3)",
+          "oklch(63% 0.034 257.3)",
+          "oklch(75% 0.025 257.3)",
+          "oklch(86% 0.014 257.3)",
+          "oklch(95% 0.006 257.3)"
+        ]
+      },
+      "swatch-red": {
+        "role": "category",
+        "displayName": "Category Swatch — Red (bg #FDE8E8, dark #F05252)",
+        "canonical": "oklch(53.5% 0.203 27.6)",
+        "tonalRamp": [
+          "oklch(15% 0.071 27.6)",
+          "oklch(27% 0.126 27.6)",
+          "oklch(39% 0.173 27.6)",
+          "oklch(51% 0.203 27.6)",
+          "oklch(63% 0.187 27.6)",
+          "oklch(75% 0.138 27.6)",
+          "oklch(86% 0.077 27.6)",
+          "oklch(95% 0.032 27.6)"
+        ]
+      },
+      "swatch-coral": {
+        "role": "category",
+        "displayName": "Category Swatch — Coral (optional swatch only; bg #FDECE8, dark #F47158)",
+        "canonical": "oklch(54.8% 0.176 32.7)",
+        "tonalRamp": [
+          "oklch(15% 0.062 32.7)",
+          "oklch(27% 0.109 32.7)",
+          "oklch(39% 0.15 32.7)",
+          "oklch(51% 0.176 32.7)",
+          "oklch(63% 0.162 32.7)",
+          "oklch(75% 0.12 32.7)",
+          "oklch(86% 0.067 32.7)",
+          "oklch(95% 0.028 32.7)"
+        ]
+      },
+      "swatch-orange": {
+        "role": "category",
+        "displayName": "Category Swatch — Orange / DINING OUT (bg #FFF0E3, dark #FB8C3C)",
+        "canonical": "oklch(55.7% 0.162 44.1)",
+        "tonalRamp": [
+          "oklch(15% 0.057 44.1)",
+          "oklch(27% 0.1 44.1)",
+          "oklch(39% 0.138 44.1)",
+          "oklch(51% 0.162 44.1)",
+          "oklch(63% 0.149 44.1)",
+          "oklch(75% 0.11 44.1)",
+          "oklch(86% 0.062 44.1)",
+          "oklch(95% 0.026 44.1)"
+        ]
+      },
+      "swatch-gold": {
+        "role": "category",
+        "displayName": "Category Swatch — Gold (bg #FCF5DC, dark #EAB308)",
+        "canonical": "oklch(53% 0.111 77.4)",
+        "tonalRamp": [
+          "oklch(15% 0.039 77.4)",
+          "oklch(27% 0.069 77.4)",
+          "oklch(39% 0.094 77.4)",
+          "oklch(51% 0.111 77.4)",
+          "oklch(63% 0.102 77.4)",
+          "oklch(75% 0.075 77.4)",
+          "oklch(86% 0.042 77.4)",
+          "oklch(95% 0.018 77.4)"
+        ]
+      },
+      "swatch-olive": {
+        "role": "category",
+        "displayName": "Category Swatch — Olive (bg #F1F7E1, dark #A3C93A)",
+        "canonical": "oklch(48.7% 0.12 126.4)",
+        "tonalRamp": [
+          "oklch(15% 0.042 126.4)",
+          "oklch(27% 0.074 126.4)",
+          "oklch(39% 0.102 126.4)",
+          "oklch(51% 0.12 126.4)",
+          "oklch(63% 0.11 126.4)",
+          "oklch(75% 0.082 126.4)",
+          "oklch(86% 0.046 126.4)",
+          "oklch(95% 0.019 126.4)"
+        ]
+      },
+      "swatch-green": {
+        "role": "category",
+        "displayName": "Category Swatch — Green / GROCERIES & INCOME (bg #E6F7EC, dark #34C769)",
+        "canonical": "oklch(50.9% 0.136 148.8)",
+        "tonalRamp": [
+          "oklch(15% 0.048 148.8)",
+          "oklch(27% 0.084 148.8)",
+          "oklch(39% 0.116 148.8)",
+          "oklch(51% 0.136 148.8)",
+          "oklch(63% 0.125 148.8)",
+          "oklch(75% 0.092 148.8)",
+          "oklch(86% 0.052 148.8)",
+          "oklch(95% 0.022 148.8)"
+        ]
+      },
+      "swatch-pine": {
+        "role": "category",
+        "displayName": "Category Swatch — Pine (bg #E4F5EF, dark #2EB88B)",
+        "canonical": "oklch(44.2% 0.086 166)",
+        "tonalRamp": [
+          "oklch(15% 0.03 166)",
+          "oklch(27% 0.053 166)",
+          "oklch(39% 0.073 166)",
+          "oklch(51% 0.086 166)",
+          "oklch(63% 0.079 166)",
+          "oklch(75% 0.058 166)",
+          "oklch(86% 0.033 166)",
+          "oklch(95% 0.014 166)"
+        ]
+      },
+      "swatch-teal": {
+        "role": "category",
+        "displayName": "Category Swatch — Teal / PERSONAL CARE (bg #E4F6F7, dark #2CC4CF)",
+        "canonical": "oklch(49.1% 0.081 202.8)",
+        "tonalRamp": [
+          "oklch(15% 0.028 202.8)",
+          "oklch(27% 0.05 202.8)",
+          "oklch(39% 0.069 202.8)",
+          "oklch(51% 0.081 202.8)",
+          "oklch(63% 0.075 202.8)",
+          "oklch(75% 0.055 202.8)",
+          "oklch(86% 0.031 202.8)",
+          "oklch(95% 0.013 202.8)"
+        ]
+      },
+      "swatch-sky": {
+        "role": "category",
+        "displayName": "Category Swatch — Sky / TRAVEL (bg #E6F4FD, dark #38BDF8)",
+        "canonical": "oklch(50% 0.119 242.7)",
+        "tonalRamp": [
+          "oklch(15% 0.042 242.7)",
+          "oklch(27% 0.074 242.7)",
+          "oklch(39% 0.101 242.7)",
+          "oklch(51% 0.119 242.7)",
+          "oklch(63% 0.109 242.7)",
+          "oklch(75% 0.081 242.7)",
+          "oklch(86% 0.045 242.7)",
+          "oklch(95% 0.019 242.7)"
+        ]
+      },
+      "swatch-blue": {
+        "role": "category",
+        "displayName": "Category Swatch — Blue (bg #E8F0FE, dark #4C8DF6)",
+        "canonical": "oklch(49.5% 0.199 260.6)",
+        "tonalRamp": [
+          "oklch(15% 0.07 260.6)",
+          "oklch(27% 0.123 260.6)",
+          "oklch(39% 0.169 260.6)",
+          "oklch(51% 0.199 260.6)",
+          "oklch(63% 0.183 260.6)",
+          "oklch(75% 0.135 260.6)",
+          "oklch(86% 0.076 260.6)",
+          "oklch(95% 0.032 260.6)"
+        ]
+      },
+      "swatch-indigo": {
+        "role": "category",
+        "displayName": "Category Swatch — Indigo / AUTO (bg #ECEBFE, dark #7C75FA)",
+        "canonical": "oklch(45.1% 0.212 275.9)",
+        "tonalRamp": [
+          "oklch(15% 0.074 275.9)",
+          "oklch(27% 0.131 275.9)",
+          "oklch(39% 0.18 275.9)",
+          "oklch(51% 0.212 275.9)",
+          "oklch(63% 0.195 275.9)",
+          "oklch(75% 0.144 275.9)",
+          "oklch(86% 0.081 275.9)",
+          "oklch(95% 0.034 275.9)"
+        ]
+      },
+      "swatch-purple": {
+        "role": "category",
+        "displayName": "Category Swatch — Purple / ENTERTAINMENT (bg #F4EAFC, dark #B56CF5)",
+        "canonical": "oklch(49.1% 0.228 300.4)",
+        "tonalRamp": [
+          "oklch(15% 0.08 300.4)",
+          "oklch(27% 0.141 300.4)",
+          "oklch(39% 0.194 300.4)",
+          "oklch(51% 0.228 300.4)",
+          "oklch(63% 0.21 300.4)",
+          "oklch(75% 0.155 300.4)",
+          "oklch(86% 0.087 300.4)",
+          "oklch(95% 0.036 300.4)"
+        ]
+      },
+      "swatch-magenta": {
+        "role": "category",
+        "displayName": "Category Swatch — Magenta (bg #FCE8F7, dark #EC5EC9)",
+        "canonical": "oklch(51% 0.209 341.2)",
+        "tonalRamp": [
+          "oklch(15% 0.073 341.2)",
+          "oklch(27% 0.13 341.2)",
+          "oklch(39% 0.178 341.2)",
+          "oklch(51% 0.209 341.2)",
+          "oklch(63% 0.192 341.2)",
+          "oklch(75% 0.142 341.2)",
+          "oklch(86% 0.079 341.2)",
+          "oklch(95% 0.033 341.2)"
+        ]
+      },
+      "swatch-pink": {
+        "role": "category",
+        "displayName": "Category Swatch — Pink / SHOPPING (bg #FDE8F1, dark #F4629B)",
+        "canonical": "oklch(53.1% 0.202 5.6)",
+        "tonalRamp": [
+          "oklch(15% 0.071 5.6)",
+          "oklch(27% 0.125 5.6)",
+          "oklch(39% 0.172 5.6)",
+          "oklch(51% 0.202 5.6)",
+          "oklch(63% 0.186 5.6)",
+          "oklch(75% 0.137 5.6)",
+          "oklch(86% 0.077 5.6)",
+          "oklch(95% 0.032 5.6)"
+        ]
+      },
+      "swatch-brown": {
+        "role": "category",
+        "displayName": "Category Swatch — Brown (bg #F4ECE6, dark #B9815A)",
+        "canonical": "oklch(42.2% 0.076 52.9)",
+        "tonalRamp": [
+          "oklch(15% 0.027 52.9)",
+          "oklch(27% 0.047 52.9)",
+          "oklch(39% 0.065 52.9)",
+          "oklch(51% 0.076 52.9)",
+          "oklch(63% 0.07 52.9)",
+          "oklch(75% 0.052 52.9)",
+          "oklch(86% 0.029 52.9)",
+          "oklch(95% 0.012 52.9)"
+        ]
+      },
+      "swatch-slate": {
+        "role": "category",
+        "displayName": "Category Swatch — Slate / UNCATEGORISED (bg #ECEFF2, dark #9CA3AF)",
+        "canonical": "oklch(44.6% 0.026 256.8)",
+        "tonalRamp": [
+          "oklch(15% 0.009 256.8)",
+          "oklch(27% 0.016 256.8)",
+          "oklch(39% 0.022 256.8)",
+          "oklch(51% 0.026 256.8)",
+          "oklch(63% 0.024 256.8)",
+          "oklch(75% 0.018 256.8)",
+          "oklch(86% 0.01 256.8)",
+          "oklch(95% 0.004 256.8)"
         ]
       }
     },
     "typographyMeta": {
-      "display": {
-        "displayName": "Display — Triage Hero",
-        "purpose": "Primary single-transaction amount on the front launch triage card (steps down to 38px / -1.1px when > 8 characters)."
-      },
       "display-summary": {
         "displayName": "Display — Summary Hero",
-        "purpose": "Monthly household or member spend hero figure on the Summary obsidian hero slab (50px / -1.9px white); cents drop to 27px weight 500 in #A8A8B2."
+        "purpose": "Monthly household, Together, or member spend hero figure on the Summary obsidian slab (50pt / -1.9pt); split cents step down to 27pt weight 500 in #A8A8B2 (or #7AE596 on net credit). White Category Breakdown detail hero uses 40pt / 24pt."
       },
       "display-balance": {
         "displayName": "Display — Balance Hero",
-        "purpose": "Available balance or monthly spend hero figure on the Home obsidian hero slab (48px / -1.8px white); cents drop to 26px weight 500 in #A8A8B2."
+        "purpose": "Remaining balance, over-budget total, or monthly spend hero figure on the Home obsidian slab (48pt / -1.8pt); split cents step down to 26pt weight 500 in #A8A8B2 (softened with opacity 0.72 when over budget or net credit)."
+      },
+      "display": {
+        "displayName": "Display — Triage Hero",
+        "purpose": "Uniform single-transaction amount on the front launch triage card (46pt bold tabular-nums with adjustsFontSizeToFit) for instant exact-receipt confirmation."
+      },
+      "hero-display": {
+        "displayName": "Hero Display (TYPOGRAPHY.heroDisplay)",
+        "purpose": "Shared theme display token (42pt / 46pt bold, -1.2pt tracking, tabular-nums)."
+      },
+      "large-title": {
+        "displayName": "Large Title (TYPOGRAPHY.largeTitle)",
+        "purpose": "Shared theme large title token (34pt / 40pt bold, -0.8pt tracking)."
       },
       "headline": {
-        "displayName": "Headline — iOS Large Title",
-        "purpose": "Top-level navigation header titles on Home (member display name), Summary, and Settings."
+        "displayName": "Headline — Tab Large Title",
+        "purpose": "Top-level screen navigation header titles on Home, Summary, and Settings (30pt bold, -0.7pt tracking, accessibilityRole=\"header\")."
+      },
+      "title-1": {
+        "displayName": "Title 1 (TYPOGRAPHY.title1)",
+        "purpose": "Shared theme primary title token (28pt / 34pt bold, -0.6pt tracking)."
+      },
+      "title-2": {
+        "displayName": "Title 2 (TYPOGRAPHY.title2)",
+        "purpose": "Shared theme secondary title token and triage completion heading (22pt / 28pt bold, -0.4pt tracking)."
       },
       "title-merchant": {
         "displayName": "Title — Triage Merchant",
-        "purpose": "Centered merchant name inside the launch triage card (up to 2 lines); completion heading uses 22px weight 700."
+        "purpose": "Centred merchant heading inside the front launch triage card (21pt / 26pt semibold, up to 2 lines)."
+      },
+      "title-3": {
+        "displayName": "Title 3 (TYPOGRAPHY.title3)",
+        "purpose": "Shared theme tertiary title token (20pt / 25pt semibold, -0.3pt tracking)."
       },
       "title-section": {
         "displayName": "Title — Section Heading",
-        "purpose": "Triage top bar counter ('Sort (1 of N)') and Home inset-grouped section titles ('Categories', 'Recent Transactions' at 19px)."
+        "purpose": "Triage top bar counter (\"Sort (1 of N)\") and Home Categories heading (20pt bold; Recent Transactions uses 19pt bold)."
       },
       "title-card": {
-        "displayName": "Title — Card Header",
-        "purpose": "Inset module titles such as 'Monthly Spending', modal sheet headers, and Settings/Summary section titles (16-17px)."
+        "displayName": "Title — Card & Sheet Header (TYPOGRAPHY.headline)",
+        "purpose": "Canonical SheetHeader title (17pt / 22pt semibold, accessibilityRole=\"header\") and inset module titles."
       },
       "body": {
-        "displayName": "Body — Primary Row",
-        "purpose": "Recent transaction merchant titles (weight 500) paired with right-aligned tabular amounts (weight 600); modal inputs use 16px."
+        "displayName": "Body (TYPOGRAPHY.body)",
+        "purpose": "Primary form inputs (16pt to avoid iOS viewport zoom), Sign Out row text, and standard body copy (16pt / 22pt regular)."
       },
-      "body-secondary": {
-        "displayName": "Body — Secondary Label",
-        "purpose": "Hero card captions ('Available Balance', 'Household Spend'), docked goal title (600), pending prompts, and link actions."
+      "body-medium": {
+        "displayName": "Body Medium (TYPOGRAPHY.bodyMedium)",
+        "purpose": "Emphasised body labels, triage completion CTA, and NumericKeyboardDoneBar dismiss button (16pt / 22pt medium; Recent Transactions rows use 15.5pt)."
       },
-      "body-compact": {
-        "displayName": "Body — Compact Metadata",
-        "purpose": "Transaction timestamps, Settings descriptions, empty-state copy, and key-value rows (triage meta line uses 13.5px)."
+      "callout": {
+        "displayName": "Callout (TYPOGRAPHY.callout / calloutSemibold)",
+        "purpose": "Primary CTA button copy and inset list labels (15pt / 20pt regular or 600 semibold)."
       },
-      "label": {
-        "displayName": "Label — UI & Legend",
-        "purpose": "Metric captions, segmented controls (12-13px), donut legend items, status banner alerts, and modal subtitles."
+      "subhead": {
+        "displayName": "Subhead (TYPOGRAPHY.subhead / subheadSemibold)",
+        "purpose": "Hero captions, undo snackbar label, standalone yearly savings card title, MonthStrip trigger, and metric values (14pt / 19pt regular or 600 semibold)."
       },
-      "label-micro": {
-        "displayName": "Label — Micro Chrome",
-        "purpose": "Bottom tab bar labels (11px/500), triage chip short labels (11.5px/600), status/demo pills, and trend chart axis ticks."
+      "footnote": {
+        "displayName": "Footnote (TYPOGRAPHY.footnote / footnoteSemibold)",
+        "purpose": "Timestamps, helper descriptions, CategoryPicker chips, empty states, and form field labels (13pt / 18pt regular or 600 semibold)."
+      },
+      "caption-1": {
+        "displayName": "Caption 1 (TYPOGRAPHY.caption1 / caption1Bold)",
+        "purpose": "Segmented controls, metric captions, Settings uppercase section headers, donut legend labels, and inline notices (12pt / 16pt medium or 600 semibold)."
+      },
+      "caption-2": {
+        "displayName": "Caption 2 (TYPOGRAPHY.caption2)",
+        "purpose": "11pt legibility floor — bottom tab bar labels, triage dock captions (Ignore / Edit / Approve), status pills, and chart axis ticks (11pt / 14pt medium)."
+      },
+      "section-label": {
+        "displayName": "Section Label (TYPOGRAPHY.sectionLabel)",
+        "purpose": "Compact uppercase metadata / picker group headers (11pt / 14pt semibold, 0.6pt tracking)."
       }
     },
     "shadows": [
       {
         "name": "card",
         "value": "0 2px 12px rgba(0, 0, 0, 0.05)",
-        "purpose": "SHADOWS.card — Primary grouped white cards and triage front card. iOS: offset(0,2) r=12 opacity=0.05; Android: elevation 2; default/web: offset(0,3) r=14 opacity=0.05."
+        "purpose": "SHADOWS.card — Primary white analytical cards (Home/Summary) and resting triage front card. iOS: offset(0,2) r=12 opacity=0.05; Android: elevation 2; web/default: offset(0,3) r=14 opacity=0.05."
+      },
+      {
+        "name": "card-exit",
+        "value": "0 8px 18px rgba(0, 0, 0, 0.14)",
+        "purpose": "SHADOWS.cardExit — Departing triage card snapshot while flying off-screen in TriageDeckScreen. iOS & web/default: offset(0,8) r=18 opacity=0.14; Android: elevation 10."
       },
       {
         "name": "elevated",
         "value": "0 6px 20px rgba(0, 0, 0, 0.08)",
-        "purpose": "SHADOWS.elevated — Centered fade dialog modals floating over rgba(0,0,0,0.36) scrim. iOS/web: offset(0,6) r=20 opacity=0.08; Android: elevation 4."
+        "purpose": "SHADOWS.elevated — Centred MonthStrip calendar picker fade dialog floating above rgba(0,0,0,0.36) scrim. iOS & web/default: offset(0,6) r=20 opacity=0.08; Android: elevation 4."
       },
       {
         "name": "obsidian",
         "value": "0 12px 28px rgba(0, 0, 0, 0.18)",
-        "purpose": "SHADOWS.obsidian — Flagship matte #111214 hero slabs on Home and Summary (applied to non-clipping outer wrapper). iOS: offset(0,10) r=24 opacity=0.20; Android: elevation 8; web: offset(0,12) r=28 opacity=0.18."
+        "purpose": "SHADOWS.obsidian — Flagship matte #111214 obsidian hero slabs (Home, Summary, YearlySavingsBreakdownModal, onboarding Step 4 preview), AuthScreen emblem, floating Undo snackbar, and OtaUpdateBanner (non-clipping outer wrapper). iOS: offset(0,10) r=24 opacity=0.20; Android: elevation 8; web/default: offset(0,12) r=28 opacity=0.18."
       },
       {
         "name": "dock",
         "value": "0 2px 10px rgba(0, 0, 0, 0.07)",
-        "purpose": "SHADOWS.dock — 56pt circular triage action dock buttons. iOS: offset(0,2) r=10 opacity=0.07; Android: elevation 2; default/web: opacity=0.065."
+        "purpose": "SHADOWS.dock — Three 56pt circular triage action dock buttons (Ignore, Edit, Approve). iOS: offset(0,2) r=10 opacity=0.07; Android: elevation 2; web/default: opacity=0.065."
       },
       {
         "name": "pill",
         "value": "0 1px 3px rgba(0, 0, 0, 0.06)",
-        "purpose": "SHADOWS.pill — Compact floating controls: active segmented thumbs, triage category chips, header action circles, MonthStrip buttons/pill, active calendar tile. iOS: offset(0,1) r=3 opacity=0.06; Android: elevation 1; default/web: r=4."
+        "purpose": "SHADOWS.pill — Compact floating controls: active segmented thumbs, triage category chips, Home + header circle, MonthStrip stepper buttons and trigger pill, active calendar tiles. iOS: offset(0,1) r=3 opacity=0.06; Android: elevation 1; web/default: r=4."
       }
     ],
     "motion": [
       {
         "name": "triage-fly-out",
         "value": "185ms cubic-bezier(0.33, 1, 0.68, 1)",
-        "purpose": "FLY_OUT_MS = 185ms with Easing.out(Easing.cubic) translating the front card to x = ±1.25 * screenW, y = 18pt on approve or ignore."
+        "purpose": "FLY_OUT_MS = 185ms exiting triage card animation carrying SHADOWS.cardExit on approve or ignore (useNativeDriver enabled on native, false on web)."
+      },
+      {
+        "name": "triage-undo-window",
+        "value": "5000ms",
+        "purpose": "UNDO_WINDOW_MS = 5000ms spring-animated floating obsidian Undo snackbar backed by a single deferred-commit timer flushed immediately on next action, exit, Edit, simulate, AppState leaving active, or unmount."
+      },
+      {
+        "name": "motion-fast",
+        "value": "140ms",
+        "purpose": "MOTION.fastMs = 140ms subtle crossfade used for TriageDeckScreen card transitions under Reduce Motion."
       },
       {
         "name": "triage-progress-rail",
         "value": "210ms cubic-bezier(0.33, 1, 0.68, 1)",
-        "purpose": "4pt top progress rail width transition on TriageDeckScreen via Animated.timing (useNativeDriver: false)."
+        "purpose": "4pt top progress rail transition on TriageDeckScreen via AnimatedBar."
+      },
+      {
+        "name": "triage-swipe-detent",
+        "value": "threshold 88pt; unmatched right cap 34pt; ImpactFeedbackStyle.Light",
+        "purpose": "SWIPE_THRESHOLD = 88pt fires a single swipe-threshold haptic detent; right-swipe is rubber-banded up to MAX_RIGHT_RESISTANCE_PX = 34pt when guessConfidentCategory returns null."
       },
       {
         "name": "triage-snap-spring",
-        "value": "spring(friction: 7, tension: 76)",
-        "purpose": "Returns the dragged triage card to origin when released below SWIPE_THRESHOLD (88pt); terminate uses friction: 7."
-      },
-      {
-        "name": "triage-error-rebound",
-        "value": "spring(friction: 8, tension: 80)",
-        "purpose": "Rebounds a triage card back to center if async onApprove or onDismiss throws an error."
-      },
-      {
-        "name": "triage-gesture-thresholds",
-        "value": "activate |dx| > 10pt & |dx| > |dy|; commit |dx| > 88pt; y-damping 0.2",
-        "purpose": "PanResponder horizontal swipe detection and vertical resistance in TriageDeckScreen."
-      },
-      {
-        "name": "triage-card-rotation",
-        "value": "-11deg to 11deg across ±screenW",
-        "purpose": "Linear clamped rotation while dragging the front card; stamps fade 0 -> 1 over 24pt -> 88pt."
-      },
-      {
-        "name": "triage-next-card-lift",
-        "value": "scaleX 0.935 -> 1, translateY 14pt -> 0, opacity 0.82 -> 1 across ±0.65 * screenW",
-        "purpose": "Horizontal-only scaling reveals an honest 14pt bottom peek and lifts the second card smoothly as the front card exits."
-      },
-      {
-        "name": "dock-press-scale",
-        "value": "scale(0.95)",
-        "purpose": "Immediate pressed tactile feedback on the 56pt circular triage dock buttons (primary blue also dims to opacity 0.88)."
-      },
-      {
-        "name": "modal-sheet-slide",
-        "value": "slide (pageSheet)",
-        "purpose": "Native iOS modal slide transition for TransactionEditorModal and the All/Category Transactions drill-down drawer."
-      },
-      {
-        "name": "modal-dialog-fade",
-        "value": "fade",
-        "purpose": "Transparent overlay fade for MonthStrip calendar picker, Savings Goal editor, and Category Budget Cap modal."
-      },
-      {
-        "name": "toast-dismiss-home",
-        "value": "3000ms",
-        "purpose": "Auto-dismiss timer for status toasts on Home (Summary uses 3200ms; Settings clipboard badge resets after 2000ms)."
+        "value": "spring(friction: 7)",
+        "purpose": "Returns the dragged triage card smoothly to origin when released below SWIPE_THRESHOLD (88pt) or when gesture terminates."
       },
       {
         "name": "spring-press",
         "value": "spring(tension: 320, friction: 22)",
-        "purpose": "SpringPressable tactile compression (0.89-0.985 scale) via useNativeDriver: true with optional expo-haptics."
+        "purpose": "MOTION.pressTension / pressFriction tactile compression in SpringPressable via useNativeDriver: true with optional expo-haptics."
       },
       {
         "name": "sliding-segment-thumb",
         "value": "spring(tension: 260, friction: 26)",
-        "purpose": "SlidingSegmentedControl equal-width active pill glide on Home (obsidian compact You|All) and Summary (light Everyone|members)."
+        "purpose": "MOTION.pillTension / pillFriction native-driver translateX glide across content-weighted measured segment rectangles in SlidingSegmentedControl."
       },
       {
         "name": "animated-bar-fill",
         "value": "340ms cubic-bezier(0.33, 1, 0.68, 1)",
-        "purpose": "AnimatedBar left-anchored GPU translateX + scaleX progress transition across hero, savings goal, category, and member rows."
+        "purpose": "MOTION.barDuration = 340ms left-anchored GPU translateX + scaleX bar transition with memoised interpolations."
       },
       {
         "name": "currency-counter-roll",
         "value": "320ms quartic ease-out",
-        "purpose": "AnimatedCurrencyText integer-cent rolling hero readout on month switch or scope toggle (always settles to exact integer cents)."
+        "purpose": "MOTION.counterDuration = 320ms monotonic requestAnimationFrame rolling integer-cent readout in AnimatedCurrencyText (always settles to exact integer cents and exposes settled accessibilityLabel)."
       },
       {
         "name": "donut-radial-bloom",
         "value": "360ms cubic-bezier(0.33, 1, 0.68, 1)",
-        "purpose": "DonutChart GPU data-change bloom (scale 0.93->1, rotate -10deg->0deg) plus interactive slice-focus pulse and sibling dimming (opacity 0.24)."
+        "purpose": "MOTION.donutDuration = 360ms DonutChart GPU data-change bloom plus slice-focus dimming."
       },
       {
         "name": "hero-scroll-recede",
@@ -785,14 +1367,22 @@
       },
       {
         "name": "reduce-motion-policy",
-        "value": "instant snap (0ms), rotate 0deg",
-        "purpose": "useReducedMotion() monitors AccessibilityInfo.isReduceMotionEnabled() and Web prefers-reduced-motion: reduce; snaps counters/bars/springs and disables scroll parallax, pulsing halos, and tab-icon bounce."
+        "value": "single lazy listener via useSyncExternalStore; 0ms snap / 140ms triage crossfade",
+        "purpose": "useReducedMotion() subscribes once per app session to AccessibilityInfo.isReduceMotionEnabled() and web prefers-reduced-motion: reduce; snaps bars/counters/springs, flattens backCardSecond parallax, drops dock press shrink, and disables hero parallax and tab bounce."
       }
     ],
     "breakpoints": [
       {
         "name": "modal-max-width",
         "value": "360px"
+      },
+      {
+        "name": "phone-compact-max",
+        "value": "360px"
+      },
+      {
+        "name": "donut-compact-max",
+        "value": "385px"
       },
       {
         "name": "phone-baseline",
@@ -803,12 +1393,12 @@
         "value": "440px"
       },
       {
-        "name": "home-max-width",
-        "value": "600px"
+        "name": "triage-short-height-max",
+        "value": "520px"
       },
       {
-        "name": "summary-settings-max-width",
-        "value": "680px"
+        "name": "page-max-width",
+        "value": "600px"
       },
       {
         "name": "compact-height-max",
@@ -818,154 +1408,154 @@
   },
   "components": [
     {
+      "name": "Obsidian Balance Slab",
+      "kind": "card",
+      "refersTo": "card-hero",
+      "description": "Flagship matte #111214 Home hero slab with flare-free inner clipped 2px accent bar, 48px/26px split-cents total, darkColor category bar, and stepped #18191D 3-column deck (Budget | Spent | Month).",
+      "html": "<div class=\"ds-obs-wrap\"><div class=\"ds-obs-shadow\"><div class=\"ds-obs-card\"><div class=\"ds-obs-accent\"></div><div class=\"ds-obs-body\"><div class=\"ds-obs-top\"><span class=\"ds-obs-lbl-row\"><span class=\"ds-obs-dot\"></span><span class=\"ds-obs-lbl\">Personal · Left</span></span><span class=\"ds-obs-tag\">Shared</span></div><div class=\"ds-obs-val\">$350<span class=\"ds-obs-cents\">.00</span></div><div class=\"ds-obs-meta\"><span class=\"ds-obs-mom\">−8% vs Nov spend</span><span class=\"ds-obs-pct\">30% used</span></div><div class=\"ds-obs-track\"><div class=\"ds-obs-fill\"><span style=\"flex:42;background:#34C769\"></span><span style=\"flex:30;background:#FB8C3C\"></span><span style=\"flex:28;background:#F4629B\"></span></div></div></div><div class=\"ds-obs-deck\"><div><div class=\"ds-od-lbl\">Budget</div><div class=\"ds-od-val\">$500.00</div></div><div class=\"ds-od-div\"></div><div class=\"ds-od-mid\"><div class=\"ds-od-lbl\">Spent</div><div class=\"ds-od-val\">$150.00</div></div><div class=\"ds-od-div\"></div><div class=\"ds-od-right\"><div class=\"ds-od-lbl\">Month</div><div class=\"ds-od-val\">Dec 26</div></div></div></div></div></div>",
+      "css": ".ds-obs-wrap { padding: 14px; background: #F2F2F7; border-radius: 20px; width: 356px; font-family: -apple-system, BlinkMacSystemFont, \"SF Pro Display\", \"SF Pro Text\", system-ui, sans-serif; } .ds-obs-shadow { border-radius: 26px; box-shadow: 0 12px 28px rgba(0, 0, 0, 0.18); } .ds-obs-card { background: #111214; border-radius: 26px; border: 1px solid rgba(255, 255, 255, 0.09); overflow: hidden; } .ds-obs-accent { height: 2px; width: 100%; background: #0A84FF; } .ds-obs-body { padding: 15px 20px 14px; display: flex; flex-direction: column; gap: 6px; } .ds-obs-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; } .ds-obs-lbl-row { display: inline-flex; align-items: center; gap: 6px; } .ds-obs-dot { width: 7px; height: 7px; border-radius: 4px; background: #0A84FF; } .ds-obs-lbl { font-size: 14px; font-weight: 500; color: #A8A8B2; letter-spacing: -0.1px; } .ds-obs-tag { font-size: 11px; font-weight: 600; color: #B8C4D6; background: rgba(184, 196, 214, 0.16); border: 1px solid rgba(184, 196, 214, 0.36); padding: 2px 8px; border-radius: 999px; } .ds-obs-val { font-size: 48px; line-height: 54px; font-weight: 700; color: #FFFFFF; letter-spacing: -1.8px; font-variant-numeric: tabular-nums; margin-top: 2px; } .ds-obs-cents { font-size: 26px; font-weight: 500; color: #A8A8B2; letter-spacing: -0.4px; } .ds-obs-meta { display: flex; align-items: center; gap: 8px; } .ds-obs-mom { font-size: 11.5px; font-weight: 600; color: #7AE596; background: rgba(48, 209, 88, 0.19); padding: 3px 9px; border-radius: 999px; font-variant-numeric: tabular-nums; } .ds-obs-pct { font-size: 12px; color: #A8A8B2; font-variant-numeric: tabular-nums; } .ds-obs-track { height: 10px; border-radius: 5px; background: rgba(255, 255, 255, 0.14); overflow: hidden; margin-top: 6px; } .ds-obs-fill { display: flex; width: 30%; height: 10px; gap: 2px; border-radius: 5px; overflow: hidden; } .ds-obs-deck { display: grid; grid-template-columns: 1fr 1px 1fr 1px 1fr; align-items: center; background: #18191D; border-top: 0.5px solid rgba(255, 255, 255, 0.11); padding: 11px 20px; } .ds-od-div { width: 1px; height: 24px; background: rgba(255, 255, 255, 0.11); } .ds-od-mid { text-align: center; } .ds-od-right { text-align: right; } .ds-od-lbl { font-size: 11px; color: #A8A8B2; } .ds-od-val { font-size: 14px; font-weight: 600; color: #FFFFFF; font-variant-numeric: tabular-nums; margin-top: 1px; }"
+    },
+    {
       "name": "Primary Button",
       "kind": "button",
       "refersTo": "button-primary",
-      "description": "Accessible system-blue filled CTA used in Settings, modal footers, and triage completion.",
-      "html": "<button type=\"button\" class=\"ds-btn-primary\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M21 12a9 9 0 1 1-2.64-6.36\"/><polyline points=\"21 3 21 9 15 9\"/></svg><span>Pull History from Google Sheets</span></button>",
-      "css": ".ds-btn-primary { font-family: -apple-system, BlinkMacSystemFont, \"SF Pro Display\", \"SF Pro Text\", system-ui, sans-serif; display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 46px; padding: 12px 18px; border: none; border-radius: 12px; background: #0066D6; color: #FFFFFF; font-size: 15px; font-weight: 600; letter-spacing: -0.15px; cursor: pointer; transition: opacity 150ms ease, transform 120ms ease; } .ds-btn-primary:hover { opacity: 0.92; } .ds-btn-primary:active { opacity: 0.84; transform: scale(0.98); } .ds-btn-primary:focus-visible { outline: 2px solid #0066D6; outline-offset: 2px; }"
+      "description": "Accessible system-blue filled CTA (#0066D6 resting, #004FA6 primaryBusy at opacity: 1 when submitting).",
+      "html": "<div class=\"ds-btn-row\"><button type=\"button\" class=\"ds-btn-primary\">Save Changes</button><button type=\"button\" class=\"ds-btn-primary ds-btn-busy\" aria-busy=\"true\" disabled><span class=\"ds-spin\" aria-hidden=\"true\"></span><span>Saving…</span></button></div>",
+      "css": ".ds-btn-row { display: inline-flex; gap: 10px; font-family: -apple-system, BlinkMacSystemFont, \"SF Pro Display\", \"SF Pro Text\", system-ui, sans-serif; } .ds-btn-primary { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 46px; padding: 12px 18px; border: none; border-radius: 12px; background: #0066D6; color: #FFFFFF; font-size: 15px; font-weight: 600; letter-spacing: -0.1px; cursor: pointer; transition: background 140ms ease, transform 120ms ease; } .ds-btn-primary:hover:not(:disabled) { background: #0058BA; } .ds-btn-primary:active:not(:disabled) { background: #004FA6; transform: scale(0.98); } .ds-btn-primary:focus-visible { outline: 2px solid #0066D6; outline-offset: 2px; } .ds-btn-busy { background: #004FA6; opacity: 1; cursor: progress; } .ds-spin { width: 14px; height: 14px; border: 2px solid rgba(255, 255, 255, 0.35); border-top-color: #FFFFFF; border-radius: 50%; }"
     },
     {
-      "name": "Triage Action Dock",
-      "kind": "button",
-      "refersTo": "button-circle-dock-approve",
-      "description": "Centered 3-button 56pt circular dock beneath the launch triage category grid (ignore, edit, approve).",
-      "html": "<div class=\"ds-dock\"><button type=\"button\" class=\"ds-dock-btn\" aria-label=\"Ignore pending transaction\"><svg width=\"22\" height=\"22\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\" stroke-linecap=\"round\"><line x1=\"18\" y1=\"6\" x2=\"6\" y2=\"18\"/><line x1=\"6\" y1=\"6\" x2=\"18\" y2=\"18\"/></svg></button><button type=\"button\" class=\"ds-dock-btn\" aria-label=\"Edit transaction details\"><svg width=\"20\" height=\"20\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M12 20h9\"/><path d=\"M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z\"/></svg></button><button type=\"button\" class=\"ds-dock-btn ds-dock-approve\" aria-label=\"Approve suggested category\"><svg width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><polyline points=\"20 6 9 17 4 12\"/></svg></button></div>",
-      "css": ".ds-dock { display: inline-flex; align-items: center; justify-content: center; gap: 20px; padding: 12px 16px; background: #F2F2F7; border-radius: 20px; } .ds-dock-btn { width: 56px; height: 56px; border-radius: 28px; border: none; background: #FFFFFF; color: #636366; display: inline-flex; align-items: center; justify-content: center; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.07); cursor: pointer; transition: background 140ms ease, opacity 140ms ease, transform 120ms ease; } .ds-dock-btn:hover { background: #F6F6F9; } .ds-dock-btn:active { background: #EEEEF0; transform: scale(0.95); } .ds-dock-btn:focus-visible { outline: 2px solid #0066D6; outline-offset: 2px; } .ds-dock-approve { background: #0066D6; color: #FFFFFF; } .ds-dock-approve:hover { background: #005EC4; } .ds-dock-approve:active { background: #0066D6; opacity: 0.88; transform: scale(0.95); }"
+      "name": "Canonical Sheet Header",
+      "kind": "nav",
+      "refersTo": "sheet-header",
+      "description": "Symmetric iOS pageSheet navigation header balancing leading and trailing 44×44pt slots around a centred 17pt semibold header title.",
+      "html": "<header class=\"ds-sheet-hdr\"><button type=\"button\" class=\"ds-sh-btn\">Cancel</button><h2 class=\"ds-sh-title\">New Expense</h2><button type=\"button\" class=\"ds-sh-btn ds-sh-primary\">Save</button></header>",
+      "css": ".ds-sheet-hdr { font-family: -apple-system, BlinkMacSystemFont, \"SF Pro Display\", \"SF Pro Text\", system-ui, sans-serif; width: 344px; min-height: 52px; padding: 4px 8px; background: #FFFFFF; border-bottom: 0.5px solid #E5E5EA; border-radius: 14px 14px 0 0; display: grid; grid-template-columns: minmax(72px, auto) 1fr minmax(72px, auto); align-items: center; } .ds-sh-title { margin: 0; font-size: 17px; line-height: 22px; font-weight: 600; letter-spacing: -0.2px; color: #000000; text-align: center; } .ds-sh-btn { min-width: 44px; min-height: 44px; padding: 0 8px; border: none; background: transparent; color: #0066D6; font-size: 16px; font-weight: 400; letter-spacing: -0.2px; cursor: pointer; text-align: left; } .ds-sh-primary { font-weight: 600; text-align: right; } .ds-sh-btn:hover { opacity: 0.72; } .ds-sh-btn:focus-visible { outline: 2px solid #0066D6; outline-offset: -2px; border-radius: 8px; }"
+    },
+    {
+      "name": "Triage Transaction Card",
+      "kind": "custom",
+      "refersTo": "card-grouped",
+      "description": "Stacked 22pt launch triage card over cardDeckMid (#F9F9FB) showing updated Dining orange (#BD4B00 / #FFF0E3) badge plus Personal|Together and Expense|Refund toggles.",
+      "html": "<div class=\"ds-triage-stage\"><div class=\"ds-triage-back\"></div><div class=\"ds-triage-front\" tabindex=\"0\" role=\"group\" aria-label=\"Sample Cafe, $12.50, Apple Pay\"><div class=\"ds-triage-icon\"><svg width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#BD4B00\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2\"/><path d=\"M7 2v20\"/><path d=\"M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3v7\"/></svg></div><div class=\"ds-triage-amt\">$12.50</div><div class=\"ds-triage-merchant\">Sample Cafe</div><div class=\"ds-triage-meta\">Apple Pay · Today, 09:15</div></div><div class=\"ds-triage-toggles\"><div class=\"ds-mini-seg\" role=\"radiogroup\" aria-label=\"Budget scope\"><button type=\"button\" class=\"ds-mini-btn ds-mini-on\" aria-checked=\"true\">Personal</button><button type=\"button\" class=\"ds-mini-btn\" aria-checked=\"false\">Together</button></div><div class=\"ds-mini-seg\" role=\"radiogroup\" aria-label=\"Transaction type\"><button type=\"button\" class=\"ds-mini-btn ds-mini-on\" aria-checked=\"true\">Expense</button><button type=\"button\" class=\"ds-mini-btn\" aria-checked=\"false\">Refund</button></div></div></div>",
+      "css": ".ds-triage-stage { font-family: -apple-system, BlinkMacSystemFont, \"SF Pro Display\", \"SF Pro Text\", system-ui, sans-serif; position: relative; width: 332px; padding: 16px; background: #F2F2F7; border-radius: 20px; display: flex; flex-direction: column; gap: 18px; } .ds-triage-back { position: absolute; left: 28px; right: 28px; top: 34px; height: 212px; border-radius: 22px; background: #F9F9FB; border: 1px solid #DCDCE2; } .ds-triage-front { position: relative; height: 216px; border-radius: 22px; background: #FFFFFF; border: 0.5px solid rgba(0, 0, 0, 0.06); box-shadow: 0 2px 12px rgba(0, 0, 0, 0.05); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 9px; padding: 20px 24px; text-align: center; cursor: grab; transition: transform 185ms cubic-bezier(0.33, 1, 0.68, 1); } .ds-triage-front:hover { transform: translateY(-2px); } .ds-triage-front:active { cursor: grabbing; box-shadow: 0 8px 18px rgba(0, 0, 0, 0.14); transform: translateX(10px) rotate(1.5deg); } .ds-triage-front:focus-visible { outline: 2px solid #0066D6; outline-offset: 2px; } .ds-triage-icon { width: 52px; height: 52px; border-radius: 26px; background: #FFF0E3; display: flex; align-items: center; justify-content: center; } .ds-triage-amt { font-size: 46px; font-weight: 700; color: #000000; letter-spacing: -1.5px; line-height: 1; font-variant-numeric: tabular-nums; } .ds-triage-merchant { font-size: 21px; font-weight: 600; color: #1C1C1E; letter-spacing: -0.35px; line-height: 26px; } .ds-triage-meta { font-size: 13.5px; color: #636366; font-variant-numeric: tabular-nums; } .ds-triage-toggles { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; } .ds-mini-seg { display: flex; background: #EEEEF0; border-radius: 999px; padding: 3px; gap: 2px; } .ds-mini-btn { flex: 1; min-height: 30px; border: none; border-radius: 999px; background: transparent; color: #636366; font-size: 12px; font-weight: 600; cursor: pointer; } .ds-mini-on { background: #FFFFFF; color: #000000; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06); } .ds-mini-btn:focus-visible { outline: 2px solid #0066D6; }"
     },
     {
       "name": "Triage Category Chips",
       "kind": "chip",
       "refersTo": "chip-category",
-      "description": "Resting and suggested-active 14pt-radius chips from the symmetric 4x2 one-tap sorting matrix.",
-      "html": "<div class=\"ds-chip-row\"><button type=\"button\" class=\"ds-chip ds-chip-active\" aria-pressed=\"true\"><svg width=\"17\" height=\"17\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2\"/><path d=\"M7 2v20\"/><path d=\"M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3v7\"/></svg><span>Dining</span></button><button type=\"button\" class=\"ds-chip\" aria-pressed=\"false\"><svg width=\"17\" height=\"17\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#1B6E30\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"m5 11 4-7\"/><path d=\"m19 11-4-7\"/><path d=\"M2 11h20\"/><path d=\"m3.5 11 1.6 7.4a2 2 0 0 0 2 1.6h9.8a2 2 0 0 0 2-1.6l1.7-7.4\"/></svg><span>Groceries</span></button><button type=\"button\" class=\"ds-chip\" aria-pressed=\"false\"><svg width=\"17\" height=\"17\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#B81845\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z\"/><path d=\"M3 6h18\"/><path d=\"M16 10a4 4 0 0 1-8 0\"/></svg><span>Shopping</span></button><button type=\"button\" class=\"ds-chip\" aria-pressed=\"false\"><svg width=\"17\" height=\"17\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#005EC4\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2Z\"/></svg><span>Travel</span></button></div>",
-      "css": ".ds-chip-row { display: grid; grid-template-columns: repeat(4, 82px); gap: 8px; padding: 12px; background: #F2F2F7; border-radius: 18px; } .ds-chip { font-family: -apple-system, BlinkMacSystemFont, \"SF Pro Display\", \"SF Pro Text\", system-ui, sans-serif; min-height: 62px; border-radius: 14px; border: none; background: #FFFFFF; color: #1C1C1E; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; padding: 9px 4px; font-size: 11.5px; font-weight: 600; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06); cursor: pointer; transition: background 140ms ease, opacity 140ms ease; } .ds-chip:hover { background: #F6F6F9; } .ds-chip:active { background: #EEEEF0; } .ds-chip:focus-visible { outline: 2px solid #0066D6; outline-offset: 2px; } .ds-chip-active { background: #0066D6; color: #FFFFFF; } .ds-chip-active:hover { background: #005EC4; } .ds-chip-active:active { opacity: 0.88; }"
+      "description": "4-column 14pt-radius sorting chips using v2.2.0 unified AA swatches (#157A36 Groceries, #C2185B Shopping, #0369A1 Travel); solid #0066D6 applies only when guessConfidentCategory matches.",
+      "html": "<div class=\"ds-chip-row\"><button type=\"button\" class=\"ds-chip ds-chip-active\" aria-pressed=\"true\"><svg width=\"17\" height=\"17\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2\"/><path d=\"M7 2v20\"/><path d=\"M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3v7\"/></svg><span>Dining</span></button><button type=\"button\" class=\"ds-chip\" aria-pressed=\"false\"><svg width=\"17\" height=\"17\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#157A36\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"m5 11 4-7\"/><path d=\"m19 11-4-7\"/><path d=\"M2 11h20\"/><path d=\"m3.5 11 1.6 7.4a2 2 0 0 0 2 1.6h9.8a2 2 0 0 0 2-1.6l1.7-7.4\"/></svg><span>Groceries</span></button><button type=\"button\" class=\"ds-chip\" aria-pressed=\"false\"><svg width=\"17\" height=\"17\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#C2185B\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z\"/><path d=\"M3 6h18\"/><path d=\"M16 10a4 4 0 0 1-8 0\"/></svg><span>Shopping</span></button><button type=\"button\" class=\"ds-chip\" aria-pressed=\"false\"><svg width=\"17\" height=\"17\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#0369A1\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2Z\"/></svg><span>Travel</span></button></div>",
+      "css": ".ds-chip-row { display: grid; grid-template-columns: repeat(4, 82px); gap: 8px; padding: 12px; background: #F2F2F7; border-radius: 18px; } .ds-chip { font-family: -apple-system, BlinkMacSystemFont, \"SF Pro Display\", \"SF Pro Text\", system-ui, sans-serif; min-height: 62px; border-radius: 14px; border: none; background: #FFFFFF; color: #1C1C1E; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; padding: 9px 4px; font-size: 11px; font-weight: 600; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06); cursor: pointer; transition: background 140ms ease, opacity 140ms ease; } .ds-chip:hover { background: #F6F6F9; } .ds-chip:active { background: #EEEEF0; } .ds-chip:focus-visible { outline: 2px solid #0066D6; outline-offset: 2px; } .ds-chip-active { background: #0066D6; color: #FFFFFF; } .ds-chip-active:hover { background: #0058BA; } .ds-chip-active:active { background: #004FA6; }"
     },
     {
-      "name": "Triage Transaction Card",
-      "kind": "custom",
-      "refersTo": "card-hero",
-      "description": "Stacked 22pt-radius launch card presenting the newest pending Apple Pay tap for one-handed triage.",
-      "html": "<div class=\"ds-triage-stage\"><div class=\"ds-triage-back\"></div><div class=\"ds-triage-front\" tabindex=\"0\" role=\"group\" aria-label=\"Sample Cafe, $12.50, Apple Pay\"><div class=\"ds-triage-icon\"><svg width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#9E4F00\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2\"/><path d=\"M7 2v20\"/><path d=\"M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3v7\"/></svg></div><div class=\"ds-triage-amt\">$12.50</div><div class=\"ds-triage-merchant\">Sample Cafe</div><div class=\"ds-triage-meta\">Apple Pay · Today, 09:15</div></div></div>",
-      "css": ".ds-triage-stage { font-family: -apple-system, BlinkMacSystemFont, \"SF Pro Display\", \"SF Pro Text\", system-ui, sans-serif; position: relative; width: 320px; padding: 16px 16px 32px; background: #F2F2F7; border-radius: 20px; } .ds-triage-back { position: absolute; left: 26px; right: 26px; bottom: 18px; height: 210px; border-radius: 22px; background: #F6F6F9; border: 1px solid #E5E5EA; opacity: 0.82; } .ds-triage-front { position: relative; height: 220px; border-radius: 22px; background: #FFFFFF; border: 0.5px solid rgba(0, 0, 0, 0.06); box-shadow: 0 2px 12px rgba(0, 0, 0, 0.05); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 24px 26px; text-align: center; cursor: grab; transition: transform 185ms cubic-bezier(0.33, 1, 0.68, 1); } .ds-triage-front:hover { transform: translateY(-2px); } .ds-triage-front:active { cursor: grabbing; transform: translateX(10px) rotate(1.5deg); } .ds-triage-front:focus-visible { outline: 2px solid #0066D6; outline-offset: 2px; } .ds-triage-icon { width: 52px; height: 52px; border-radius: 26px; background: #FFF4E5; display: flex; align-items: center; justify-content: center; margin-bottom: 2px; } .ds-triage-amt { font-size: 46px; font-weight: 700; color: #000000; letter-spacing: -1.5px; line-height: 1; font-variant-numeric: tabular-nums; } .ds-triage-merchant { font-size: 21px; font-weight: 600; color: #1C1C1E; letter-spacing: -0.35px; line-height: 26px; } .ds-triage-meta { font-size: 13.5px; color: #636366; font-variant-numeric: tabular-nums; }"
-    },
-    {
-      "name": "Balance Card",
-      "kind": "card",
-      "refersTo": "card-hero",
-      "description": "Compact Home balance card with You/All segmented toggle, split-cents hero total, multi-segment category bar, and 3-column metrics.",
-      "html": "<div class=\"ds-bal-wrap\"><div class=\"ds-bal-card\"><div class=\"ds-bal-top\"><span class=\"ds-bal-label\">Available Balance</span><div class=\"ds-seg\" role=\"tablist\"><button type=\"button\" class=\"ds-seg-btn ds-seg-active\" role=\"tab\" aria-selected=\"true\">You</button><button type=\"button\" class=\"ds-seg-btn\" role=\"tab\" aria-selected=\"false\">All</button></div></div><div class=\"ds-bal-val-row\"><div class=\"ds-bal-val\">$350<span class=\"ds-bal-cents\">.00</span></div><span class=\"ds-mom\">8% vs Nov</span></div><div class=\"ds-cap-track\"><div class=\"ds-cap-fill\"><span style=\"flex:42;background:#1B6E30\"></span><span style=\"flex:30;background:#9E4F00\"></span><span style=\"flex:28;background:#B81845\"></span></div></div><div class=\"ds-bal-metrics\"><div><div class=\"ds-m-lbl\">Budget</div><div class=\"ds-m-val\">$500.00</div></div><div><div class=\"ds-m-lbl\">Spent</div><div class=\"ds-m-val\">$150.00</div></div><div class=\"ds-m-right\"><div class=\"ds-m-lbl\">Sheet</div><div class=\"ds-m-val\">Dec26 ME</div></div></div></div></div>",
-      "css": ".ds-bal-wrap { padding: 12px; background: #F2F2F7; border-radius: 20px; width: 344px; font-family: -apple-system, BlinkMacSystemFont, \"SF Pro Display\", \"SF Pro Text\", system-ui, sans-serif; } .ds-bal-card { background: #FFFFFF; border-radius: 22px; padding: 14px 18px; display: flex; flex-direction: column; gap: 6px; box-shadow: 0 2px 12px rgba(0, 0, 0, 0.05); } .ds-bal-top { display: flex; align-items: center; justify-content: space-between; } .ds-bal-label { font-size: 14px; font-weight: 500; color: #636366; letter-spacing: -0.1px; } .ds-seg { display: inline-flex; background: #EEEEF0; border-radius: 9px; padding: 2px; } .ds-seg-btn { border: none; background: transparent; color: #636366; font-size: 12px; font-weight: 600; padding: 4px 12px; min-height: 26px; border-radius: 7px; cursor: pointer; } .ds-seg-btn:hover { color: #1C1C1E; } .ds-seg-btn:focus-visible { outline: 2px solid #0066D6; outline-offset: 1px; } .ds-seg-active { background: #FFFFFF; color: #000000; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06); } .ds-bal-val-row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-top: 2px; } .ds-bal-val { font-size: 36px; font-weight: 700; color: #000000; letter-spacing: -1.3px; font-variant-numeric: tabular-nums; } .ds-bal-cents { font-size: 22px; font-weight: 500; color: #636366; letter-spacing: -0.35px; } .ds-mom { font-size: 11.5px; font-weight: 600; color: #1B7A34; background: #EAF7ED; padding: 4px 9px; border-radius: 999px; font-variant-numeric: tabular-nums; } .ds-cap-track { height: 7px; border-radius: 3.5px; background: #EEEEF0; overflow: hidden; margin-top: 4px; } .ds-cap-fill { display: flex; width: 30%; height: 7px; gap: 1.5px; border-radius: 3.5px; overflow: hidden; } .ds-bal-metrics { display: grid; grid-template-columns: 1fr 1fr auto; gap: 12px; margin-top: 4px; padding-top: 10px; border-top: 0.5px solid #E5E5EA; } .ds-m-right { text-align: right; } .ds-m-lbl { font-size: 12px; color: #636366; } .ds-m-val { font-size: 14px; font-weight: 600; color: #1C1C1E; font-variant-numeric: tabular-nums; }"
+      "name": "Triage Action Dock & Undo Pill",
+      "kind": "button",
+      "refersTo": "button-circle-dock-approve",
+      "description": "Centred 3-button 56pt circular dock labelled with 11pt captions (Ignore, Edit, Approve) paired with the 5-second floating obsidian Undo snackbar.",
+      "html": "<div class=\"ds-dock-stack\"><div class=\"ds-dock\"><div class=\"ds-dock-col\"><button type=\"button\" class=\"ds-dock-btn\" aria-label=\"Ignore pending transaction\"><svg width=\"22\" height=\"22\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\" stroke-linecap=\"round\" aria-hidden=\"true\"><line x1=\"18\" y1=\"6\" x2=\"6\" y2=\"18\"/><line x1=\"6\" y1=\"6\" x2=\"18\" y2=\"18\"/></svg></button><span class=\"ds-dock-cap\">Ignore</span></div><div class=\"ds-dock-col\"><button type=\"button\" class=\"ds-dock-btn\" aria-label=\"Edit transaction details\"><svg width=\"20\" height=\"20\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M12 20h9\"/><path d=\"M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z\"/></svg></button><span class=\"ds-dock-cap\">Edit</span></div><div class=\"ds-dock-col\"><button type=\"button\" class=\"ds-dock-btn ds-dock-approve\" aria-label=\"Approve as Dining Out\"><svg width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.4\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><polyline points=\"20 6 9 17 4 12\"/></svg></button><span class=\"ds-dock-cap\">Approve</span></div></div><div class=\"ds-undo\" role=\"status\"><span>Sorted to Dining Out</span><button type=\"button\" class=\"ds-undo-btn\">Undo</button></div></div>",
+      "css": ".ds-dock-stack { font-family: -apple-system, BlinkMacSystemFont, \"SF Pro Display\", \"SF Pro Text\", system-ui, sans-serif; display: inline-flex; flex-direction: column; align-items: center; gap: 12px; padding: 14px 20px; background: #F2F2F7; border-radius: 20px; } .ds-dock { display: inline-flex; align-items: flex-start; gap: 20px; } .ds-dock-col { display: flex; flex-direction: column; align-items: center; gap: 5px; } .ds-dock-cap { font-size: 11px; line-height: 14px; font-weight: 500; color: #48484A; } .ds-dock-btn { width: 56px; height: 56px; border-radius: 28px; border: none; background: #FFFFFF; color: #636366; display: inline-flex; align-items: center; justify-content: center; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.07); cursor: pointer; transition: background 140ms ease, transform 120ms ease; } .ds-dock-btn:hover { background: #F6F6F9; } .ds-dock-btn:active { background: #EEEEF0; transform: scale(0.95); } .ds-dock-btn:focus-visible, .ds-undo-btn:focus-visible { outline: 2px solid #0066D6; outline-offset: 2px; } .ds-dock-approve { background: #0066D6; color: #FFFFFF; } .ds-dock-approve:hover { background: #0058BA; } .ds-dock-approve:active { background: #004FA6; transform: scale(0.95); } .ds-undo { display: inline-flex; align-items: center; gap: 10px; min-height: 46px; padding: 0 10px 0 16px; border-radius: 999px; background: #111214; color: #FFFFFF; border: 1px solid rgba(255, 255, 255, 0.19); font-size: 14px; box-shadow: 0 12px 28px rgba(0, 0, 0, 0.18); } .ds-undo-btn { border: none; background: transparent; color: #70B8FF; font-size: 14px; font-weight: 600; min-height: 36px; padding: 0 8px; border-radius: 999px; cursor: pointer; } .ds-undo-btn:hover { background: rgba(10, 132, 255, 0.22); }"
     },
     {
       "name": "Recent Transactions Card",
       "kind": "card",
       "refersTo": "card-grouped",
-      "description": "Inset-grouped feed with 42pt neutral icon circles, merchant over tabular timestamp, right-aligned signed amounts, and 70pt inset dividers.",
-      "html": "<div class=\"ds-tx-wrap\"><div class=\"ds-tx-hdr\"><span class=\"ds-tx-title\">Recent Transactions</span><button type=\"button\" class=\"ds-tx-link\">View All</button></div><div class=\"ds-tx-card\"><button type=\"button\" class=\"ds-tx-row\"><span class=\"ds-tx-icon\"><svg width=\"19\" height=\"19\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#9E4F00\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2\"/><path d=\"M7 2v20\"/><path d=\"M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3v7\"/></svg></span><span class=\"ds-tx-mid\"><span class=\"ds-tx-name\">Sample Cafe</span><span class=\"ds-tx-time\">Today, 09:15</span></span><span class=\"ds-tx-amt\">-$12.50</span></button><div class=\"ds-tx-div\"></div><button type=\"button\" class=\"ds-tx-row\"><span class=\"ds-tx-icon\"><svg width=\"19\" height=\"19\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#B81845\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z\"/><path d=\"M3 6h18\"/><path d=\"M16 10a4 4 0 0 1-8 0\"/></svg></span><span class=\"ds-tx-mid\"><span class=\"ds-tx-name\">Corner Store Return</span><span class=\"ds-tx-time\">Dec 7, 16:40</span></span><span class=\"ds-tx-amt ds-tx-credit\">+$20.00</span></button></div></div>",
-      "css": ".ds-tx-wrap { padding: 12px; background: #F2F2F7; border-radius: 20px; width: 344px; font-family: -apple-system, BlinkMacSystemFont, \"SF Pro Display\", \"SF Pro Text\", system-ui, sans-serif; } .ds-tx-hdr { display: flex; align-items: baseline; justify-content: space-between; padding: 0 4px 7px; } .ds-tx-title { font-size: 19px; font-weight: 700; color: #000000; letter-spacing: -0.35px; } .ds-tx-link { border: none; background: transparent; color: #636366; font-size: 14.5px; font-weight: 500; cursor: pointer; padding: 4px 0 4px 10px; } .ds-tx-link:hover { opacity: 0.7; } .ds-tx-link:active { opacity: 0.55; } .ds-tx-link:focus-visible { outline: 2px solid #0066D6; border-radius: 6px; } .ds-tx-card { background: #FFFFFF; border-radius: 20px; overflow: hidden; box-shadow: 0 2px 12px rgba(0, 0, 0, 0.05); } .ds-tx-row { width: 100%; border: none; background: #FFFFFF; display: flex; align-items: center; gap: 13px; padding: 10px 15px; min-height: 58px; text-align: left; cursor: pointer; transition: background 120ms ease; } .ds-tx-row:hover, .ds-tx-row:active { background: #F6F6F9; } .ds-tx-row:focus-visible { outline: 2px solid #0066D6; outline-offset: -2px; } .ds-tx-icon { width: 42px; height: 42px; border-radius: 21px; background: #F2F2F7; display: flex; align-items: center; justify-content: center; flex-shrink: 0; } .ds-tx-mid { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; } .ds-tx-name { font-size: 15.5px; font-weight: 500; color: #1C1C1E; letter-spacing: -0.2px; } .ds-tx-time { font-size: 13px; color: #636366; font-variant-numeric: tabular-nums; } .ds-tx-amt { font-size: 15.5px; font-weight: 600; color: #000000; letter-spacing: -0.2px; font-variant-numeric: tabular-nums; } .ds-tx-credit { color: #1B7A34; } .ds-tx-div { height: 0.5px; background: #E5E5EA; margin-left: 70px; }"
-    },
-    {
-      "name": "Month Selector Bar",
-      "kind": "custom",
-      "refersTo": "pill-month-selector",
-      "description": "Compact MonthStrip stepper with prev/next chevron circles, calendar modal pill, and trailing 'This month' jump chip.",
-      "html": "<div class=\"ds-month-bar\"><div class=\"ds-month-grp\"><button type=\"button\" class=\"ds-m-nav\" aria-label=\"Previous month\"><svg width=\"15\" height=\"15\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><polyline points=\"15 18 9 12 15 6\"/></svg></button><button type=\"button\" class=\"ds-m-pill\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#007AFF\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"3\" y=\"4\" width=\"18\" height=\"18\" rx=\"2\"/><line x1=\"16\" y1=\"2\" x2=\"16\" y2=\"6\"/><line x1=\"8\" y1=\"2\" x2=\"8\" y2=\"6\"/><line x1=\"3\" y1=\"10\" x2=\"21\" y2=\"10\"/></svg><span>November 2026</span><svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#48484A\" stroke-width=\"2.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><polyline points=\"6 9 12 15 18 9\"/></svg></button><button type=\"button\" class=\"ds-m-nav\" aria-label=\"Next month\"><svg width=\"15\" height=\"15\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><polyline points=\"9 18 15 12 9 6\"/></svg></button></div><button type=\"button\" class=\"ds-m-today\">This month</button></div>",
-      "css": ".ds-month-bar { font-family: -apple-system, BlinkMacSystemFont, \"SF Pro Display\", \"SF Pro Text\", system-ui, sans-serif; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; width: 344px; background: #F2F2F7; border-radius: 16px; } .ds-month-grp { display: flex; align-items: center; gap: 6px; } .ds-m-nav { width: 32px; height: 32px; border-radius: 16px; border: none; background: #FFFFFF; color: #48484A; display: inline-flex; align-items: center; justify-content: center; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06); cursor: pointer; } .ds-m-nav:hover, .ds-m-pill:hover { background: #F6F6F9; } .ds-m-nav:active, .ds-m-pill:active { background: #EEEEF0; } .ds-m-nav:focus-visible, .ds-m-pill:focus-visible, .ds-m-today:focus-visible { outline: 2px solid #0066D6; outline-offset: 2px; } .ds-m-pill { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 13px; border: none; border-radius: 999px; background: #FFFFFF; color: #000000; font-size: 13.5px; font-weight: 600; letter-spacing: -0.15px; font-variant-numeric: tabular-nums; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06); cursor: pointer; } .ds-m-today { min-height: 34px; padding: 0 11px; border-radius: 999px; background: #EBF3FF; border: 1px solid #C2DCFF; color: #0066D6; font-size: 11px; font-weight: 700; cursor: pointer; } .ds-m-today:hover { background: #DCEBFF; } .ds-m-today:active { opacity: 0.78; }"
-    },
-    {
-      "name": "Modal Input Field",
-      "kind": "input",
-      "refersTo": "input-field",
-      "description": "Rounded 12pt form field with 1pt hairline border and 16px SF Pro text used across transaction and goal modals.",
-      "html": "<label class=\"ds-field\"><span class=\"ds-field-lbl\">Merchant / Description</span><input type=\"text\" class=\"ds-input\" placeholder=\"e.g. Corner Cafe, Transit, Market\" /></label>",
-      "css": ".ds-field { font-family: -apple-system, BlinkMacSystemFont, \"SF Pro Display\", \"SF Pro Text\", system-ui, sans-serif; display: flex; flex-direction: column; gap: 6px; width: 310px; } .ds-field-lbl { font-size: 13px; font-weight: 600; color: #48484A; } .ds-input { font-family: -apple-system, BlinkMacSystemFont, \"SF Pro Display\", \"SF Pro Text\", system-ui, sans-serif; min-height: 48px; padding: 12px 14px; border-radius: 12px; border: 1px solid #E5E5EA; background: #FFFFFF; color: #000000; font-size: 16px; transition: border-color 140ms ease, box-shadow 140ms ease; } .ds-input::placeholder { color: #636366; } .ds-input:hover { border-color: #D1D1D6; } .ds-input:focus-visible { outline: none; border-color: #0066D6; box-shadow: 0 0 0 3px #EBF3FF; }"
+      "description": "Inset-grouped feed with accessible #0066D6 View All link (hidden when empty), 42pt neutral icon wells, category + timestamp subtitles, signed tabular amounts, and 70pt inset dividers.",
+      "html": "<div class=\"ds-tx-wrap\"><div class=\"ds-tx-hdr\"><span class=\"ds-tx-title\">Recent Transactions</span><button type=\"button\" class=\"ds-tx-link\">View All</button></div><div class=\"ds-tx-card\"><button type=\"button\" class=\"ds-tx-row\"><span class=\"ds-tx-icon\"><svg width=\"19\" height=\"19\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#BD4B00\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2\"/><path d=\"M7 2v20\"/><path d=\"M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3v7\"/></svg></span><span class=\"ds-tx-mid\"><span class=\"ds-tx-name\">Sample Cafe</span><span class=\"ds-tx-time\">Dining Out · Today, 09:15</span></span><span class=\"ds-tx-amt\">-$12.50</span></button><div class=\"ds-tx-div\"></div><button type=\"button\" class=\"ds-tx-row\"><span class=\"ds-tx-icon\"><svg width=\"19\" height=\"19\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#C2185B\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z\"/><path d=\"M3 6h18\"/><path d=\"M16 10a4 4 0 0 1-8 0\"/></svg></span><span class=\"ds-tx-mid\"><span class=\"ds-tx-name\">Corner Store Return</span><span class=\"ds-tx-time\">Shopping · Refund · Dec 7, 16:40</span></span><span class=\"ds-tx-amt ds-tx-credit\">+$20.00</span></button></div></div>",
+      "css": ".ds-tx-wrap { padding: 12px; background: #F2F2F7; border-radius: 20px; width: 344px; font-family: -apple-system, BlinkMacSystemFont, \"SF Pro Display\", \"SF Pro Text\", system-ui, sans-serif; } .ds-tx-hdr { display: flex; align-items: baseline; justify-content: space-between; padding: 0 4px 7px; } .ds-tx-title { font-size: 19px; font-weight: 700; color: #000000; letter-spacing: -0.35px; } .ds-tx-link { border: none; background: transparent; color: #0066D6; font-size: 14.5px; font-weight: 500; cursor: pointer; padding: 4px 0 4px 10px; } .ds-tx-link:hover { opacity: 0.72; } .ds-tx-link:active { opacity: 0.55; } .ds-tx-link:focus-visible { outline: 2px solid #0066D6; border-radius: 6px; } .ds-tx-card { background: #FFFFFF; border-radius: 20px; overflow: hidden; box-shadow: 0 2px 12px rgba(0, 0, 0, 0.05); } .ds-tx-row { width: 100%; border: none; background: #FFFFFF; display: flex; align-items: center; gap: 13px; padding: 10px 15px; min-height: 58px; text-align: left; cursor: pointer; transition: background 120ms ease; } .ds-tx-row:hover, .ds-tx-row:active { background: #F6F6F9; } .ds-tx-row:focus-visible { outline: 2px solid #0066D6; outline-offset: -2px; } .ds-tx-icon { width: 42px; height: 42px; border-radius: 21px; background: #F2F2F7; display: flex; align-items: center; justify-content: center; flex-shrink: 0; } .ds-tx-mid { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; } .ds-tx-name { font-size: 15.5px; font-weight: 500; color: #1C1C1E; letter-spacing: -0.2px; } .ds-tx-time { font-size: 13px; color: #636366; font-variant-numeric: tabular-nums; } .ds-tx-amt { font-size: 15.5px; font-weight: 600; color: #000000; letter-spacing: -0.2px; font-variant-numeric: tabular-nums; } .ds-tx-credit { color: #1B7A34; } .ds-tx-div { height: 0.5px; background: #E5E5EA; margin-left: 70px; }"
     },
     {
       "name": "Bottom Tab Bar",
       "kind": "nav",
       "refersTo": "nav-tab-bar",
-      "description": "Translucent 3-tab iOS bar separating active icon (#007AFF) from accessible active label (#0066D6), with unread badge on Home.",
-      "html": "<nav class=\"ds-tabbar\" aria-label=\"Primary tabs\"><button type=\"button\" class=\"ds-tab ds-tab-active\" aria-current=\"page\"><span class=\"ds-tab-icon\"><svg width=\"23\" height=\"23\" viewBox=\"0 0 24 24\" fill=\"#007AFF\"><path d=\"M20 7H4a2 2 0 0 0-2 2v9a3 3 0 0 0 3 3h14a3 3 0 0 0 3-3V9a2 2 0 0 0-2-2Zm-2 8a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Z\"/><path d=\"M18 4H6a2 2 0 0 0-2 1.2h16A2 2 0 0 0 18 4Z\"/></svg><span class=\"ds-tab-badge\">2</span></span><span>Home</span></button><button type=\"button\" class=\"ds-tab\"><span class=\"ds-tab-icon\"><svg width=\"22\" height=\"22\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\" stroke-linecap=\"round\"><line x1=\"18\" y1=\"20\" x2=\"18\" y2=\"10\"/><line x1=\"12\" y1=\"20\" x2=\"12\" y2=\"4\"/><line x1=\"6\" y1=\"20\" x2=\"6\" y2=\"14\"/></svg></span><span>Summary</span></button><button type=\"button\" class=\"ds-tab\"><span class=\"ds-tab-icon\"><svg width=\"22\" height=\"22\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><circle cx=\"12\" cy=\"12\" r=\"3\"/><path d=\"M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z\"/></svg></span><span>Settings</span></button></nav>",
-      "css": ".ds-tabbar { font-family: -apple-system, BlinkMacSystemFont, \"SF Pro Display\", \"SF Pro Text\", system-ui, sans-serif; display: grid; grid-template-columns: repeat(3, 1fr); width: 344px; padding: 6px 0 16px; background: rgba(255, 255, 255, 0.94); border-top: 0.5px solid #D1D1D6; border-radius: 0 0 16px 16px; } .ds-tab { border: none; background: transparent; color: #636366; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; font-size: 11px; line-height: 15px; font-weight: 500; letter-spacing: 0.05px; cursor: pointer; padding: 2px 0; } .ds-tab:hover { color: #1C1C1E; } .ds-tab:active { opacity: 0.7; } .ds-tab:focus-visible { outline: 2px solid #0066D6; outline-offset: -2px; border-radius: 8px; } .ds-tab-active { color: #0066D6; } .ds-tab-icon { position: relative; width: 48px; height: 28px; display: inline-flex; align-items: center; justify-content: center; } .ds-tab-badge { position: absolute; top: 0; right: 6px; min-width: 18px; height: 18px; border-radius: 9px; background: #C41E24; color: #FFFFFF; font-size: 11px; font-weight: 600; line-height: 18px; text-align: center; padding: 0 4px; }"
+      "description": "Translucent 3-tab iOS bar sized by getTabBarMetrics(insets.bottom, Platform.OS), pairing #007AFF active icon with #0066D6 active label and tabular Home unread badge capped at 99+.",
+      "html": "<nav class=\"ds-tabbar\" aria-label=\"Primary tabs\"><button type=\"button\" class=\"ds-tab ds-tab-active\" aria-current=\"page\"><span class=\"ds-tab-icon\"><svg width=\"23\" height=\"23\" viewBox=\"0 0 24 24\" fill=\"#007AFF\" aria-hidden=\"true\"><path d=\"M20 7H4a2 2 0 0 0-2 2v9a3 3 0 0 0 3 3h14a3 3 0 0 0 3-3V9a2 2 0 0 0-2-2Zm-2 8a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Z\"/><path d=\"M18 4H6a2 2 0 0 0-2 1.2h16A2 2 0 0 0 18 4Z\"/></svg><span class=\"ds-tab-badge\">2</span></span><span>Home</span></button><button type=\"button\" class=\"ds-tab\"><span class=\"ds-tab-icon\"><svg width=\"22\" height=\"22\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\" stroke-linecap=\"round\" aria-hidden=\"true\"><line x1=\"18\" y1=\"20\" x2=\"18\" y2=\"10\"/><line x1=\"12\" y1=\"20\" x2=\"12\" y2=\"4\"/><line x1=\"6\" y1=\"20\" x2=\"6\" y2=\"14\"/></svg></span><span>Summary</span></button><button type=\"button\" class=\"ds-tab\"><span class=\"ds-tab-icon\"><svg width=\"22\" height=\"22\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><circle cx=\"12\" cy=\"12\" r=\"3\"/><path d=\"M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z\"/></svg></span><span>Settings</span></button></nav>",
+      "css": ".ds-tabbar { font-family: -apple-system, BlinkMacSystemFont, \"SF Pro Display\", \"SF Pro Text\", system-ui, sans-serif; display: grid; grid-template-columns: repeat(3, 1fr); width: 344px; padding: 6px 0 16px; background: rgba(255, 255, 255, 0.94); border-top: 0.5px solid #D1D1D6; border-radius: 0 0 16px 16px; } .ds-tab { border: none; background: transparent; color: #636366; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; font-size: 11px; line-height: 14px; font-weight: 500; letter-spacing: 0.05px; cursor: pointer; padding: 2px 0; } .ds-tab:hover { color: #1C1C1E; } .ds-tab:active { opacity: 0.7; } .ds-tab:focus-visible { outline: 2px solid #0066D6; outline-offset: -2px; border-radius: 8px; } .ds-tab-active { color: #0066D6; } .ds-tab-icon { position: relative; width: 48px; height: 28px; display: inline-flex; align-items: center; justify-content: center; } .ds-tab-badge { position: absolute; top: 0; right: 6px; min-width: 18px; height: 18px; border-radius: 9px; background: #C41E24; color: #FFFFFF; font-size: 11px; font-weight: 600; line-height: 18px; text-align: center; padding: 0 4px; font-variant-numeric: tabular-nums; }"
     }
   ],
   "narrative": {
     "northStar": "The Quiet Wallet Ledger",
-    "overview": "Budget App executes the native iOS Human Interface Guidelines category standard without irony or ornamental fintech chrome, benchmarked to Apple Wallet and Apple Card (`seed:25a4097e8b201ee7`). Grounded in a cool grouped light canvas (`#F2F2F7`) populated by crisp white inset cards (`#FFFFFF`), whisper-soft offset shadows, and native SF Pro typography, the system prioritizes calm readability and financial trust over branded decoration. It explicitly rejects warm-cream, dark-teal, and coral palettes, neon gradients, promotional hero banners, and multi-field forms on the hot path.\n\nEvery session begins with speed under the thumb: when uncategorized Apple Pay taps wait in the signed-in member's inbox, a full-screen sequential triage card deck occupies the entire viewport so the member clears the newest purchase first via one tap or damped horizontal swipe before entering the three-tab monthly workspace (`Home`, `Summary`, `Settings`). Because the app ships as a portrait-only iPhone binary in Light Mode (`userInterfaceStyle: \"light\"` in `app.json`) built via an unsigned `.ipa` workflow, charts and depth cues are composed from pure React Native views with zero extra native drawing libraries (`react-native-svg` is excluded by constraint).",
+    "overview": "Budget App (`v2.2.0`) executes the native iOS Human Interface Guidelines category standard without irony or ornamental fintech chrome, benchmarked to Apple Wallet and Apple Card (`seed:25a4097e8b201ee7`). Grounded in a cool grouped light canvas (`#F2F2F7`) populated by crisp pure-white cards (`#FFFFFF`), whisper-soft ambient shadows (paired with flat shadowless inset-grouped lists in `Settings` and utility sheets), inverted matte obsidian flagship hero slabs (`#111214`), and native SF Pro typography, the system prioritises calm readability and financial trust over branded decoration. It keeps screen chrome, canvases, and cards strictly free of warm-cream, dark-teal, coral, and neon-gradient surfaces, promotional hero banners, and multi-field forms on the hot path (where `coral` `#C23B22` appears only as an optional user-selectable category swatch confined to badges, donut arcs, and spending bars).\n\nEvery session begins with speed and reversibility under the thumb: when uncategorised Apple Pay taps wait in the signed-in member's private `To Sort` inbox, a full-screen sequential triage card deck occupies the viewport so the member clears the newest purchase first via one tap or damped horizontal swipe — backed by a 5-second floating `Undo` snackbar — before dropping into the three-tab Supabase-synced workspace (`Home`, `Summary`, `Settings`). Because the app ships as a portrait-only iPhone binary in Light Mode (Expo SDK 58 / React Native 0.88.1, `\"userInterfaceStyle\": \"light\"` in `app.json`) built via an unsigned `.ipa` workflow, charts and depth cues are composed purely from React Native views with zero extra native drawing libraries (`react-native-svg` is excluded by constraint). All copy uses Australian English (`categorise`, `customise`, `colour`, `uncategorised`, `recognised`).",
     "keyCharacteristics": [
-      "Native iOS light-mode grouped hierarchy: cool light-gray canvas (`#F2F2F7`) separating elevated pure white cards (`#FFFFFF`) and recessed neutral tracks (`#EEEEF0`, `#F6F6F9`).",
-      "Single interactive accent family in system blue, intentionally split between `#007AFF` (graphic marks and active icons) and `#0066D6` (WCAG AA-compliant text links and filled action controls).",
-      "Restrained semantic category hues confined strictly to circular category icon badges, the monthly donut ring, category progress fills, and multi-segment capacity bars.",
-      "Native SF Pro typography relying on tight negative display tracking, `tabular-nums` alignment across every monetary figure and timestamp, and split whole-dollar/cents sizing on primary balance figures.",
-      "Damped, interruptible gesture physics (`185ms` card fly-out, `210ms` progress rail interpolation) paired with `expo-haptics` confirmation and immediate snapping when iOS Reduce Motion is enabled."
+      "Native iOS light-mode grouped hierarchy: cool light-grey canvas (`#F2F2F7`) separating pure white cards (`#FFFFFF`), flat shadowless `RADIUS.lg` (`16pt`) inset-grouped lists, and recessed neutral tracks (`#EEEEF0`, `#F6F6F9`).",
+      "Single interactive accent family in system blue, split cleanly between `#007AFF` (non-text graphic marks and active icons), `#0066D6` (WCAG AA text links and filled primary CTAs), and `#004FA6` (`primaryBusy` in-progress state at `opacity: 1`).",
+      "Inverted matte obsidian (`#111214`) reserved strictly for flagship hero slabs (`Home`, `Summary`, and `Joint Yearly Savings`, plus Step 4's live goal preview in onboarding) — utility modals (`Apple Pay` and `App updates`) stay calm light inset-grouped white cards.",
+      "Sixteen unified WCAG AA-verified category colour swatches (plus arbitrary contrast-clamped hex support via the `0.04045` sRGB threshold) confined strictly to category icon badges, the monthly donut ring, and spending progress bars.",
+      "Native SF Pro typography built on tight negative display tracking, `tabular-nums` alignment across every monetary figure and timestamp, an `11pt` legibility floor across the shared `TYPOGRAPHY` scale, and split whole-dollar/cents sizing on flagship obsidian heroes (`48pt`/`26pt` on `Home`, `50pt`/`27pt` on `Summary`).",
+      "Damped, interruptible gesture physics (`185ms` card fly-out, `210ms` progress rail, `140ms` reduced-motion crossfade) paired with `expo-haptics` detents and a single lazy module-level `useReducedMotion()` store."
     ],
     "rules": [
       {
         "name": "The Dual-Blue Accessibility Rule",
-        "body": "Never set readable text links or filled button backgrounds to `#007AFF` (`4.02:1` on white). Reserve `#007AFF` for non-text icons, progress bars, chart bars, and dots; use `#0066D6` (`5.42:1` on white, `4.86:1` on grouped canvas) for every interactive label and filled blue control.",
+        "body": "Never set readable text links or filled button backgrounds to `#007AFF` (`4.02:1` on white). Reserve `#007AFF` for non-text icons, progress bars, dots, and active graphic marks; use `#0066D6` (`5.42:1` on white, `4.86:1` on `#F2F2F7` and `#EBF3FF`) for every interactive label and filled blue CTA, stepping to `#004FA6` (`7.87:1`) at `opacity: 1` while submitting.",
         "section": "colors"
       },
       {
         "name": "The Category Chroma Containment Rule",
-        "body": "Restrict the eight semantic category hues strictly to category icon badges, donut chart arcs, category progress fills, and multi-segment capacity bars. Navigation chrome, screen canvases, and card shells remain achromatic neutral plus single system blue.",
+        "body": "Restrict the 16 category swatch hues (including optional `coral` `#C23B22`) strictly to category icon badges, donut chart arcs, category progress bars, and `Home` hero capacity bar segments. Navigation chrome, screen canvases, and card shells remain achromatic neutral plus single system blue.",
         "section": "colors"
       },
       {
         "name": "The Non-Text Ink Floor Rule",
-        "body": "`#636366` is the lightest ink permitted for readable copy on `#FFFFFF`, `#F2F2F7`, or `#EEEEF0`. Restrict `#8E8E93` exclusively to decorative chevrons, disabled controls, empty-state icons, and dashed chart reference lines.",
+        "body": "`#636366` is the lightest ink permitted for readable copy, placeholders, or metadata on `#FFFFFF`, `#F2F2F7`, or `#EEEEF0`. Restrict `#8E8E93` exclusively to decorative chevrons, disabled controls, empty-state icons, and dashed chart reference lines.",
+        "section": "colors"
+      },
+      {
+        "name": "The Obsidian Exclusivity Rule",
+        "body": "Reserve `#111214` flagship obsidian hero slabs strictly for `Home`, `Summary`, and `YearlySavingsBreakdownModal` (`Joint Yearly Savings`, plus Step 4's live goal preview during onboarding). Utility and setup modals (`Apple Pay`, `App updates`) stay on calm light `#FFFFFF` inset-grouped cards. Never place member `.vivid` / `.obsidianColor` tones on white light-mode charts or rows — always pair `.color` on light surfaces and `.vivid` / `.obsidianColor` on `#111214`.",
         "section": "colors"
       },
       {
         "name": "The Tabular Currency Rule",
-        "body": "Every numeric display — currency amounts, timestamps, percentages, progress fractions, transaction counts, and chart axis ticks — must enable `fontVariant: [\"tabular-nums\"]` so columns align vertically and triage counters never jitter during rapid sorting.",
+        "body": "Every numeric display — currency amounts, timestamps, percentages, progress fractions, transaction counts, `Home` unread tab badge (`\"99+\"`), and chart axis ticks — must enable `fontVariant: [\"tabular-nums\"]` so columns align vertically and triage counters never jitter during rapid sorting.",
         "section": "typography"
       },
       {
         "name": "The Split-Cents Hierarchy Rule",
-        "body": "Hero monthly totals on `Home` (`36pt` / `22pt`) and `Summary` (`40pt` / `24pt`) split whole dollars from `.xx` cents via `splitFormattedCurrency`, softening cents to weight `500` in `#636366` (or `#C41E24` when over budget) so the eye reads magnitude first. Triage single-purchase amounts stay uniform (`46pt` bold) for instant exact-receipt verification.",
+        "body": "Hero monthly totals on `Home` (`48pt` / `26pt`) and `Summary` (`50pt` / `27pt`) split whole dollars from `.xx` cents via `splitFormattedCurrency()`, softening cents to weight `500` in `#A8A8B2` on `#111214` (with `opacity: 0.72` on over-budget `#FF8A82` or net-credit `#7AE596` readouts, and `40pt` / `24pt` in `#000000` / `#636366` on the white Category Breakdown detail card). Tracking never tightens beyond `-0.04em`. Triage single-purchase amounts remain uniform (`46pt` bold) for instant exact-receipt confirmation.",
         "section": "typography"
       },
       {
         "name": "The One-Handed Thumb Reach Rule",
-        "body": "Primary sorting interactions (the 4×2 category grid and `56pt` circular ignore/edit/approve dock) live anchored to the lower third of the screen; retrospective controls (`Skip`, `Pull sheets`, `+`) occupy the top bar.",
+        "body": "Primary sorting interactions (inline scope/type pill toggles, the scrollable 4-column category grid, and the `56pt` circular `Ignore` / `Edit` / `Approve` dock) stay anchored in the lower half of the launch viewport; escape and creation actions (`Skip`, `+`) occupy the top navigation bar.",
         "section": "layout"
       },
       {
         "name": "The 44-Point Touch Floor Rule",
-        "body": "Every interactive control must provide at least a `44×44 pt` hit region — directly via dimensions/minHeight (`62pt` triage chips, `56pt` dock circles, `58pt` recent rows, `56pt` category rows, `44pt` legend rows) or via `hitSlop` around visually compact controls (`36pt` header circles with `hitSlop={4}`, `32pt` month chevrons with `hitSlop={7}`, `36pt` month pill with vertical `hitSlop={5}`, `34pt` `This month` pill with vertical `hitSlop={5}`, `26pt` `You`/`All` toggle buttons with vertical `hitSlop={9}`, `38pt` `Summary` scope segments with vertical `hitSlop={3}`).",
+        "body": "Every interactive control must expose at least a `44×44 pt` non-overlapping hit target — directly via dimensions (`62pt` triage chips, `56pt` dock circles, `58pt` recent rows, `56pt` category rows, `52pt` `<SheetHeader>` with `44×44pt` side action slots, `44pt` `<NumericKeyboardDoneBar>`, `44pt`-wide yearly spark-bar columns, `44pt` `Show N unused` toggle) or via explicit non-overlapping `hitSlop` (`36pt` `+` button with `hitSlop={4}`, `34×34pt` `MonthStrip` chevrons with `gap: 8pt` and `hitSlop={5}`, `38pt` `Home` legend rows with `hitSlop={3}` and `gap: 6pt`, `30pt` triage mini-segment buttons, `38pt` / `32pt` compact `SlidingSegmentedControl` segments, `40pt` wizard preset chips with `hitSlop={2}`, and `CategoryStylePicker` swatch cells at `gap: 5pt` / `hitSlop={2}` — `34×34pt` zero-overlap grid density).",
         "section": "layout"
       },
       {
         "name": "The Whisper Elevation Rule",
-        "body": "Shadow opacity never exceeds `0.08`. Rest state relies on luminance contrast (`#FFFFFF` over `#F2F2F7`) paired with diffuse ambient blur; hard offset shadows are forbidden.",
+        "body": "Resting light white cards never exceed shadow opacity `0.08`, and `Settings`/utility inset groups stay completely flat (`elevation: 0`). Deeper diffuse shadows are permitted solely for departing triage swipe snapshots (`SHADOWS.cardExit`, `0.14`) and matte `#111214` obsidian hero slabs/floating HUD pills (`SHADOWS.obsidian`, `0.20` iOS / `0.18` web). Hard offset shadows and neon glow halos are forbidden.",
         "section": "elevation"
       },
       {
         "name": "The Tonal Separation Rule",
-        "body": "Inside an elevated card, differentiate secondary docked zones (like the Savings Goal footer in `#FAFAFC` or segmented tracks in `#EEEEF0`) with a subtle tonal step and a hairline `#E5E5EA` divider instead of nesting shadowed cards inside cards.",
+        "body": "Inside an elevated card, differentiate secondary inset zones (such as stepped obsidian decks in `#18191D`, `#FAFAFC` sub-panels, or segmented tracks in `#EEEEF0`) with a subtle tonal shift and a hairline divider instead of nesting shadowed cards inside cards.",
         "section": "elevation"
       }
     ],
     "dos": [
-      "Do route interactive text links and filled blue surfaces through `#0066D6` (`COLORS.primary` / `COLORS.primaryText`) and reserve `#007AFF` (`COLORS.tint`) strictly for non-text icons, dots, progress bars, and active chart marks.",
-      "Do enable `fontVariant: [\"tabular-nums\"]` on every monetary amount, percentage, timestamp, count, and axis tick.",
-      "Do express money strictly with signed integer minor units (`amount_cents`) and color-independent signs (`-` on debits in `Recent Transactions`, `+` on refunds paired with `#1B7A34` green).",
-      "Do maintain at least a `44×44 pt` hit region on every interactive control using `minHeight` or `hitSlop`, and pair all controls with explicit `accessibilityRole` and `accessibilityLabel`.",
-      "Do honor `AccessibilityInfo.isReduceMotionEnabled()` and `reduceMotionChanged` on every animated gesture or progress transition by snapping positions immediately and disabling card rotation.",
-      "Do use pure React Native views and `Ionicons` glyphs so the unsigned iOS `.ipa` workflow remains free of extra CocoaPods native dependencies such as `react-native-svg`.",
-      "Do map every transaction category to one of the exact 8 canonical uppercase Google Sheets keys while displaying friendly Title Case labels in the interface.",
-      "Do isolate personal transactions (`inbox` and `logged` rows, including `All`-scope drill-downs) strictly to the signed-in member, reserving cross-member aggregation for totals and `Summary`."
+      "Do route interactive text links and filled blue surfaces through `#0066D6` (`COLORS.primary`), stepping to `#004FA6` (`COLORS.primaryBusy`) at `opacity: 1` while submitting, and reserve `#007AFF` (`COLORS.tint`) strictly for non-text icons, dots, progress bars, and graphic marks.",
+      "Do enable `fontVariant: [\"tabular-nums\"]` on every monetary amount, percentage, timestamp, count, tab badge, and chart axis tick.",
+      "Do express money strictly as signed integer minor units (`amount_cents`) with colour-independent signs (`-` on debits in feeds, `+` on refunds and reserved `INCOME` paired with `#1B7A34` green) and honour the explicit `$0` budget rule (`$0.01+` over `$0` renders over budget).",
+      "Do maintain minimum `44×44 pt` non-overlapping hit targets via dimensions or `hitSlop`, and supply semantic `accessibilityRole` (including `\"header\"` on screen/section/sheet titles), `accessibilityState`, and `accessibilityViewIsModal` on modal roots.",
+      "Do use the shared single-listener `useReducedMotion()` hook from `src/components/Motion.tsx` so counters, bars, springs, triage crossfades (`140ms`), and dock presses respect system Reduce Motion cleanly.",
+      "Do import all icons via `src/components/Icon.tsx` (`@expo/vector-icons/Ionicons`), frame `pageSheet` headers with canonical `<SheetHeader>`, attach `<NumericKeyboardDoneBar>` to iOS numeric pads, and stick to pure React Native drawing (no `react-native-svg`).",
+      "Do resolve up to 30 custom uppercase household categories through `getCategoryVisual(category, categoryStyles)` and `resolveCategorySwatch()` (`0.04045` luminance clamp), protecting `UNCATEGORISED` and keeping `INCOME` negative-only.",
+      "Do enforce the shipped Supabase privacy model in UI copy and controls: keep `To Sort` inbox taps, dismissed taps, and deleted inbox/personal items private to their owner, present peers' logged `Personal` entries clearly as read-only (`View only`), and enable collaborative editing on shared `Together` entries.",
+      "Do write all UI copy and design docs in Australian English (`categorise`, `customise`, `colour`, `uncategorised`, `recognised`) and refer to the first tab strictly as **`Home`**."
     ],
     "donts": [
-      "Don't introduce warm-cream, dark-teal, coral, or neon-gradient surfaces into this native iOS grouped light-mode palette (`#F2F2F7` canvas, `#FFFFFF` cards, single system blue).",
-      "Don't place `#007AFF` (`4.02:1`) or `#8E8E93` (`3.26:1`) on body text, links, or secondary captions against white or light-gray surfaces.",
-      "Don't nest shadowed cards inside other shadowed cards; use tonal steps (`#FAFAFC`, `#EEEEF0`) and `StyleSheet.hairlineWidth` `#E5E5EA` dividers instead.",
-      "Don't bleed semantic category hues onto navigation bars, primary action buttons, or screen backgrounds outside badges, donut arcs, and spending progress bars.",
-      "Don't invent uppercase kicker/eyebrow labels above section titles, hard offset shadows, or raw emoji icons in place of `Ionicons`.",
-      "Don't hardcode raw hex literals inside component stylesheets when an equivalent token exists in `apps/mobile/src/theme.ts` or `apps/mobile/src/lib/categories.ts`.",
-      "Don't fabricate midnight timestamps (`00:00`) on date-only Google Sheets imported rows (`sheet_import`), and never unlock read-only imported rows for editing.",
-      "Don't allow nested interactive `<Pressable>`/`<button>` controls (keep action siblings like failed-sync `SyncBadge` retries beside the row button)."
+      "Don't introduce warm-cream, dark-teal, coral, or neon-gradient surfaces into app canvases, cards, navigation chrome, or hero containers (`coral` `#C23B22` exists strictly as an optional user-selectable category swatch in `CATEGORY_COLOR_SWATCHES`, confined to icon badges, donut arcs, and spending bars).",
+      "Don't expand matte `#111214` obsidian hero slabs beyond `Home`, `Summary`, and `YearlySavingsBreakdownModal` (plus onboarding's Step 4 goal preview); keep utility and troubleshooting modals (`Apple Pay`, `App updates`) on calm light inset-grouped `#FFFFFF` cards.",
+      "Don't render member `.vivid` / `.obsidianColor` tones on white light-mode charts, legend dots, or rows — always use AA `.color` (and `.muted` when unselected) on light surfaces.",
+      "Don't place `#007AFF` (`4.02:1`) or `#8E8E93` (`3.26:1`) on readable text, links, placeholders, or secondary metadata against white or light-grey surfaces, and never lower opacity on solid filled busy buttons instead of using `primaryBusy` / `successBusy`.",
+      "Don't nest shadowed cards inside shadowed cards (or `SHADOWS.pill` inside utility cards); use tonal steps (`#FAFAFC`, `#EEEEF0`, `#18191D`) and `StyleSheet.hairlineWidth` dividers instead.",
+      "Don't use `borderTopWidth: 2` on rounded `26pt` obsidian hero slabs (it causes corner arc flare on iOS); always render a uniform `1pt` border with a clipped inner `height: 2` accent bar.",
+      "Don't add bare `@expo/vector-icons` barrel imports, raw hex/`rgba()` literals inside component stylesheets, raw `Alert.alert`/`window.confirm` calls (use `confirmAction()`), or decorative emoji icons in place of `Ionicons`.",
+      "Don't add decorative marketing kicker/eyebrow labels above `Home`/`Summary` screen titles or analytical cards (reserve uppercase `12pt` muted labels strictly for standard iOS `Settings` inset-grouped section headers).",
+      "Don't allow nested interactive `<Pressable>`/`<button>` controls (keep action siblings such as banner dismiss buttons and wizard category remove `×` buttons side-by-side)."
     ]
   }
 }

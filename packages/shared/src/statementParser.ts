@@ -668,6 +668,7 @@ export function parseStatementAmountToken(
     isNegative = true;
     working = working.slice(1).trim();
   } else if (working.startsWith("+")) {
+    if (isNegative) return null;
     isPositive = true;
     working = working.slice(1).trim();
   }
@@ -1549,7 +1550,12 @@ function parseDelimitedStatement(
 
     const rawCard = colMap.cardIdx >= 0 ? cleanDescription(row[colMap.cardIdx] ?? "") : "";
     const cardLabel = rawCard
-      ? rawCard.replace(/\d{6,}/g, (m) => `••${m.slice(-4)}`).slice(0, 100)
+      ? rawCard
+          .replace(/(?:\d[\s-]?){5,}\d/g, (m) => {
+            const digits = m.replace(/\D/g, "");
+            return digits.length >= 6 ? `••${digits.slice(-4)}` : m;
+          })
+          .slice(0, 100)
       : null;
 
     let resolvedAmountCents: number | null = null;
@@ -1647,8 +1653,14 @@ const LEADING_LINE_DATE_REGEX = new RegExp(
   "i",
 );
 
+const MAX_STATEMENT_LINE_SCAN_CHARS = 2_000;
+
+function normalizeLineForScan(raw: string): string {
+  return raw.replace(/[^\S\t]+/g, " ").trimEnd().slice(0, MAX_STATEMENT_LINE_SCAN_CHARS);
+}
+
 const MONETARY_TOKEN_SCAN =
-  /(?:^|[\s\t])((?:\(\s*)?(?:(?:dr|cr)\.?\s+)?[+\-\u2212\u2013]?\s*(?:(?:[A-Za-z]{2,3}\s*[$£€¥]?)|(?:[A-Za-z]\$)|[$£€¥])?\s*[+\-\u2212\u2013]?\s*(?:\d{1,3}(?:[,\s]\d{3})+|\d+)(?:\.\d{2}|,\d{2})(?:\s*(?:[A-Za-z]{3}|[$£€¥]))?[+\-\u2212\u2013]?(?:\s*(?:dr|cr)\.?)?(?:\s*\))?)(?=$|[\s\t])/gi;
+  /(?:^|[ \t])((?:\( ?)?(?:(?:dr|cr)\.? )?(?:[+\-\u2212\u2013] ?)?(?:(?:(?:[A-Za-z]{2,3} ?[$£€¥]?)|(?:[A-Za-z]\$)|[$£€¥]) ?)?(?:[+\-\u2212\u2013] ?)?(?:\d{1,3}(?:[ ,]\d{3})+|\d+)(?:\.\d{2}|,\d{2})(?: ?(?:[A-Za-z]{3}|[$£€¥]))?[+\-\u2212\u2013]?(?: ?(?:dr|cr)\.?)?(?: ?\))?)(?=$|[ \t])/gi;
 
 interface TextHeaderLayout {
   hasDebit: boolean;
@@ -1682,10 +1694,11 @@ interface RawTextRecord {
   explicitColumnKind: "debit" | "credit" | null;
 }
 
-function extractTrailingAmountsFromSegment(segment: string): {
+function extractTrailingAmountsFromSegment(rawSegment: string): {
   textBefore: string;
   amounts: ParsedAmountToken[];
 } {
+  const segment = normalizeLineForScan(rawSegment);
   const matches: Array<{ start: number; end: number; token: ParsedAmountToken }> = [];
   MONETARY_TOKEN_SCAN.lastIndex = 0;
   let m: RegExpExecArray | null;
@@ -1742,7 +1755,7 @@ function parseFreeTextStatement(
     .replace(/\r\n/g, "\n")
     .replace(/\r/g, "\n")
     .split("\n")
-    .map((l) => l.trimEnd())
+    .map(normalizeLineForScan)
     .filter((l) => l.trim().length > 0);
 
   let headerLayout: TextHeaderLayout | null = null;

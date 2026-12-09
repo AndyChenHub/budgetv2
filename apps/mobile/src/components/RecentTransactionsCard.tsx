@@ -1,10 +1,10 @@
-import { Ionicons } from "@expo/vector-icons";
 import {
   formatCents,
   type BudgetTransaction,
+  type CategoryStyle,
   type Member,
 } from "@budget-app/shared";
-import { useMemo } from "react";
+import { memo, useMemo } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { getCategoryVisual } from "../lib/categories";
 import { getMemberSummaryColors, isIncomeTransaction } from "../lib/summary";
@@ -12,13 +12,21 @@ import {
   formatMerchantDisplayName,
   formatRecentTransactionTimestamp,
 } from "../lib/transactions";
-import { COLORS, RADIUS, SHADOWS, SPACING } from "../theme";
+import {
+  COLORS,
+  RADIUS,
+  SHADOWS,
+  SPACING,
+  buildUniqueMemberLabels,
+} from "../theme";
+import { Ionicons } from "./Icon";
 import { SpringPressable } from "./Motion";
 
 interface RecentTransactionsCardProps {
   /** Logged transactions for the active Home scope, already sorted newest-first. */
   items: ReadonlyArray<BudgetTransaction>;
   members?: ReadonlyArray<Member>;
+  categoryStyles?: Record<string, CategoryStyle>;
   showPayer?: boolean;
   showScopeBadge?: boolean;
   heading?: string;
@@ -34,12 +42,13 @@ interface RecentTransactionsCardProps {
 
 /**
  * Inset-grouped Recent Transactions feed: section title + View All link above a
- * crisp white rounded container with neutral circular icon badges, merchant over
- * timestamp, right-aligned signed amounts, and inset iOS hairline separators.
+ * crisp white rounded container with circular icon badges, merchant over
+ * category and timestamp, right-aligned signed amounts, and inset iOS hairline separators.
  */
-export function RecentTransactionsCard({
+export const RecentTransactionsCard = memo(function RecentTransactionsCard({
   items,
   members = [],
+  categoryStyles,
   showPayer = false,
   showScopeBadge = false,
   heading = "Recent Transactions",
@@ -55,25 +64,35 @@ export function RecentTransactionsCard({
     () => new Map(members.map((m) => [m.id, m])),
     [members],
   );
+  const memberLabels = useMemo(
+    () => buildUniqueMemberLabels(members),
+    [members],
+  );
 
   return (
     <View style={styles.section}>
       <View style={styles.header}>
-        <Text style={styles.heading} numberOfLines={1}>
+        <Text
+          style={styles.heading}
+          accessibilityRole="header"
+          numberOfLines={1}
+        >
           {heading}
         </Text>
-        <Pressable
-          onPress={onViewAll}
-          hitSlop={10}
-          style={({ pressed }) => [
-            styles.viewAllBtn,
-            pressed && styles.pressedLink,
-          ]}
-          accessibilityRole="button"
-          accessibilityLabel={`View all ${items.length} transactions`}
-        >
-          <Text style={styles.viewAll}>View All</Text>
-        </Pressable>
+        {items.length > 0 ? (
+          <Pressable
+            onPress={onViewAll}
+            hitSlop={10}
+            style={({ pressed }) => [
+              styles.viewAllBtn,
+              pressed && styles.pressedLink,
+            ]}
+            accessibilityRole="button"
+            accessibilityLabel={`View all ${items.length} transactions`}
+          >
+            <Text style={styles.viewAll}>View All</Text>
+          </Pressable>
+        ) : null}
       </View>
 
       <View style={styles.cardShadow}>
@@ -85,6 +104,7 @@ export function RecentTransactionsCard({
                 name="receipt-outline"
                 size={19}
                 color={COLORS.inkSubtle}
+                importantForAccessibility="no"
               />
             </View>
             <View style={styles.emptyCopy}>
@@ -96,19 +116,23 @@ export function RecentTransactionsCard({
           </View>
         ) : (
           visible.map((tx, idx) => {
-            const isCredit = tx.amountCents < 0;
-            const formatted = isCredit
+            const isRefund = tx.amountCents < 0;
+            const formatted = isRefund
               ? `+${formatCents(Math.abs(tx.amountCents), currencyCode)}`
               : `−${formatCents(tx.amountCents, currencyCode)}`;
-            const vis = getCategoryVisual(tx.categoryType);
+            const vis = getCategoryVisual(tx.categoryType, categoryStyles);
             const displayMerchant = formatMerchantDisplayName(tx.description);
             const payer = showPayer ? memberLookup.get(tx.memberId) : undefined;
+            const payerLabel = payer
+              ? (memberLabels.get(payer.id) ?? payer.displayName)
+              : null;
             const payerColor = payer ? getMemberSummaryColors(payer).color : null;
             const isIncome = isIncomeTransaction(tx);
             const subtitle = [
-              payer?.displayName,
+              isIncome ? "Income" : vis.shortLabel,
+              payerLabel,
               showScopeBadge && tx.budgetScope === "together" ? "Together" : null,
-              isIncome ? "Income" : isCredit ? "Credit" : null,
+              isRefund && !isIncome ? "Refund" : null,
               formatRecentTransactionTimestamp(tx, todayIso),
             ]
               .filter(Boolean)
@@ -132,6 +156,7 @@ export function RecentTransactionsCard({
                       name={vis.icon}
                       size={20}
                       color={vis.color}
+                      importantForAccessibility="no"
                     />
                   </View>
 
@@ -152,7 +177,7 @@ export function RecentTransactionsCard({
                   </View>
 
                   <Text
-                    style={[styles.amount, isCredit && styles.amountCredit]}
+                    style={[styles.amount, isRefund && styles.amountCredit]}
                     numberOfLines={1}
                   >
                     {formatted}
@@ -167,7 +192,7 @@ export function RecentTransactionsCard({
       </View>
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   section: {
@@ -196,8 +221,8 @@ const styles = StyleSheet.create({
   },
   viewAll: {
     fontSize: 14.5,
-    fontWeight: "500",
-    color: COLORS.inkMuted,
+    fontWeight: "600",
+    color: COLORS.primary,
   },
   pressedLink: {
     opacity: 0.55,

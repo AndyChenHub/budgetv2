@@ -1,16 +1,18 @@
-import { Ionicons } from "@expo/vector-icons";
 import {
   INCOME_CATEGORY,
   centsToDecimalNumber,
+  formatCents,
   isIncomeCategory,
   isValidIsoDate,
   parseCurrencyToCents,
   type BudgetScope,
   type BudgetTransaction,
+  type CategoryStyle,
 } from "@budget-app/shared";
-import { useEffect, useMemo, useRef, useState } from "react";
+import * as Haptics from "expo-haptics";
+import { useEffect, useMemo, useRef, useState, type ComponentRef } from "react";
 import {
-  Alert,
+  ActivityIndicator,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -20,12 +22,69 @@ import {
   Text,
   TextInput,
   View,
+  type TextStyle,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { confirmAction } from "../lib/confirm";
 import { getLocalTodayIso } from "../lib/id";
-import { TOGETHER_ACCENT, isIncomeTransaction } from "../lib/summary";
-import { COLORS, RADIUS, SHADOWS, SPACING, getCurrencySymbol } from "../theme";
+import { isIncomeTransaction } from "../lib/summary";
+import {
+  COLORS,
+  LAYOUT,
+  RADIUS,
+  SHADOWS,
+  SPACING,
+  TOGETHER_ACCENT,
+  getCurrencySymbol,
+} from "../theme";
 import { CategoryPicker } from "./CategoryPicker";
+import { Ionicons } from "./Icon";
+import { NumericKeyboardDoneBar } from "./NumericKeyboardDoneBar";
+import { SheetHeader } from "./SheetHeader";
+
+const AMOUNT_ACCESSORY_ID = "tx-editor-amount-done";
+const WEB_AMOUNT_OUTLINE_RESET: TextStyle | undefined =
+  Platform.OS === "web"
+    ? ({ outlineStyle: "none", outlineWidth: 0 } as unknown as TextStyle)
+    : undefined;
+
+const DATE_PREVIEW_FORMATTER = new Intl.DateTimeFormat("en-AU", {
+  weekday: "short",
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+  timeZone: "UTC",
+});
+
+function shiftIsoDateDays(isoDate: string, deltaDays: number): string {
+  if (!isValidIsoDate(isoDate)) return isoDate;
+  const [y, m, d] = isoDate.split("-").map(Number);
+  const dt = new Date(Date.UTC(y!, m! - 1, d! + deltaDays));
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}-${String(dt.getUTCDate()).padStart(2, "0")}`;
+}
+
+function formatFriendlyDatePreview(isoDate: string): string | null {
+  const clean = isoDate.trim();
+  if (!isValidIsoDate(clean)) return null;
+  const [y, m, d] = clean.split("-").map(Number);
+  return DATE_PREVIEW_FORMATTER.format(new Date(Date.UTC(y!, m! - 1, d!)));
+}
+
+interface FieldErrors {
+  amount?: string;
+  description?: string;
+  txDate?: string;
+  category?: string;
+}
+
+interface DraftSnapshot {
+  txDate: string;
+  description: string;
+  amountText: string;
+  entryKind: "expense" | "refund" | "income";
+  budgetScope: BudgetScope;
+  categoryType: string | null;
+}
 
 export type EditorMode = "create" | "approve" | "edit";
 
@@ -42,13 +101,18 @@ interface TransactionEditorModalProps {
   mode: EditorMode;
   transaction: BudgetTransaction | null;
   categories: ReadonlyArray<string>;
+  categoryStyles?: Record<string, CategoryStyle>;
   currencyCode: string;
   /** Pre-selected bucket when creating a new transaction (defaults to `"personal"`). */
   defaultBudgetScope?: BudgetScope;
+  /** Optional suggested category pre-selected when opening `mode="approve"` with an unclassified tap. */
+  defaultCategoryType?: string | null;
   /** Friendly label for the personal bucket option (e.g. `"Andrew"`). */
   personalLabel?: string;
   /** Display name of the member who logged `transaction` (shown on shared/other-member rows). */
   ownerName?: string | null;
+  /** Optional inline notice (e.g. when Realtime updated or removed an inbox item while open). */
+  externalNotice?: string | null;
   /** When true, displays transaction details without save/delete controls. */
   readOnly?: boolean;
   /** Only the payer who logged an entry may switch between Personal and Together. */
@@ -66,10 +130,13 @@ export function TransactionEditorModal({
   mode,
   transaction,
   categories,
+  categoryStyles,
   currencyCode,
   defaultBudgetScope = "personal",
+  defaultCategoryType = null,
   personalLabel,
   ownerName,
+  externalNotice = null,
   readOnly = false,
   canChangeScope = true,
   onClose,
@@ -78,7 +145,7 @@ export function TransactionEditorModal({
   onDismissInbox,
   onDelete,
 }: TransactionEditorModalProps) {
-  const [txDate, setTxDate] = useState(getLocalTodayIso());
+  const [txDate, setTxDate] = useState(getLocalTodayIso);
   const [description, setDescription] = useState("");
   const [amountText, setAmountText] = useState("");
   const [entryKind, setEntryKind] = useState<"expense" | "refund" | "income">(
@@ -86,8 +153,18 @@ export function TransactionEditorModal({
   );
   const [budgetScope, setBudgetScope] = useState<BudgetScope>("personal");
   const [categoryType, setCategoryType] = useState<string | null>(null);
+  const [initialSnapshot, setInitialSnapshot] = useState<DraftSnapshot>({
+    txDate: "",
+    description: "",
+    amountText: "",
+    entryKind: "expense",
+    budgetScope: "personal",
+    categoryType: null,
+  });
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const scrollRef = useRef<ComponentRef<typeof ScrollView> | null>(null);
   const savingRef = useRef(false);
   const mountedRef = useRef(true);
   const wasVisibleRef = useRef(false);
@@ -116,46 +193,107 @@ export function TransactionEditorModal({
     loadedTxIdRef.current = nextTxId;
     savingRef.current = false;
     setError(null);
+    setFieldErrors({});
     setSaving(false);
+    let snapshot: DraftSnapshot;
     if (transaction) {
       const txIsIncome = isIncomeTransaction(transaction);
-      setTxDate(transaction.txDate);
-      setDescription(transaction.description);
-      setEntryKind(
-        txIsIncome ? "income" : transaction.amountCents < 0 ? "refund" : "expense",
-      );
-      setBudgetScope(
-        mode === "approve"
-          ? defaultBudgetScope
-          : (transaction.budgetScope ?? "personal"),
-      );
-      setAmountText(
-        centsToDecimalNumber(Math.abs(transaction.amountCents)).toFixed(2),
-      );
-      setCategoryType(
-        txIsIncome ? INCOME_CATEGORY : transaction.categoryType,
-      );
+      snapshot = {
+        txDate: transaction.txDate,
+        description: transaction.description,
+        entryKind: txIsIncome
+          ? "income"
+          : transaction.amountCents < 0
+            ? "refund"
+            : "expense",
+        budgetScope:
+          mode === "approve"
+            ? defaultBudgetScope
+            : (transaction.budgetScope ?? "personal"),
+        amountText: centsToDecimalNumber(
+          Math.abs(transaction.amountCents),
+        ).toFixed(2),
+        categoryType: txIsIncome
+          ? INCOME_CATEGORY
+          : (transaction.categoryType ??
+            (mode === "approve" && defaultCategoryType
+              ? defaultCategoryType
+              : null)),
+      };
     } else {
-      setTxDate(getLocalTodayIso());
-      setDescription("");
-      setEntryKind("expense");
-      setBudgetScope(defaultBudgetScope);
-      setAmountText("");
-      setCategoryType(categories[0] ?? "UNCATEGORISED");
+      snapshot = {
+        txDate: getLocalTodayIso(),
+        description: "",
+        entryKind: "expense",
+        budgetScope: defaultBudgetScope,
+        amountText: "",
+        categoryType: categories[0] ?? "UNCATEGORISED",
+      };
     }
-  }, [visible, transaction, mode, categories, defaultBudgetScope]);
+    setTxDate(snapshot.txDate);
+    setDescription(snapshot.description);
+    setEntryKind(snapshot.entryKind);
+    setBudgetScope(snapshot.budgetScope);
+    setAmountText(snapshot.amountText);
+    setCategoryType(snapshot.categoryType);
+    setInitialSnapshot(snapshot);
+  }, [
+    visible,
+    transaction,
+    mode,
+    categories,
+    defaultBudgetScope,
+    defaultCategoryType,
+  ]);
+
+  const isDirty =
+    visible &&
+    !readOnly &&
+    (txDate !== initialSnapshot.txDate ||
+      description !== initialSnapshot.description ||
+      amountText !== initialSnapshot.amountText ||
+      entryKind !== initialSnapshot.entryKind ||
+      budgetScope !== initialSnapshot.budgetScope ||
+      categoryType !== initialSnapshot.categoryType);
 
   const isIncome = entryKind === "income";
   const isInflow = entryKind === "refund" || entryKind === "income";
 
+  function showBannerError(message: string) {
+    setError(message);
+    scrollRef.current?.scrollTo({ y: 0, animated: true });
+  }
+
+  function clearFieldError(key: keyof FieldErrors) {
+    setFieldErrors((prev) => {
+      if (!prev[key]) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  }
+
   function handleSelectEntryKind(next: "expense" | "refund" | "income") {
+    if (readOnly || next === entryKind) return;
+    void Haptics.selectionAsync().catch(() => undefined);
     setEntryKind(next);
     setError(null);
+    clearFieldError("category");
     if (next === "income") {
       setCategoryType(INCOME_CATEGORY);
     } else if (isIncomeCategory(categoryType)) {
-      setCategoryType(categories[0] ?? "UNCATEGORISED");
+      setCategoryType(
+        (mode === "approve" ? defaultCategoryType : null) ??
+          categories[0] ??
+          "UNCATEGORISED",
+      );
     }
+  }
+
+  function handleSelectScope(next: BudgetScope) {
+    if (next === budgetScope) return;
+    void Haptics.selectionAsync().catch(() => undefined);
+    setBudgetScope(next);
   }
 
   // Preserve a removed custom category in the picker when viewing/editing an existing expense/refund.
@@ -176,11 +314,21 @@ export function TransactionEditorModal({
     [currencyCode],
   );
 
+  const todayIso = visible ? getLocalTodayIso() : "";
+  const yesterdayIso = useMemo(
+    () => (todayIso ? shiftIsoDateDays(todayIso, -1) : ""),
+    [todayIso],
+  );
+  const datePreview = useMemo(
+    () => formatFriendlyDatePreview(txDate),
+    [txDate],
+  );
+
   const title = readOnly
     ? isIncome
       ? "Income Details"
       : entryKind === "refund"
-        ? "Credit Details"
+        ? "Refund Details"
         : "Expense Details"
     : mode === "approve"
       ? "Classify Transaction"
@@ -188,12 +336,12 @@ export function TransactionEditorModal({
         ? isIncome
           ? "Edit Income"
           : entryKind === "refund"
-            ? "Edit Credit"
+            ? "Edit Refund"
             : "Edit Expense"
         : isIncome
           ? "Add Income"
           : entryKind === "refund"
-            ? "Add Credit"
+            ? "Add Refund"
             : "Add Expense";
 
   const primaryLabel =
@@ -204,7 +352,7 @@ export function TransactionEditorModal({
         : isIncome
           ? "Log Income"
           : entryKind === "refund"
-            ? "Log Credit"
+            ? "Log Refund"
             : "Log Expense";
 
   function setSavingSafe(next: boolean) {
@@ -212,9 +360,25 @@ export function TransactionEditorModal({
     if (mountedRef.current) setSaving(next);
   }
 
-  function handleSafeClose() {
+  async function handleSafeClose() {
     if (savingRef.current) return;
+    if (isDirty) {
+      const shouldDiscard = await confirmAction({
+        title: "Discard changes?",
+        message: "Your unsaved edits will be lost.",
+        confirmLabel: "Discard",
+        cancelLabel: "Keep Editing",
+        destructive: true,
+      });
+      if (!shouldDiscard || !mountedRef.current) return;
+    }
     onClose();
+  }
+
+  function describeTransaction(tx: BudgetTransaction): string {
+    const label = tx.description.trim() || "this transaction";
+    const formatted = formatCents(Math.abs(tx.amountCents), currencyCode);
+    return `"${label}" (${formatted})`;
   }
 
   async function handleSave() {
@@ -223,37 +387,40 @@ export function TransactionEditorModal({
     const cleanDate = txDate.trim();
     const cleanDesc = description.trim();
     const cleanCat = isIncome ? INCOME_CATEGORY : (categoryType?.trim() ?? "");
+    const nextErrors: FieldErrors = {};
 
-    if (!isValidIsoDate(cleanDate)) {
-      setError("Enter a valid date (YYYY-MM-DD).");
-      return;
-    }
-    if (cleanDesc.length === 0) {
-      setError(
-        isIncome
-          ? "Income source description is required."
-          : "Transaction description is required.",
-      );
-      return;
-    }
-    if (cleanCat.length === 0) {
-      setError("Pick a category before logging.");
-      return;
-    }
-
-    let absCents: number;
+    let absCents = 0;
     try {
       const parsed = parseCurrencyToCents(amountText, {
         allowNegative: isInflow,
       });
       absCents = Math.abs(parsed);
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Enter a valid non-zero amount.",
-      );
+      nextErrors.amount =
+        err instanceof Error ? err.message : "Enter a valid non-zero amount.";
+    }
+
+    if (cleanDesc.length === 0) {
+      nextErrors.description = isIncome
+        ? "Income source description is required."
+        : "Transaction description is required.";
+    }
+    if (!isValidIsoDate(cleanDate)) {
+      nextErrors.txDate = "Enter a valid date (YYYY-MM-DD).";
+    }
+    if (cleanCat.length === 0) {
+      nextErrors.category = "Pick a category before logging.";
+    }
+
+    if (Object.keys(nextErrors).length > 0) {
+      setFieldErrors(nextErrors);
+      if (nextErrors.amount || nextErrors.description) {
+        scrollRef.current?.scrollTo({ y: 0, animated: true });
+      }
       return;
     }
 
+    setFieldErrors({});
     const signedCents = isInflow ? -absCents : absCents;
 
     setSavingSafe(true);
@@ -268,7 +435,7 @@ export function TransactionEditorModal({
       if (mountedRef.current) onClose();
     } catch (err) {
       if (mountedRef.current) {
-        setError(
+        showBannerError(
           err instanceof Error ? err.message : "Could not save transaction.",
         );
       }
@@ -285,7 +452,7 @@ export function TransactionEditorModal({
       if (mountedRef.current) onClose();
     } catch (err) {
       if (mountedRef.current) {
-        setError(
+        showBannerError(
           err instanceof Error ? err.message : "Could not delete transaction.",
         );
       }
@@ -294,40 +461,39 @@ export function TransactionEditorModal({
     }
   }
 
-  function confirmDelete() {
+  async function handleConfirmDelete() {
     if (savingRef.current || readOnly || !transaction || !onDelete) return;
-    const msg = "This removes the entry from your household budget.";
-    if (Platform.OS === "web") {
-      const ok =
-        typeof (globalThis as { confirm?: (m: string) => boolean }).confirm ===
-        "function"
-          ? (globalThis as { confirm: (m: string) => boolean }).confirm(
-              `Delete entry?\n\n${msg}`,
-            )
-          : true;
-      if (ok) void executeDelete();
-      return;
+    const sharedPrefix =
+      transaction.budgetScope === "together"
+        ? `Paid by ${ownerName ?? "a household member"} — shared with household. `
+        : "";
+    const ok = await confirmAction({
+      title: "Delete entry?",
+      message: `${sharedPrefix}Remove ${describeTransaction(transaction)} from your household budget?`,
+      confirmLabel: "Delete",
+      destructive: true,
+    });
+    if (ok && mountedRef.current) {
+      await executeDelete();
     }
-
-    Alert.alert("Delete entry?", msg, [
-      { text: "Cancel", style: "cancel" },
-      {
-        text: "Delete",
-        style: "destructive",
-        onPress: () => void executeDelete(),
-      },
-    ]);
   }
 
   async function handleDismiss() {
     if (savingRef.current || readOnly || !transaction || !onDismissInbox) return;
+    const ok = await confirmAction({
+      title: "Ignore pending tap?",
+      message: `Dismiss ${describeTransaction(transaction)} from your inbox? It won't be added to your budget.`,
+      confirmLabel: "Ignore Tap",
+      destructive: true,
+    });
+    if (!ok || !mountedRef.current) return;
     setSavingSafe(true);
     try {
       await onDismissInbox(transaction);
       if (mountedRef.current) onClose();
     } catch (err) {
       if (mountedRef.current) {
-        setError(
+        showBannerError(
           err instanceof Error ? err.message : "Could not dismiss transaction.",
         );
       }
@@ -349,35 +515,32 @@ export function TransactionEditorModal({
       visible={visible}
       animationType="slide"
       presentationStyle="pageSheet"
-      onRequestClose={handleSafeClose}
+      onRequestClose={() => void handleSafeClose()}
       onDismiss={onDismiss}
     >
-      <SafeAreaView style={styles.root} edges={["top", "bottom"]}>
+      {visible ? (
+      <SafeAreaView
+        style={styles.root}
+        edges={["top", "bottom"]}
+        accessibilityViewIsModal
+      >
       <KeyboardAvoidingView
         style={styles.root}
         behavior={Platform.OS === "ios" ? "padding" : undefined}
+        keyboardVerticalOffset={Platform.OS === "ios" ? 16 : 0}
       >
-        <View style={styles.header}>
-          <Pressable
-            onPress={handleSafeClose}
-            disabled={saving}
-            style={({ pressed }) => [
-              styles.headerBtn,
-              pressed && !saving && styles.pressed,
-              saving && styles.btnDisabled,
-            ]}
-            accessibilityRole="button"
-            accessibilityLabel={readOnly ? "Close" : "Cancel"}
-          >
-            <Text style={styles.cancelText}>{readOnly ? "Close" : "Cancel"}</Text>
-          </Pressable>
-          <Text style={styles.headerTitle} numberOfLines={1}>
-            {title}
-          </Text>
-          <View style={styles.headerSpacer} />
-        </View>
+        <SheetHeader
+          title={title}
+          leftAction={{
+            label: readOnly ? "Close" : "Cancel",
+            onPress: () => void handleSafeClose(),
+            disabled: saving,
+            accessibilityLabel: readOnly ? "Close" : "Cancel",
+          }}
+        />
 
         <ScrollView
+          ref={scrollRef}
           style={styles.scroll}
           contentContainerStyle={styles.scrollContent}
           keyboardShouldPersistTaps="handled"
@@ -436,12 +599,25 @@ export function TransactionEditorModal({
             </View>
           ) : null}
 
+              {externalNotice ? (
+                <View style={styles.warnBox} accessibilityRole="alert">
+                  <Ionicons
+                    name="alert-circle"
+                    size={16}
+                    color={COLORS.warning}
+                    importantForAccessibility="no"
+                  />
+                  <Text style={styles.warnText}>{externalNotice}</Text>
+                </View>
+              ) : null}
+
               {error ? (
                 <View style={styles.errorBox} accessibilityRole="alert">
                   <Ionicons
                     name="alert-circle"
                     size={16}
                     color={COLORS.danger}
+                    importantForAccessibility="no"
                   />
                   <Text style={styles.errorText}>{error}</Text>
                 </View>
@@ -489,7 +665,7 @@ export function TransactionEditorModal({
                     pressed && !readOnly && styles.pressed,
                   ]}
                   accessibilityRole="radio"
-                  accessibilityLabel="Credit or refund"
+                  accessibilityLabel="Refund"
                   aria-checked={entryKind === "refund"}
                   accessibilityState={{
                     checked: entryKind === "refund",
@@ -543,7 +719,7 @@ export function TransactionEditorModal({
                   accessibilityLabel="Budget bucket"
                 >
                   <Pressable
-                    onPress={() => setBudgetScope("personal")}
+                    onPress={() => handleSelectScope("personal")}
                     disabled={personalDisabled}
                     hitSlop={{ top: 4, bottom: 4 }}
                     style={({ pressed }) => [
@@ -571,7 +747,7 @@ export function TransactionEditorModal({
                     </Text>
                   </Pressable>
                   <Pressable
-                    onPress={() => setBudgetScope("together")}
+                    onPress={() => handleSelectScope("together")}
                     disabled={togetherDisabled}
                     hitSlop={{ top: 4, bottom: 4 }}
                     style={({ pressed }) => [
@@ -613,33 +789,54 @@ export function TransactionEditorModal({
                   {isIncome
                     ? `Income Amount (${currencyCode})`
                     : entryKind === "refund"
-                      ? `Credit Amount (${currencyCode})`
+                      ? `Refund Amount (${currencyCode})`
                       : `Amount (${currencyCode})`}
                 </Text>
-                <View style={styles.amountRow}>
+                <View
+                  style={[
+                    styles.amountRow,
+                    readOnly && styles.inputReadOnly,
+                    fieldErrors.amount && styles.inputError,
+                  ]}
+                >
                   <Text
                     style={[
                       styles.currencyPrefix,
                       isInflow && styles.amountFieldRefund,
+                      readOnly && styles.textReadOnly,
                     ]}
                   >
                     {isInflow ? `+${currencySymbol}` : currencySymbol}
                   </Text>
                   <TextInput
                     value={amountText}
-                    onChangeText={setAmountText}
+                    onChangeText={(next) => {
+                      setAmountText(next);
+                      clearFieldError("amount");
+                      if (error) setError(null);
+                    }}
                     editable={!readOnly}
                     placeholder="0.00"
                     placeholderTextColor={COLORS.inkMuted}
                     keyboardType="decimal-pad"
+                    inputAccessoryViewID={
+                      Platform.OS === "ios" ? AMOUNT_ACCESSORY_ID : undefined
+                    }
                     style={[
                       styles.amountField,
+                      WEB_AMOUNT_OUTLINE_RESET,
                       isInflow && styles.amountFieldRefund,
+                      readOnly && styles.textReadOnly,
                     ]}
                     autoFocus={!readOnly && mode === "create"}
                     accessibilityLabel="Amount"
                   />
                 </View>
+                {fieldErrors.amount ? (
+                  <Text style={styles.fieldError} accessibilityRole="alert">
+                    {fieldErrors.amount}
+                  </Text>
+                ) : null}
               </View>
 
               <View style={styles.field}>
@@ -648,7 +845,11 @@ export function TransactionEditorModal({
                 </Text>
                 <TextInput
                   value={description}
-                  onChangeText={setDescription}
+                  onChangeText={(next) => {
+                    setDescription(next);
+                    clearFieldError("description");
+                    if (error) setError(null);
+                  }}
                   editable={!readOnly}
                   placeholder={
                     isIncome
@@ -656,28 +857,127 @@ export function TransactionEditorModal({
                       : "e.g. Coles, Opal, Corner Cafe"
                   }
                   placeholderTextColor={COLORS.inkMuted}
-                  style={styles.input}
+                  style={[
+                    styles.input,
+                    readOnly && styles.inputReadOnly,
+                    readOnly && styles.textReadOnly,
+                    fieldErrors.description && styles.inputError,
+                  ]}
                   maxLength={200}
                   accessibilityLabel="Transaction description"
                 />
+                {fieldErrors.description ? (
+                  <Text style={styles.fieldError} accessibilityRole="alert">
+                    {fieldErrors.description}
+                  </Text>
+                ) : null}
               </View>
 
               <View style={styles.field}>
-                <Text style={styles.label}>Date (YYYY-MM-DD)</Text>
+                <View style={styles.dateLabelRow}>
+                  <Text style={styles.label}>Date (YYYY-MM-DD)</Text>
+                  {!readOnly ? (
+                    <View style={styles.dateChips}>
+                      <Pressable
+                        onPress={() => {
+                          void Haptics.selectionAsync().catch(() => undefined);
+                          setTxDate(todayIso);
+                          clearFieldError("txDate");
+                          if (error) setError(null);
+                        }}
+                        hitSlop={{ top: 7, bottom: 7 }}
+                        style={({ pressed }) => [
+                          styles.dateChip,
+                          txDate.trim() === todayIso && styles.dateChipActive,
+                          pressed && styles.pressed,
+                        ]}
+                        accessibilityRole="button"
+                        accessibilityLabel="Set date to today"
+                        accessibilityState={{ selected: txDate.trim() === todayIso }}
+                      >
+                        <Text
+                          style={[
+                            styles.dateChipText,
+                            txDate.trim() === todayIso &&
+                              styles.dateChipTextActive,
+                          ]}
+                        >
+                          Today
+                        </Text>
+                      </Pressable>
+                      <Pressable
+                        onPress={() => {
+                          void Haptics.selectionAsync().catch(() => undefined);
+                          setTxDate(yesterdayIso);
+                          clearFieldError("txDate");
+                          if (error) setError(null);
+                        }}
+                        hitSlop={{ top: 7, bottom: 7 }}
+                        style={({ pressed }) => [
+                          styles.dateChip,
+                          txDate.trim() === yesterdayIso &&
+                            styles.dateChipActive,
+                          pressed && styles.pressed,
+                        ]}
+                        accessibilityRole="button"
+                        accessibilityLabel="Set date to yesterday"
+                        accessibilityState={{
+                          selected: txDate.trim() === yesterdayIso,
+                        }}
+                      >
+                        <Text
+                          style={[
+                            styles.dateChipText,
+                            txDate.trim() === yesterdayIso &&
+                              styles.dateChipTextActive,
+                          ]}
+                        >
+                          Yesterday
+                        </Text>
+                      </Pressable>
+                    </View>
+                  ) : null}
+                </View>
                 <TextInput
                   value={txDate}
-                  onChangeText={setTxDate}
+                  onChangeText={(next) => {
+                    setTxDate(next);
+                    clearFieldError("txDate");
+                    if (error) setError(null);
+                  }}
                   editable={!readOnly}
                   placeholder="YYYY-MM-DD"
                   placeholderTextColor={COLORS.inkMuted}
-                  keyboardType={Platform.OS === "ios" ? "numbers-and-punctuation" : "default"}
-                  style={[styles.input, styles.monoInput]}
+                  keyboardType={
+                    Platform.OS === "ios" ? "numbers-and-punctuation" : "default"
+                  }
+                  style={[
+                    styles.input,
+                    styles.monoInput,
+                    readOnly && styles.inputReadOnly,
+                    readOnly && styles.textReadOnly,
+                    fieldErrors.txDate && styles.inputError,
+                  ]}
                   autoCapitalize="none"
                   autoCorrect={false}
                   maxLength={10}
                   accessibilityLabel="Transaction date"
                 />
+                {fieldErrors.txDate ? (
+                  <Text style={styles.fieldError} accessibilityRole="alert">
+                    {fieldErrors.txDate}
+                  </Text>
+                ) : datePreview ? (
+                  <Text style={styles.datePreview}>{datePreview}</Text>
+                ) : null}
               </View>
+
+              {entryKind === "refund" ? (
+                <Text style={styles.fieldHint}>
+                  Subtracts from this category&apos;s spend instead of adding to
+                  income.
+                </Text>
+              ) : null}
 
               {isIncome ? (
                 <Text style={styles.fieldHint}>
@@ -691,16 +991,27 @@ export function TransactionEditorModal({
                   <CategoryPicker
                     categories={pickerCategories}
                     selected={categoryType}
-                    onSelect={setCategoryType}
+                    onSelect={(cat) => {
+                      setCategoryType(cat);
+                      clearFieldError("category");
+                      if (error) setError(null);
+                    }}
+                    categoryStyles={categoryStyles}
                     disabled={readOnly}
                     accessibilityLabel="Transaction category"
                   />
+                  {fieldErrors.category ? (
+                    <Text style={styles.fieldError} accessibilityRole="alert">
+                      {fieldErrors.category}
+                    </Text>
+                  ) : null}
                 </View>
               )}
             </ScrollView>
 
             {!readOnly ? (
               <View style={styles.footer}>
+              <View style={styles.footerInner}>
               <Pressable
                 onPress={() => void handleSave()}
                 disabled={saving}
@@ -708,36 +1019,47 @@ export function TransactionEditorModal({
                   styles.primaryBtn,
                   isInflow && styles.refundBtn,
                   pressed && !saving && styles.pressed,
-                  saving && styles.btnDisabled,
+                  saving &&
+                    (isInflow ? styles.refundBtnBusy : styles.primaryBtnBusy),
                 ]}
                 accessibilityRole="button"
                 accessibilityLabel={primaryLabel}
+                accessibilityState={{ disabled: saving, busy: saving }}
               >
-                <Text style={styles.primaryBtnText}>
-                  {saving ? "Saving…" : primaryLabel}
-                </Text>
+                {saving ? (
+                  <View style={styles.savingInner}>
+                    <ActivityIndicator size="small" color={COLORS.white} />
+                    <Text style={styles.primaryBtnText}>Saving…</Text>
+                  </View>
+                ) : (
+                  <Text style={styles.primaryBtnText}>{primaryLabel}</Text>
+                )}
               </Pressable>
 
               {mode === "approve" && onDismissInbox ? (
-                <Pressable
-                  onPress={() => void handleDismiss()}
-                  disabled={saving}
-                  style={({ pressed }) => [
-                    styles.secondaryBtn,
-                    pressed && !saving && styles.pressed,
-                  ]}
-                  accessibilityRole="button"
-                  accessibilityLabel="Ignore tap and dismiss from inbox"
-                >
-                  <Text style={styles.secondaryBtnText}>
-                    Ignore Tap (Dismiss)
-                  </Text>
-                </Pressable>
+                <>
+                  <View style={styles.footerDivider} />
+                  <Pressable
+                    onPress={() => void handleDismiss()}
+                    disabled={saving}
+                    style={({ pressed }) => [
+                      styles.secondaryBtn,
+                      pressed && !saving && styles.pressed,
+                    ]}
+                    accessibilityRole="button"
+                    accessibilityLabel="Ignore tap and dismiss from inbox"
+                    accessibilityState={{ disabled: saving }}
+                  >
+                    <Text style={styles.secondaryBtnText}>
+                      Ignore Tap (Dismiss)
+                    </Text>
+                  </Pressable>
+                </>
               ) : null}
 
               {mode === "edit" && onDelete ? (
                 <Pressable
-                  onPress={confirmDelete}
+                  onPress={() => void handleConfirmDelete()}
                   disabled={saving}
                   style={({ pressed }) => [
                     styles.secondaryBtn,
@@ -745,52 +1067,29 @@ export function TransactionEditorModal({
                   ]}
                   accessibilityRole="button"
                   accessibilityLabel="Delete entry"
+                  accessibilityState={{ disabled: saving }}
                 >
                   <Text style={styles.dangerBtnText}>Delete Entry</Text>
                 </Pressable>
               ) : null}
               </View>
+              </View>
             ) : null}
+        <NumericKeyboardDoneBar nativeID={AMOUNT_ACCESSORY_ID} />
       </KeyboardAvoidingView>
       </SafeAreaView>
+      ) : null}
     </Modal>
   );
 }
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: COLORS.bg },
-  header: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingHorizontal: SPACING.lg,
-    minHeight: 52,
-    backgroundColor: COLORS.surface,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: COLORS.separator,
-  },
-  headerBtn: {
-    minHeight: 44,
-    minWidth: 64,
-    justifyContent: "center",
-  },
-  cancelText: {
-    fontSize: 16,
-    fontWeight: "600",
-    color: COLORS.primary,
-  },
-  headerTitle: {
-    flex: 1,
-    textAlign: "center",
-    fontSize: 16.5,
-    fontWeight: "700",
-    color: COLORS.ink,
-    letterSpacing: -0.2,
-  },
-  headerSpacer: { minWidth: 64 },
   scroll: { flex: 1, width: "100%" },
   scrollContent: {
     width: "100%",
+    maxWidth: LAYOUT.pageMaxWidth,
+    alignSelf: "center",
     padding: SPACING.lg,
     gap: SPACING.lg,
     paddingBottom: 32,
@@ -806,6 +1105,15 @@ const styles = StyleSheet.create({
     alignSelf: "flex-start",
   },
   metaText: { fontSize: 12, fontWeight: "700", color: COLORS.primaryText },
+  warnBox: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: SPACING.sm,
+    backgroundColor: COLORS.warningSoft,
+    padding: SPACING.md,
+    borderRadius: RADIUS.md,
+  },
+  warnText: { flex: 1, color: COLORS.warning, fontSize: 13, fontWeight: "600" },
   errorBox: {
     flexDirection: "row",
     alignItems: "center",
@@ -833,8 +1141,8 @@ const styles = StyleSheet.create({
     borderRadius: RADIUS.sm,
   },
   segBtnActive: { backgroundColor: COLORS.surface, ...SHADOWS.pill },
-  segBtnRefundActive: { backgroundColor: COLORS.successSoft },
-  segBtnTogetherActive: { backgroundColor: TOGETHER_ACCENT.softBg },
+  segBtnRefundActive: { backgroundColor: COLORS.surface, ...SHADOWS.pill },
+  segBtnTogetherActive: { backgroundColor: COLORS.surface, ...SHADOWS.pill },
   segText: { fontSize: 13, fontWeight: "600", color: COLORS.inkMuted },
   segTextActive: { color: COLORS.ink, fontWeight: "700" },
   segTextRefundActive: { color: COLORS.success, fontWeight: "700" },
@@ -905,13 +1213,76 @@ const styles = StyleSheet.create({
     minHeight: 48,
   },
   monoInput: { fontVariant: ["tabular-nums"] },
+  inputReadOnly: {
+    backgroundColor: COLORS.surfaceSubtle,
+    borderColor: COLORS.surfaceSubtle,
+  },
+  textReadOnly: {
+    color: COLORS.inkSecondary,
+  },
+  inputError: {
+    borderColor: COLORS.danger,
+  },
+  fieldError: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: COLORS.danger,
+    marginTop: 1,
+  },
+  dateLabelRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: SPACING.sm,
+  },
+  dateChips: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  dateChip: {
+    minHeight: 30,
+    paddingHorizontal: 10,
+    borderRadius: RADIUS.pill,
+    backgroundColor: COLORS.surfaceSubtle,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  dateChipActive: {
+    backgroundColor: COLORS.primarySoft,
+    borderWidth: 1,
+    borderColor: COLORS.primaryBorder,
+  },
+  dateChipText: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: COLORS.inkSecondary,
+  },
+  dateChipTextActive: {
+    color: COLORS.primaryText,
+  },
+  datePreview: {
+    fontSize: 12,
+    color: COLORS.inkMuted,
+    fontVariant: ["tabular-nums"],
+  },
   footer: {
     padding: SPACING.lg,
     paddingBottom: SPACING.md,
     backgroundColor: COLORS.surface,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: COLORS.separator,
+  },
+  footerInner: {
+    width: "100%",
+    maxWidth: LAYOUT.pageMaxWidth,
+    alignSelf: "center",
     gap: SPACING.sm,
+  },
+  footerDivider: {
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: COLORS.divider,
+    marginTop: SPACING.xs,
   },
   pressed: { opacity: 0.7 },
   primaryBtn: {
@@ -921,7 +1292,20 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
+  primaryBtnBusy: {
+    backgroundColor: COLORS.primaryBusy,
+    opacity: 1,
+  },
   refundBtn: { backgroundColor: COLORS.success },
+  refundBtnBusy: {
+    backgroundColor: COLORS.successBusy,
+    opacity: 1,
+  },
+  savingInner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: SPACING.sm,
+  },
   btnDisabled: { opacity: 0.6 },
   primaryBtnText: { color: COLORS.white, fontSize: 16, fontWeight: "700" },
   secondaryBtn: {

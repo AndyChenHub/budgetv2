@@ -34,7 +34,10 @@ export function parseCurrencyToCents(
       normalized = String(input);
     }
   } else if (typeof input === "string") {
-    let working = input.trim();
+    let working = input
+      .replace(/[\u00A0\u202F]/g, " ")
+      .replace(/\u2212/g, "-")
+      .trim();
     if (working.length === 0) {
       throw new Error("Amount cannot be empty");
     }
@@ -44,7 +47,7 @@ export function parseCurrencyToCents(
       isNegative = true;
       working = working.slice(1).trim();
     }
-    // Strip leading currency codes / symbols (e.g. "AUD", "US$", "A$", "$", "£", "€") and grouping commas.
+    // Strip leading currency codes / symbols (e.g. "AUD", "US$", "A$", "$", "£", "€") and grouping commas/spaces.
     working = working.replace(/^(?:[A-Za-z]{1,3}\s*)?[$£€¥]?\s*/, "").trim();
     if (working.startsWith("-")) {
       if (isNegative) throw new Error("Invalid currency amount");
@@ -55,7 +58,10 @@ export function parseCurrencyToCents(
     if (working.includes("-")) {
       throw new Error("Invalid currency amount");
     }
-    normalized = working.replace(/,/g, "").trim();
+    normalized = working
+      .replace(/,/g, "")
+      .replace(/(?<=\d) (?=\d{3}(?:[^\d]|$))/g, "")
+      .trim();
     if (normalized.startsWith(".")) {
       normalized = `0${normalized}`;
     }
@@ -103,16 +109,37 @@ export function centsToDecimalNumber(
   return effectiveNegative ? -numeric : numeric;
 }
 
+const MAX_CURRENCY_FORMATTER_CACHE = 32;
+const currencyFormatterCache = new Map<string, Intl.NumberFormat>();
+
+function getCurrencyFormatter(
+  locale: string,
+  currencyCode: string,
+): Intl.NumberFormat {
+  const key = `${locale}\0${currencyCode}`;
+  const cached = currencyFormatterCache.get(key);
+  if (cached) return cached;
+  const formatter = new Intl.NumberFormat(locale, {
+    style: "currency",
+    currency: currencyCode,
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+  if (currencyFormatterCache.size >= MAX_CURRENCY_FORMATTER_CACHE) {
+    const oldestKey = currencyFormatterCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      currencyFormatterCache.delete(oldestKey);
+    }
+  }
+  currencyFormatterCache.set(key, formatter);
+  return formatter;
+}
+
 export function formatCents(
   amountCents: number,
   currencyCode = "AUD",
   locale = "en-AU",
 ): string {
   const value = centsToDecimalNumber(amountCents, "positive");
-  return new Intl.NumberFormat(locale, {
-    style: "currency",
-    currency: currencyCode,
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  }).format(value);
+  return getCurrencyFormatter(locale, currencyCode).format(value);
 }

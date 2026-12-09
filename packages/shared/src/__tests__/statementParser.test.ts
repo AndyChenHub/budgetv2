@@ -401,4 +401,42 @@ describe("canonicalizeStatementMerchant & classifyStatementDuplicates", () => {
       "v1|stmt|m-1|2026-12-01|500|corner coffee|1",
     );
   });
+
+  it("rejects mixed-sign accounting parenthesis tokens like (+42.50)", () => {
+    expect(parseStatementAmountToken("(+42.50)")).toBeNull();
+    expect(parseStatementAmountToken("( +$42.50 )")).toBeNull();
+    expect(parseStatementAmountToken("(42.50)")).toMatchObject({
+      absCents: 4250,
+      sign: -1,
+    });
+  });
+
+  it("masks formatted 16-digit PANs and hyphenated BSB/account numbers in CSV cardLabel", () => {
+    const csv = [
+      "Date,Description,Amount,Card Number",
+      "01/12/2026,Cafe A,-12.50,Visa 4111 1111 1111 1234",
+      "02/12/2026,Cafe B,-8.00,4111-1111-1111-5678",
+      "03/12/2026,Transfer C,-25.00,BSB 062-000 1234 9876",
+      "04/12/2026,Cafe D,-4.50,Visa 4321",
+    ].join("\n");
+    const parsed = parseBankStatementText(csv, { formatHint: "csv" });
+    expect(parsed.rows).toHaveLength(4);
+    expect(parsed.rows[0]?.cardLabel).toBe("Visa ••1234");
+    expect(parsed.rows[1]?.cardLabel).toBe("••5678");
+    expect(parsed.rows[2]?.cardLabel).toBe("BSB ••9876");
+    expect(parsed.rows[3]?.cardLabel).toBe("Visa 4321");
+  });
+
+  it("scans free-text lines containing 500 consecutive spaces without ReDoS (< 25ms)", () => {
+    const adversarial = [
+      `01 Dec 2026 (${" ".repeat(500)}x`,
+      `02 Dec 2026 (dr ${" ".repeat(500)}x`,
+      "03 Dec 2026 Corner Coffee 12.50",
+    ].join("\n");
+    const start = performance.now();
+    const parsed = parseBankStatementText(adversarial, { formatHint: "text" });
+    const elapsedMs = performance.now() - start;
+    expect(elapsedMs).toBeLessThan(25);
+    expect(parsed.rows.some((r) => r.description.includes("Corner Coffee") && r.amountCents === 1250)).toBe(true);
+  });
 });

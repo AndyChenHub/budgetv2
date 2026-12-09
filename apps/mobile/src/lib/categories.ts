@@ -163,19 +163,175 @@ function rgbToHex(r: number, g: number, b: number): string {
   return `#${toPair(r)}${toPair(g)}${toPair(b)}`.toUpperCase();
 }
 
+type RgbTuple = readonly [number, number, number];
+
+const WHITE_RGB: RgbTuple = [255, 255, 255];
+const GROUPED_BG_RGB: RgbTuple = [242, 242, 247]; // #F2F2F7
+const SUBTLE_BG_RGB: RgbTuple = [238, 238, 240]; // #EEEEF0
+const OBSIDIAN_RGB: RgbTuple = [17, 18, 20]; // #111214
+const DEFAULT_ACCENT_FALLBACK = "#475569";
+
+function parseHexRgb(hex: string): RgbTuple | null {
+  const clean = hex.trim().toUpperCase();
+  if (!HEX_COLOR_RE.test(clean)) return null;
+  return [
+    Number.parseInt(clean.slice(1, 3), 16),
+    Number.parseInt(clean.slice(3, 5), 16),
+    Number.parseInt(clean.slice(5, 7), 16),
+  ];
+}
+
 function relativeLuminance(r: number, g: number, b: number): number {
   const linear = (channel: number) => {
-    const s = channel / 255;
-    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+    const s = clampByte(channel) / 255;
+    return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
   };
   return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
+}
+
+function contrastRatioRgb(fg: RgbTuple, bg: RgbTuple): number {
+  const l1 = relativeLuminance(fg[0], fg[1], fg[2]);
+  const l2 = relativeLuminance(bg[0], bg[1], bg[2]);
+  const lighter = Math.max(l1, l2);
+  const darker = Math.min(l1, l2);
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
+function blendOver(fg: RgbTuple, alpha: number, bg: RgbTuple): RgbTuple {
+  return [
+    clampByte(fg[0] * alpha + bg[0] * (1 - alpha)),
+    clampByte(fg[1] * alpha + bg[1] * (1 - alpha)),
+    clampByte(fg[2] * alpha + bg[2] * (1 - alpha)),
+  ];
+}
+
+function deriveSoftTintRgb(rgb: RgbTuple): RgbTuple {
+  return blendOver(rgb, 0.09, WHITE_RGB);
+}
+
+function meetsAllContrasts(
+  fg: RgbTuple,
+  backgrounds: ReadonlyArray<{ rgb: RgbTuple; minRatio: number }>,
+): boolean {
+  const clamped: RgbTuple = [clampByte(fg[0]), clampByte(fg[1]), clampByte(fg[2])];
+  return backgrounds.every((bg) => contrastRatioRgb(clamped, bg.rgb) >= bg.minRatio);
+}
+
+function darkenForContrast(
+  rgb: RgbTuple,
+  backgrounds: ReadonlyArray<{ rgb: RgbTuple; minRatio: number }>,
+): RgbTuple {
+  let [r, g, b] = rgb;
+  for (let i = 0; i < 64 && !meetsAllContrasts([r, g, b], backgrounds); i += 1) {
+    r *= 0.94;
+    g *= 0.94;
+    b *= 0.94;
+    if (clampByte(r) === 0 && clampByte(g) === 0 && clampByte(b) === 0) {
+      return [0, 0, 0];
+    }
+  }
+  const rounded: RgbTuple = [clampByte(r), clampByte(g), clampByte(b)];
+  return meetsAllContrasts(rounded, backgrounds) ? rounded : [0, 0, 0];
+}
+
+function liftForContrast(
+  rgb: RgbTuple,
+  backgrounds: ReadonlyArray<{ rgb: RgbTuple; minRatio: number }>,
+): RgbTuple {
+  let [r, g, b] = rgb;
+  for (let i = 0; i < 48 && !meetsAllContrasts([r, g, b], backgrounds); i += 1) {
+    r += (255 - r) * 0.14;
+    g += (255 - g) * 0.14;
+    b += (255 - b) * 0.14;
+    if (clampByte(r) === 255 && clampByte(g) === 255 && clampByte(b) === 255) {
+      return [255, 255, 255];
+    }
+  }
+  const rounded: RgbTuple = [clampByte(r), clampByte(g), clampByte(b)];
+  return meetsAllContrasts(rounded, backgrounds) ? rounded : [255, 255, 255];
+}
+
+/**
+ * Clamps an arbitrary `#RRGGBB` member accent hex so it achieves WCAG 2.1 AA
+ * contrast (>= 4.55:1) against its soft derived tint, `#EEEEF0`, `#F2F2F7`,
+ * and `#FFFFFF`. Returns `fallbackHex` if `hex` is malformed.
+ */
+export function clampAccessibleAccent(
+  hex: string,
+  fallbackHex: string = DEFAULT_ACCENT_FALLBACK,
+): string {
+  const rgb = parseHexRgb(hex);
+  if (!rgb) return fallbackHex;
+  const softRgb = deriveSoftTintRgb(rgb);
+  const clamped = darkenForContrast(rgb, [
+    { rgb: softRgb, minRatio: 4.55 },
+    { rgb: SUBTLE_BG_RGB, minRatio: 4.55 },
+    { rgb: GROUPED_BG_RGB, minRatio: 4.55 },
+    { rgb: WHITE_RGB, minRatio: 4.55 },
+  ]);
+  return rgbToHex(clamped[0], clamped[1], clamped[2]);
+}
+
+export interface DerivedAccessibleMemberPalette {
+  color: string;
+  vivid: string;
+  obsidianColor: string;
+  darkText: string;
+  darkBg: string;
+  darkBorder: string;
+  muted: string;
+  softBg: string;
+}
+
+/**
+ * Derives a complete WCAG-clamped light + obsidian member accent palette from an
+ * arbitrary `#RRGGBB` `member.avatarColor` while preserving its hue family.
+ */
+export function deriveAccessibleMemberPalette(
+  hex: string | null | undefined,
+): DerivedAccessibleMemberPalette | null {
+  if (!hex) return null;
+  const rgb = parseHexRgb(hex);
+  if (!rgb) return null;
+
+  const softRgb = deriveSoftTintRgb(rgb);
+  const lightRgb = darkenForContrast(rgb, [
+    { rgb: softRgb, minRatio: 4.55 },
+    { rgb: SUBTLE_BG_RGB, minRatio: 4.55 },
+    { rgb: GROUPED_BG_RGB, minRatio: 4.55 },
+    { rgb: WHITE_RGB, minRatio: 4.55 },
+  ]);
+  const vividRgb = liftForContrast(rgb, [{ rgb: OBSIDIAN_RGB, minRatio: 5.0 }]);
+  const darkBgRgb = blendOver(vividRgb, 0.17, OBSIDIAN_RGB);
+  const darkTextRgb = liftForContrast(rgb, [
+    { rgb: OBSIDIAN_RGB, minRatio: 7.5 },
+    { rgb: darkBgRgb, minRatio: 4.6 },
+  ]);
+  const mutedSeed = blendOver(lightRgb, 0.56, WHITE_RGB);
+  const mutedRgb = darkenForContrast(mutedSeed, [
+    { rgb: WHITE_RGB, minRatio: 3.15 },
+  ]);
+  const vividHex = rgbToHex(vividRgb[0], vividRgb[1], vividRgb[2]);
+
+  return {
+    color: rgbToHex(lightRgb[0], lightRgb[1], lightRgb[2]),
+    vivid: vividHex,
+    obsidianColor: vividHex,
+    darkText: rgbToHex(darkTextRgb[0], darkTextRgb[1], darkTextRgb[2]),
+    darkBg: `rgba(${vividRgb[0]}, ${vividRgb[1]}, ${vividRgb[2]}, 0.17)`,
+    darkBorder: `rgba(${vividRgb[0]}, ${vividRgb[1]}, ${vividRgb[2]}, 0.36)`,
+    muted: rgbToHex(mutedRgb[0], mutedRgb[1], mutedRgb[2]),
+    softBg: rgbToHex(softRgb[0], softRgb[1], softRgb[2]),
+  };
 }
 
 /**
  * Resolves a stored `#RRGGBB` hex to matching light/dark/soft-background tones.
  * Exact and legacy curated swatches resolve to their canonical aligned tokens so
  * pickers always highlight the active colour and all surfaces share one hue.
- * Arbitrary valid hex values derive luminance-clamped tones preserving hue.
+ * Arbitrary valid hex values compute their derived `bg` first and clamp foreground
+ * contrast to >= 4.55:1 on derived `bg`, `#F2F2F7`, and `#FFFFFF` (and >= 5.0:1
+ * for `darkColor` on obsidian `#111214`).
  */
 export function resolveCategorySwatch(
   hex: string | null | undefined,
@@ -191,40 +347,21 @@ export function resolveCategorySwatch(
       bg: preset.bg,
     };
   }
-  const r = Number.parseInt(clean.slice(1, 3), 16);
-  const g = Number.parseInt(clean.slice(3, 5), 16);
-  const b = Number.parseInt(clean.slice(5, 7), 16);
+  const rgb = parseHexRgb(clean);
+  if (!rgb) return null;
 
-  let lr = r;
-  let lg = g;
-  let lb = b;
-  // Darken pale colours so light-surface icons and labels maintain contrast.
-  for (let i = 0; i < 8 && relativeLuminance(lr, lg, lb) > 0.16; i += 1) {
-    lr *= 0.84;
-    lg *= 0.84;
-    lb *= 0.84;
-  }
-
-  let dr = r;
-  let dg = g;
-  let db = b;
-  // Lift dark colours proportionally toward white to keep the same hue angle on obsidian cards.
-  for (let i = 0; i < 8 && relativeLuminance(dr, dg, db) < 0.28; i += 1) {
-    dr = dr + (255 - dr) * 0.24;
-    dg = dg + (255 - dg) * 0.24;
-    db = db + (255 - db) * 0.24;
-  }
-
-  const bg = rgbToHex(
-    255 * 0.91 + r * 0.09,
-    255 * 0.91 + g * 0.09,
-    255 * 0.91 + b * 0.09,
-  );
+  const bgRgb = deriveSoftTintRgb(rgb);
+  const lightRgb = darkenForContrast(rgb, [
+    { rgb: bgRgb, minRatio: 4.55 },
+    { rgb: GROUPED_BG_RGB, minRatio: 4.55 },
+    { rgb: WHITE_RGB, minRatio: 4.55 },
+  ]);
+  const darkRgb = liftForContrast(rgb, [{ rgb: OBSIDIAN_RGB, minRatio: 5.0 }]);
 
   return {
-    color: rgbToHex(lr, lg, lb),
-    darkColor: rgbToHex(dr, dg, db),
-    bg,
+    color: rgbToHex(lightRgb[0], lightRgb[1], lightRgb[2]),
+    darkColor: rgbToHex(darkRgb[0], darkRgb[1], darkRgb[2]),
+    bg: rgbToHex(bgRgb[0], bgRgb[1], bgRgb[2]),
   };
 }
 
@@ -247,7 +384,7 @@ function makeVisual(
 
 /**
  * Canonical category visuals anchored directly to widely spaced swatches
- * (`green` 140°, `orange` 24°, `pink` 336°, `blue` 217°, `indigo` 243°,
+ * (`green` 140°, `orange` 24°, `pink` 336°, `sky` 201°, `indigo` 243°,
  * `purple` 270°, `teal` 184°, `slate` neutral) so every default category
  * matches its picker dot identically and stands apart in bars and rows.
  */
@@ -345,14 +482,20 @@ function pickCustomPalette(upperName: string): CategoryColorSwatch {
 }
 
 const EMPTY_STYLES: Record<string, CategoryStyle> = {};
+const normalizedStyleCache = new WeakMap<object, Record<string, CategoryStyle>>();
 let activeCategoryStyles: Record<string, CategoryStyle> = EMPTY_STYLES;
 
 function normalizeStyleMap(
   styles?: Record<string, CategoryStyle> | null,
 ): Record<string, CategoryStyle> {
   if (!styles) return EMPTY_STYLES;
+  const cached = normalizedStyleCache.get(styles);
+  if (cached) return cached;
   const entries = Object.entries(styles);
-  if (entries.length === 0) return EMPTY_STYLES;
+  if (entries.length === 0) {
+    normalizedStyleCache.set(styles, EMPTY_STYLES);
+    return EMPTY_STYLES;
+  }
   const normalized: Record<string, CategoryStyle> = {};
   for (const [key, value] of entries) {
     const upper = key.trim().toUpperCase();
@@ -373,6 +516,7 @@ function normalizeStyleMap(
       normalized[upper] = entry;
     }
   }
+  normalizedStyleCache.set(styles, normalized);
   return normalized;
 }
 
@@ -455,6 +599,32 @@ export function formatCategoryLabel(
 }
 
 /**
+ * Matches a merchant description against known keyword rules and returns the
+ * matched category only when a rule fires confidently — returning `null` (never
+ * `"UNCATEGORISED"`) when no keyword matches.
+ */
+export function guessConfidentCategory(
+  description: string | null | undefined,
+  availableCategories?: ReadonlyArray<string>,
+): string | null {
+  const text = (description ?? "").trim();
+  if (text.length === 0) return null;
+  const byUpper =
+    availableCategories !== undefined
+      ? new Map(availableCategories.map((c) => [c.toUpperCase(), c]))
+      : null;
+  if (byUpper && byUpper.size === 0) return null;
+  for (const rule of SUGGESTION_RULES) {
+    if (rule.pattern.test(text)) {
+      if (!byUpper) return rule.category;
+      const match = byUpper.get(rule.category);
+      if (match && match.toUpperCase() !== "UNCATEGORISED") return match;
+    }
+  }
+  return null;
+}
+
+/**
  * Picks a lightweight smart default category for one-tap and right-swipe sorting
  * using merchant keywords, strictly returning one of `availableCategories`.
  */
@@ -466,16 +636,5 @@ export function suggestCategoryForMerchant(
     availableCategories.find((c) => c.toUpperCase() === "UNCATEGORISED") ??
     availableCategories[0] ??
     "UNCATEGORISED";
-  const text = (description ?? "").trim();
-  if (text.length === 0 || availableCategories.length === 0) {
-    return fallback;
-  }
-  const byUpper = new Map(availableCategories.map((c) => [c.toUpperCase(), c]));
-  for (const rule of SUGGESTION_RULES) {
-    if (rule.pattern.test(text)) {
-      const match = byUpper.get(rule.category);
-      if (match) return match;
-    }
-  }
-  return fallback;
+  return guessConfidentCategory(description, availableCategories) ?? fallback;
 }

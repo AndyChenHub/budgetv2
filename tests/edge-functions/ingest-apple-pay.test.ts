@@ -247,5 +247,79 @@ describe("ingest-apple-pay Edge Function handler", () => {
     expect(body.transaction.tx_date).toBe("2026-12-09");
     expect(body.transaction.description).toBe("Woolworths Metro");
     expect(body.transaction.amount_cents).toBe(1840);
+    expect(res.headers.get("Cache-Control")).toBe("no-store, private");
+  });
+
+  it("rejects client_event_id longer than 128 chars with HTTP 400 and no-store cache headers", async () => {
+    const { handler, fake } = await setup();
+    const tooLong = await handler(
+      new Request("https://example.supabase.co/functions/v1/ingest-apple-pay", {
+        method: "POST",
+        headers: { "X-Ingest-Token": validToken },
+        body: JSON.stringify({
+          merchant: "Cafe Luna",
+          amount: "$6.00",
+          client_event_id: "e".repeat(129),
+        }),
+      }),
+    );
+    expect(tooLong.status).toBe(400);
+    expect(tooLong.headers.get("Cache-Control")).toBe("no-store, private");
+    expect(fake.getRowCount()).toBe(0);
+
+    const exact = await handler(
+      new Request("https://example.supabase.co/functions/v1/ingest-apple-pay", {
+        method: "POST",
+        headers: { "X-Ingest-Token": validToken },
+        body: JSON.stringify({
+          merchant: "Cafe Luna",
+          amount: "$6.00",
+          client_event_id: "e".repeat(128),
+        }),
+      }),
+    );
+    expect(exact.status).toBe(201);
+  });
+
+  it("rejects calendar rollover dates and out-of-range years on occurred_at with HTTP 400", async () => {
+    const { handler, fake } = await setup();
+    for (const badTs of [
+      "2026-02-30T10:00:00Z",
+      "2026-02-29",
+      "2026-04-31T08:00:00+10:00",
+      "1969-12-31T23:59:59Z",
+      "2101-01-01T00:00:00Z",
+    ]) {
+      const res = await handler(
+        new Request("https://example.supabase.co/functions/v1/ingest-apple-pay", {
+          method: "POST",
+          headers: { "X-Ingest-Token": validToken },
+          body: JSON.stringify({
+            merchant: "Cafe Luna",
+            amount: "$6.00",
+            occurred_at: badTs,
+          }),
+        }),
+      );
+      expect(res.status, `expected 400 for occurred_at=${badTs}`).toBe(400);
+    }
+    expect(fake.getRowCount()).toBe(0);
+  });
+
+  it("accepts leading-dot amounts for parity with shared money parser", async () => {
+    const { handler } = await setup();
+    const res = await handler(
+      new Request("https://example.supabase.co/functions/v1/ingest-apple-pay", {
+        method: "POST",
+        headers: { "X-Ingest-Token": validToken },
+        body: JSON.stringify({
+          merchant: "Parking Meter",
+          amount: ".50",
+        }),
+      }),
+    );
+    expect(res.status).toBe(201);
+    const body = (await res.json()) as { transaction: { amount_cents: number } };
+    expect(body.transaction.amount_cents).toBe(50);
   });
 });

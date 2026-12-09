@@ -1,6 +1,5 @@
-import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
-import { useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import {
   Modal,
   Pressable,
@@ -9,12 +8,14 @@ import {
   Text,
   View,
 } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
 import {
   buildContinuousMonthRange,
   formatMonthLabel,
   formatMonthShortLabel,
 } from "../lib/summary";
 import { COLORS, RADIUS, SHADOWS, SPACING } from "../theme";
+import { Ionicons } from "./Icon";
 import { SpringPressable } from "./Motion";
 
 const CALENDAR_MONTH_ROWS = [
@@ -56,7 +57,7 @@ interface MonthStripProps {
  * modal covering every month continuously from the earliest available data month
  * up to this month.
  */
-export function MonthStrip({
+export const MonthStrip = memo(function MonthStrip({
   months,
   selectedMonth,
   onSelect,
@@ -68,7 +69,7 @@ export function MonthStrip({
   const range = useMemo(
     () =>
       buildContinuousMonthRange(
-        dataMonths && dataMonths.length > 0 ? dataMonths : months,
+        dataMonths !== undefined ? dataMonths : months,
         anchorMonth,
       ),
     [dataMonths, months, anchorMonth],
@@ -86,9 +87,16 @@ export function MonthStrip({
       : null;
   const nextMonth =
     currentIdx > 0 ? range.monthsDesc[currentIdx - 1]! : null;
-  const isAtCurrentMonth = selectedMonth === range.maxMonth;
+  const jumpMonth =
+    currentMonth && range.monthsDesc.includes(currentMonth)
+      ? currentMonth
+      : range.maxMonth;
+  const isAtCurrentMonth = selectedMonth === jumpMonth;
 
-  const hasExplicitDataDots = Boolean(dataMonths);
+  const hasExplicitDataDots =
+    dataMonths !== undefined && range.dataMonthSet.size > 0;
+  const monthSpanCount = range.monthsDesc.length;
+  const monthSpanLabel = `${monthSpanCount} ${monthSpanCount === 1 ? "month" : "months"}`;
   const rangeCaption =
     range.minMonth === range.maxMonth
       ? formatMonthShortLabel(range.maxMonth, { includeYear: true })
@@ -122,7 +130,7 @@ export function MonthStrip({
               if (prevMonth) onSelect(prevMonth);
             }}
             disabled={!prevMonth}
-            hitSlop={7}
+            hitSlop={5}
             scaleTo={0.89}
             haptic="selection"
             contentStyle={[styles.navBtn, !prevMonth && styles.navBtnDisabled]}
@@ -138,12 +146,13 @@ export function MonthStrip({
               name="chevron-back"
               size={15}
               color={prevMonth ? COLORS.inkSecondary : COLORS.inkSubtle}
+              importantForAccessibility="no"
             />
           </SpringPressable>
 
           <SpringPressable
             onPress={openPicker}
-            hitSlop={{ top: 5, bottom: 5, left: 2, right: 2 }}
+            hitSlop={{ top: 4, bottom: 4, left: 2, right: 2 }}
             scaleTo={0.96}
             haptic="selection"
             style={styles.selectorWrap}
@@ -155,6 +164,7 @@ export function MonthStrip({
               name="calendar-outline"
               size={14}
               color={COLORS.tint}
+              importantForAccessibility="no"
             />
             <Text style={styles.selectorText} numberOfLines={1}>
               {formatMonthLabel(selectedMonth)}
@@ -163,6 +173,7 @@ export function MonthStrip({
               name="chevron-down"
               size={14}
               color={COLORS.inkSecondary}
+              importantForAccessibility="no"
             />
           </SpringPressable>
 
@@ -171,7 +182,7 @@ export function MonthStrip({
               if (nextMonth) onSelect(nextMonth);
             }}
             disabled={!nextMonth}
-            hitSlop={7}
+            hitSlop={5}
             scaleTo={0.89}
             haptic="selection"
             contentStyle={[styles.navBtn, !nextMonth && styles.navBtnDisabled]}
@@ -187,25 +198,26 @@ export function MonthStrip({
               name="chevron-forward"
               size={15}
               color={nextMonth ? COLORS.inkSecondary : COLORS.inkSubtle}
+              importantForAccessibility="no"
             />
           </SpringPressable>
         </View>
 
         {!isAtCurrentMonth ? (
           <SpringPressable
-            onPress={() => onSelect(range.maxMonth)}
+            onPress={() => onSelect(jumpMonth)}
             hitSlop={{ top: 5, bottom: 5, left: 4, right: 4 }}
             scaleTo={0.95}
             haptic="selection"
             contentStyle={styles.todayBtn}
             accessibilityRole="button"
-            accessibilityLabel={`Jump to current month, ${formatMonthLabel(range.maxMonth)}`}
+            accessibilityLabel={`Jump to current month, ${formatMonthLabel(jumpMonth)}`}
           >
             <Text style={styles.todayText}>This month</Text>
           </SpringPressable>
         ) : (
           <Text style={styles.rangeHint} numberOfLines={1}>
-            {range.monthsDesc.length} mo
+            {monthSpanLabel}
           </Text>
         )}
       </View>
@@ -216,7 +228,11 @@ export function MonthStrip({
         animationType="fade"
         onRequestClose={() => setPickerOpen(false)}
       >
-        <View style={styles.backdrop}>
+        <SafeAreaView
+          style={styles.backdrop}
+          edges={["top", "bottom"]}
+          accessibilityViewIsModal
+        >
           <Pressable
             style={StyleSheet.absoluteFill}
             onPress={() => setPickerOpen(false)}
@@ -230,7 +246,11 @@ export function MonthStrip({
             >
             <View style={styles.modalHeader}>
               <View style={styles.modalHeaderCopy}>
-                <Text style={styles.modalTitle} numberOfLines={1}>
+                <Text
+                  style={styles.modalTitle}
+                  accessibilityRole="header"
+                  numberOfLines={1}
+                >
                   Select month
                 </Text>
                 <Text style={styles.modalSub} numberOfLines={1}>
@@ -243,11 +263,16 @@ export function MonthStrip({
                   styles.closeBtn,
                   pressed && styles.pressed,
                 ]}
-                hitSlop={8}
+                hitSlop={7}
                 accessibilityRole="button"
                 accessibilityLabel="Close month picker"
               >
-                <Ionicons name="close" size={18} color={COLORS.inkSecondary} />
+                <Ionicons
+                  name="close"
+                  size={18}
+                  color={COLORS.inkSecondary}
+                  importantForAccessibility="no"
+                />
               </Pressable>
             </View>
 
@@ -346,22 +371,22 @@ export function MonthStrip({
               ))}
             </View>
 
-            <View style={styles.modalFooter}>
-              {hasExplicitDataDots ? (
-                <View style={styles.legendWrap}>
-                  <View style={[styles.dataDot, styles.dataDotTint]} />
-                  <Text style={styles.legendText} numberOfLines={1}>
-                    Has transactions
-                  </Text>
-                </View>
-              ) : (
-                <View />
-              )}
+            {hasExplicitDataDots || !isAtCurrentMonth ? (
+              <View style={styles.modalFooter}>
+                {hasExplicitDataDots ? (
+                  <View style={styles.legendWrap}>
+                    <View style={[styles.dataDot, styles.dataDotTint]} />
+                    <Text style={styles.legendText} numberOfLines={1}>
+                      Has transactions
+                    </Text>
+                  </View>
+                ) : (
+                  <View />
+                )}
 
-              <View style={styles.footerActions}>
                 {!isAtCurrentMonth ? (
                   <Pressable
-                    onPress={() => chooseMonth(range.maxMonth)}
+                    onPress={() => chooseMonth(jumpMonth)}
                     style={({ pressed }) => [
                       styles.jumpBtn,
                       pressed && styles.pressed,
@@ -372,26 +397,15 @@ export function MonthStrip({
                     <Text style={styles.jumpBtnText}>This month</Text>
                   </Pressable>
                 ) : null}
-                <Pressable
-                  onPress={() => setPickerOpen(false)}
-                  style={({ pressed }) => [
-                    styles.doneBtn,
-                    pressed && styles.pressed,
-                  ]}
-                  accessibilityRole="button"
-                  accessibilityLabel="Done selecting month"
-                >
-                  <Text style={styles.doneBtnText}>Done</Text>
-                </Pressable>
               </View>
-            </View>
+            ) : null}
             </ScrollView>
           </View>
-        </View>
+        </SafeAreaView>
       </Modal>
     </>
   );
-}
+});
 
 const styles = StyleSheet.create({
   bar: {
@@ -404,13 +418,13 @@ const styles = StyleSheet.create({
   stepperGroup: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
+    gap: 8,
     flexShrink: 1,
   },
   navBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
+    width: 34,
+    height: 34,
+    borderRadius: 17,
     backgroundColor: COLORS.surface,
     alignItems: "center",
     justifyContent: "center",
@@ -618,11 +632,6 @@ const styles = StyleSheet.create({
     fontSize: 11,
     color: COLORS.inkMuted,
   },
-  footerActions: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-  },
   jumpBtn: {
     paddingHorizontal: 12,
     minHeight: 44,
@@ -634,17 +643,5 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: "600",
     color: COLORS.primaryText,
-  },
-  doneBtn: {
-    paddingHorizontal: 16,
-    minHeight: 44,
-    borderRadius: RADIUS.md,
-    backgroundColor: COLORS.surfaceSubtle,
-    justifyContent: "center",
-  },
-  doneBtnText: {
-    fontSize: 13,
-    fontWeight: "600",
-    color: COLORS.inkPrimary,
   },
 });

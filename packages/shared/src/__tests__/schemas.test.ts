@@ -145,6 +145,43 @@ describe("createManualTxSchema, editLoggedTxSchema & setCategoryBudgetSchema", (
       }).success,
     ).toBe(false);
   });
+
+  it("rejects positive amounts categorized as INCOME across manual, approve, and edit schemas", () => {
+    const manualBase = {
+      householdId: "00000000-0000-4000-8000-000000000001",
+      memberId: "00000000-0000-4000-8000-000000000010",
+      status: "logged" as const,
+      txDate: "2026-12-08",
+      description: "Paycheck",
+      categoryType: "INCOME",
+      clientMutationId: "00000000-0000-4000-8000-000000000210",
+    };
+    expect(createManualTxSchema.safeParse({ ...manualBase, amountCents: 50000 }).success).toBe(false);
+    expect(createManualTxSchema.safeParse({ ...manualBase, categoryType: " income ", amountCents: 1 }).success).toBe(false);
+    expect(createManualTxSchema.safeParse({ ...manualBase, amountCents: -50000 }).success).toBe(true);
+
+    const approveBase = {
+      transactionId: "00000000-0000-4000-8000-000000000110",
+      expectedVersion: 1,
+      txDate: "2026-12-08",
+      description: "Paycheck",
+      categoryType: "INCOME",
+      idempotencyKey: "00000000-0000-4000-8000-000000000211",
+    };
+    expect(approveInboxTxSchema.safeParse({ ...approveBase, amountCents: 25000 }).success).toBe(false);
+    expect(approveInboxTxSchema.safeParse({ ...approveBase, amountCents: -25000 }).success).toBe(true);
+
+    const editBase = {
+      transactionId: "00000000-0000-4000-8000-000000000111",
+      expectedVersion: 2,
+      txDate: "2026-12-08",
+      description: "Paycheck",
+      categoryType: "Income",
+      idempotencyKey: "00000000-0000-4000-8000-000000000212",
+    };
+    expect(editLoggedTxSchema.safeParse({ ...editBase, amountCents: 25000 }).success).toBe(false);
+    expect(editLoggedTxSchema.safeParse({ ...editBase, amountCents: -25000 }).success).toBe(true);
+  });
 });
 
 describe("DEFAULT_CATEGORIES", () => {

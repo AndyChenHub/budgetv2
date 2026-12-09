@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from "react";
+import { memo, useEffect, useMemo, useRef } from "react";
 import {
   Animated,
   Easing,
@@ -10,6 +10,10 @@ import {
 import { buildDonutLayout, type DonutSliceInput } from "../lib/donut";
 import { COLORS, MOTION } from "../theme";
 import { useReducedMotion } from "./Motion";
+
+const OTHER_SLICE_KEY = "__donut_other__";
+const MAX_UNAGGREGATED_SLICES = 8;
+const MAX_LEAD_SLICES = 7;
 
 interface DonutChartProps {
   slices: ReadonlyArray<DonutSliceInput>;
@@ -32,7 +36,7 @@ interface DonutChartProps {
  * half-plane clipped border rings with crisp GPU data-change bloom and
  * interactive slice-focus dimming (zero extra native dependencies).
  */
-export function DonutChart({
+export const DonutChart = memo(function DonutChart({
   slices,
   size = 124,
   strokeWidth = 16,
@@ -47,14 +51,52 @@ export function DonutChart({
   const reducedMotion = useReducedMotion();
   const half = size / 2;
   const innerSize = Math.max(24, size - strokeWidth * 2);
+
+  // Cap drawn segments at top 7 plus an aggregated "Other" arc when > 8 positive slices exist.
+  const displaySlices = useMemo<ReadonlyArray<DonutSliceInput>>(() => {
+    const positive = slices.filter(
+      (s) => Number.isFinite(s.valueCents) && s.valueCents > 0,
+    );
+    if (positive.length <= MAX_UNAGGREGATED_SLICES) return positive;
+    const sorted = [...positive].sort((a, b) => b.valueCents - a.valueCents);
+    const head = sorted.slice(0, MAX_LEAD_SLICES);
+    const otherCents = sorted
+      .slice(MAX_LEAD_SLICES)
+      .reduce((sum, s) => sum + s.valueCents, 0);
+    return [
+      ...head,
+      {
+        key: OTHER_SLICE_KEY,
+        label: "Other",
+        valueCents: otherCents,
+        color: COLORS.inkSubtle,
+      },
+    ];
+  }, [slices]);
+
+  const effectiveActiveKey = useMemo(() => {
+    if (activeKey === null) return null;
+    if (displaySlices.some((s) => s.key === activeKey)) return activeKey;
+    const hasAggregatedOther = displaySlices.some(
+      (s) => s.key === OTHER_SLICE_KEY,
+    );
+    if (
+      hasAggregatedOther &&
+      slices.some((s) => s.key === activeKey && s.valueCents > 0)
+    ) {
+      return OTHER_SLICE_KEY;
+    }
+    return activeKey;
+  }, [activeKey, displaySlices, slices]);
+
   const layout = useMemo(
-    () => buildDonutLayout(slices, { gapDeg: 2.2 }),
-    [slices],
+    () => buildDonutLayout(displaySlices, { gapDeg: 2.2 }),
+    [displaySlices],
   );
 
   const signature = useMemo(
-    () => slices.map((s) => `${s.key}:${s.valueCents}`).join("|"),
-    [slices],
+    () => displaySlices.map((s) => `${s.key}:${s.valueCents}`).join("|"),
+    [displaySlices],
   );
 
   const bloomScale = useRef(new Animated.Value(1)).current;
@@ -111,15 +153,38 @@ export function DonutChart({
     }).start();
   }, [activeKey, reducedMotion, focusPulse]);
 
-  const rotateDeg = bloomRotate.interpolate({
-    inputRange: [-15, 0],
-    outputRange: ["-15deg", "0deg"],
-  });
+  const rotateDeg = useMemo(
+    () =>
+      bloomRotate.interpolate({
+        inputRange: [-15, 0],
+        outputRange: ["-15deg", "0deg"],
+      }),
+    [bloomRotate],
+  );
+
+  const chartAccessibilityLabel = useMemo(() => {
+    const positive = slices.filter(
+      (s) => Number.isFinite(s.valueCents) && s.valueCents > 0,
+    );
+    const total = positive.reduce((sum, s) => sum + s.valueCents, 0);
+    const topParts = [...positive]
+      .sort((a, b) => b.valueCents - a.valueCents)
+      .slice(0, 4)
+      .map((s) => {
+        const pct = total > 0 ? Math.round((s.valueCents / total) * 100) : 0;
+        return `${s.label} ${pct}%`;
+      });
+    const detail =
+      topParts.length > 0 ? `. Top categories: ${topParts.join(", ")}` : "";
+    return `Monthly spending donut chart: ${centerValue} ${centerLabel}${detail}`;
+  }, [slices, centerValue, centerLabel]);
 
   const isLarge = size >= 120;
-  const singleSliceKey = slices.find((s) => s.valueCents > 0)?.key ?? null;
+  const singleSliceKey = displaySlices[0]?.key ?? null;
   const singleDimmed =
-    activeKey !== null && singleSliceKey !== null && activeKey !== singleSliceKey;
+    effectiveActiveKey !== null &&
+    singleSliceKey !== null &&
+    effectiveActiveKey !== singleSliceKey;
 
   const centerContent = (
     <>
@@ -160,11 +225,7 @@ export function DonutChart({
     <View
       style={[styles.root, { width: size, height: size }]}
       accessibilityRole={isInteractiveCenter ? undefined : "image"}
-      accessibilityLabel={
-        isInteractiveCenter
-          ? undefined
-          : `Monthly spending donut chart: ${centerValue} ${centerLabel}`
-      }
+      accessibilityLabel={chartAccessibilityLabel}
     >
       <Animated.View
         style={[
@@ -206,7 +267,8 @@ export function DonutChart({
           />
         ) : (
           layout.arcs.map((arc) => {
-            const dimmed = activeKey !== null && arc.sliceKey !== activeKey;
+            const dimmed =
+              effectiveActiveKey !== null && arc.sliceKey !== effectiveActiveKey;
             return (
               <View
                 key={arc.id}
@@ -282,7 +344,8 @@ export function DonutChart({
             pressed && styles.centerPressed,
           ]}
           accessibilityRole="button"
-          accessibilityLabel={`${centerLabel}: ${centerValue}. Double tap to show total monthly spend.`}
+          accessibilityLabel={`${centerLabel}: ${centerValue}`}
+          accessibilityHint="Shows total monthly spend"
         >
           {centerContent}
         </Pressable>
@@ -303,7 +366,7 @@ export function DonutChart({
       )}
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   root: {

@@ -14,6 +14,7 @@ import {
   getWalletConnectStorageKey,
   isAllowedIcloudShortcutUrl,
   isAllowedWebhookUrl,
+  isSyntheticWalletTestTap,
   isValidSha256Hex,
   maskIngestToken,
   parseWalletConnectPrefs,
@@ -151,6 +152,62 @@ describe("walletConnect helpers", () => {
       verifiedLive: true,
       shortcutTxCount: 2,
       lastTapAt: "2026-12-08T14:20:00Z",
+      shouldAutoPrompt: false,
+    });
+  });
+
+  it("excludes synthetic $0.01 Apple Wallet Test Tap rows from live verification", () => {
+    const syntheticByDesc = {
+      source: "apple_pay_shortcut" as const,
+      status: "inbox" as const,
+      occurredAt: "2026-12-09T10:00:00Z",
+      amountCents: 1,
+      description: "Apple Wallet Test Tap",
+      merchantRaw: null,
+    };
+    const syntheticByMerchant = {
+      source: "apple_pay_shortcut" as const,
+      status: "logged" as const,
+      occurredAt: "2026-12-09T11:00:00Z",
+      amountCents: 1,
+      description: "Test",
+      merchantRaw: "APPLE WALLET TEST TAP",
+    };
+    const realOneCent = {
+      source: "apple_pay_shortcut" as const,
+      status: "inbox" as const,
+      occurredAt: "2026-12-08T08:30:00Z",
+      amountCents: 1,
+      description: "Corner Store",
+      merchantRaw: "CORNER STORE",
+    };
+
+    expect(isSyntheticWalletTestTap(syntheticByDesc)).toBe(true);
+    expect(isSyntheticWalletTestTap(syntheticByMerchant)).toBe(true);
+    expect(isSyntheticWalletTestTap(realOneCent)).toBe(false);
+    expect(
+      isSyntheticWalletTestTap({ ...syntheticByDesc, amountCents: 250 }),
+    ).toBe(false);
+
+    const onlySynthetic = deriveWalletConnectionStatus(
+      [syntheticByDesc, syntheticByMerchant],
+      DEFAULT_WALLET_CONNECT_PREFS,
+    );
+    expect(onlySynthetic).toMatchObject({
+      verifiedLive: false,
+      shortcutTxCount: 0,
+      lastTapAt: null,
+      shouldAutoPrompt: true,
+    });
+
+    const mixed = deriveWalletConnectionStatus(
+      [syntheticByDesc, realOneCent, syntheticByMerchant],
+      DEFAULT_WALLET_CONNECT_PREFS,
+    );
+    expect(mixed).toMatchObject({
+      verifiedLive: true,
+      shortcutTxCount: 1,
+      lastTapAt: "2026-12-08T08:30:00Z",
       shouldAutoPrompt: false,
     });
   });

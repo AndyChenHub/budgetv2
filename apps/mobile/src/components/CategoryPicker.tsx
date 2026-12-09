@@ -1,20 +1,25 @@
-import { Ionicons } from "@expo/vector-icons";
+import type { CategoryStyle } from "@budget-app/shared";
+import * as Haptics from "expo-haptics";
+import { memo } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { getCategoryVisual } from "../lib/categories";
 import { COLORS, RADIUS, SPACING } from "../theme";
+import { Ionicons } from "./Icon";
 
 interface CategoryPickerProps {
   categories: ReadonlyArray<string>;
   selected: string | null;
   onSelect: (category: string) => void;
+  categoryStyles?: Record<string, CategoryStyle>;
   disabled?: boolean;
   accessibilityLabel?: string;
 }
 
-export function CategoryPicker({
+export const CategoryPicker = memo(function CategoryPicker({
   categories,
   selected,
   onSelect,
+  categoryStyles,
   disabled = false,
   accessibilityLabel = "Category",
 }: CategoryPickerProps) {
@@ -26,11 +31,15 @@ export function CategoryPicker({
     >
       {categories.map((cat) => {
         const active = selected === cat;
-        const vis = getCategoryVisual(cat);
+        const vis = getCategoryVisual(cat, categoryStyles);
         return (
           <Pressable
             key={cat}
-            onPress={() => onSelect(cat)}
+            onPress={() => {
+              if (disabled) return;
+              void Haptics.selectionAsync().catch(() => undefined);
+              onSelect(cat);
+            }}
             disabled={disabled}
             style={({ pressed }) => [
               styles.chip,
@@ -38,6 +47,7 @@ export function CategoryPicker({
                 borderColor: vis.color,
                 backgroundColor: vis.bg,
               },
+              disabled && (active ? styles.chipDisabledActive : styles.chipDisabled),
               pressed && !disabled && styles.chipPressed,
             ]}
             accessibilityRole="radio"
@@ -49,6 +59,7 @@ export function CategoryPicker({
               name={vis.icon}
               size={15}
               color={active ? vis.color : COLORS.inkMuted}
+              importantForAccessibility="no"
             />
             <Text
               numberOfLines={1}
@@ -64,7 +75,7 @@ export function CategoryPicker({
       })}
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   wrap: {
@@ -84,6 +95,14 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.surface,
     minHeight: 44,
     maxWidth: "100%",
+  },
+  chipDisabled: {
+    backgroundColor: COLORS.surfaceSubtle,
+    borderColor: COLORS.border,
+    opacity: 0.48,
+  },
+  chipDisabledActive: {
+    opacity: 0.86,
   },
   chipPressed: {
     opacity: 0.72,

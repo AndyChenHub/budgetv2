@@ -9,6 +9,7 @@ import { sha256Hex } from "./id";
 
 export const MAX_STATEMENT_FILE_BYTES = 10 * 1024 * 1024; // 10 MB
 const DEFAULT_PDF_TIMEOUT_MS = 45_000;
+const HASH_BATCH_SIZE = 32;
 const PDF_SIGNATURE = [0x25, 0x50, 0x44, 0x46, 0x2d] as const;
 
 const SPREADSHEET_EXT_RE = /\.(?:xlsx?|xlsm|xlsb|ods|numbers)$/i;
@@ -291,7 +292,6 @@ export async function buildStatementImportItems(
   exactSkippedRows: ReadonlyArray<ParsedStatementRow> = [],
 ): Promise<BankStatementItemInput[]> {
   const overrideClean = cardLabelOverride?.trim().slice(0, 100) || null;
-  const out: BankStatementItemInput[] = [];
   const encodeRow = async (
     row: ParsedStatementRow,
     skipInsert: boolean,
@@ -317,11 +317,19 @@ export async function buildStatementImportItems(
 
   // Emit client-excluded exact duplicates first so multiset deduplication
   // reserves their matched DB rows before evaluating repeat same-day charges.
-  for (const skipped of exactSkippedRows) {
-    out.push(await encodeRow(skipped, true));
-  }
-  for (const row of rows) {
-    out.push(await encodeRow(row, false));
+  const work: Array<{ row: ParsedStatementRow; skipInsert: boolean }> = [
+    ...exactSkippedRows.map((row) => ({ row, skipInsert: true })),
+    ...rows.map((row) => ({ row, skipInsert: false })),
+  ];
+  const out = new Array<BankStatementItemInput>(work.length);
+  for (let start = 0; start < work.length; start += HASH_BATCH_SIZE) {
+    const slice = work.slice(start, start + HASH_BATCH_SIZE);
+    const encoded = await Promise.all(
+      slice.map((entry) => encodeRow(entry.row, entry.skipInsert)),
+    );
+    for (let i = 0; i < encoded.length; i += 1) {
+      out[start + i] = encoded[i]!;
+    }
   }
   return out;
 }

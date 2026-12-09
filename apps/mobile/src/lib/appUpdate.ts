@@ -4,12 +4,11 @@ const REPO_SLUG_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const VERSION_TAG_PATTERN =
   /^v?(\d+)\.(\d+)\.(\d+)(?:(?:-b|\+|[-.]build\.?)(\d+))?$/i;
 
-const ALLOWED_DOWNLOAD_HOSTS = new Set([
-  "github.com",
+const ALLOWED_CDN_DOWNLOAD_HOSTS = new Set([
   "objects.githubusercontent.com",
   "release-assets.githubusercontent.com",
-  "raw.githubusercontent.com",
 ]);
+const UNSAFE_DOWNLOAD_PATH_PATTERN = /(?:%2e%2e|\.\.|%2e\.|\.%2e|%2f|%5c|\\)/i;
 
 const REQUEST_TIMEOUT_MS = 10_000;
 
@@ -72,13 +71,41 @@ export function getGithubReleasesPageUrl(repo = DEFAULT_GITHUB_REPO): string {
   return `https://github.com/${slug}/releases`;
 }
 
-export function isAllowedGithubDownloadUrl(rawUrl: string): boolean {
+export function isAllowedGithubDownloadUrl(
+  rawUrl: string,
+  expectedRepo = DEFAULT_GITHUB_REPO,
+): boolean {
   try {
-    const parsed = new URL(rawUrl.trim());
-    return (
-      parsed.protocol === "https:" &&
-      ALLOWED_DOWNLOAD_HOSTS.has(parsed.hostname.toLowerCase())
-    );
+    const trimmed = rawUrl.trim();
+    if (!trimmed) return false;
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "https:") return false;
+    if (parsed.username || parsed.password) return false;
+    const afterScheme = trimmed.slice("https://".length);
+    const pathStart = afterScheme.indexOf("/");
+    if (pathStart === -1) return false;
+    const rawPath = afterScheme.slice(pathStart).split(/[?#]/, 1)[0] ?? "";
+    if (
+      UNSAFE_DOWNLOAD_PATH_PATTERN.test(rawPath) ||
+      UNSAFE_DOWNLOAD_PATH_PATTERN.test(parsed.pathname)
+    ) {
+      return false;
+    }
+
+    const host = parsed.hostname.toLowerCase();
+    const slug = normalizeGithubRepo(expectedRepo).toLowerCase();
+    const lowerPath = parsed.pathname.toLowerCase();
+
+    if (host === "github.com") {
+      return (
+        lowerPath === `/${slug}/releases` ||
+        lowerPath.startsWith(`/${slug}/releases/`)
+      );
+    }
+    if (host === "raw.githubusercontent.com") {
+      return lowerPath.startsWith(`/${slug}/`);
+    }
+    return ALLOWED_CDN_DOWNLOAD_HOSTS.has(host);
   } catch {
     return false;
   }
@@ -198,7 +225,7 @@ function parseSourceJson(
   if (!rawVersion || !rawDownload) {
     return { ok: false, error: "Release metadata is incomplete in source.json." };
   }
-  if (!isAllowedGithubDownloadUrl(rawDownload)) {
+  if (!isAllowedGithubDownloadUrl(rawDownload, repo)) {
     return {
       ok: false,
       error: "Blocked untrusted download URL in release metadata.",
@@ -268,7 +295,7 @@ function parseGithubReleaseJson(
       error: `Latest release ${tagName} does not attach an .ipa file yet.`,
     };
   }
-  if (!isAllowedGithubDownloadUrl(rawDownload)) {
+  if (!isAllowedGithubDownloadUrl(rawDownload, repo)) {
     return {
       ok: false,
       error: "Blocked untrusted download URL in GitHub release.",
@@ -276,7 +303,7 @@ function parseGithubReleaseJson(
   }
 
   const rawHtml = String(rel.html_url ?? "").trim();
-  const releaseUrl = isAllowedGithubDownloadUrl(rawHtml)
+  const releaseUrl = isAllowedGithubDownloadUrl(rawHtml, repo)
     ? rawHtml
     : getGithubReleasesPageUrl(repo);
   const rawSize = Number(ipaAsset?.size);

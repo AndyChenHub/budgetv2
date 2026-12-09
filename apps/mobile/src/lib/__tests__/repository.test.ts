@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { OptimisticConcurrencyError } from "@budget-app/shared";
 import { DemoBudgetRepository } from "../repository";
 
@@ -221,7 +221,6 @@ describe("DemoBudgetRepository (AC-004, AC-005)", () => {
 });
 
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { vi } from "vitest";
 import { SupabaseBudgetRepository } from "../repository";
 import { getAppEnv, getSupabaseClient } from "../supabase";
 
@@ -837,5 +836,113 @@ describe("SupabaseBudgetRepository contract & env detection", () => {
         p_categories: reordered.categories,
       },
     });
+  });
+
+  it("rejects NaN, fractional, empty, and unsafe integer amount_cents rows (PA25)", async () => {
+    const makeTxClient = (amountCents: unknown) =>
+      ({
+        from: () => ({
+          select: () => ({
+            eq: () => ({
+              in: () => ({
+                order: () => ({
+                  order: () => ({
+                    order: () => ({
+                      range: async () => ({
+                        data: [{ ...SAMPLE_RPC_ROW, amount_cents: amountCents }],
+                        error: null,
+                      }),
+                    }),
+                  }),
+                }),
+              }),
+            }),
+          }),
+        }),
+      }) as unknown as SupabaseClient;
+
+    for (const bad of [Number.NaN, 12.34, "", null, "9007199254740993"]) {
+      const repo = new SupabaseBudgetRepository(
+        makeTxClient(bad),
+        "00000000-0000-4000-8000-000000000001",
+      );
+      await expect(repo.listTransactions()).rejects.toThrow(/safe integer/i);
+    }
+
+    const recClient = {
+      from: () => ({
+        select: () => ({
+          eq: () => ({
+            order: async () => ({
+              data: [
+                {
+                  id: "r1",
+                  household_id: "h1",
+                  member_id: "m1",
+                  kind: "expense",
+                  budget_scope: "personal",
+                  name: "Rent",
+                  category_type: null,
+                  amount_cents: "not-a-number",
+                  is_active: true,
+                  created_at: "2026-12-01T00:00:00Z",
+                  updated_at: "2026-12-01T00:00:00Z",
+                },
+              ],
+              error: null,
+            }),
+          }),
+        }),
+      }),
+    } as unknown as SupabaseClient;
+    const recRepo = new SupabaseBudgetRepository(
+      recClient,
+      "00000000-0000-4000-8000-000000000001",
+    );
+    await expect(recRepo.listRecurringItems()).rejects.toThrow(/safe integer/i);
+  });
+
+  it("warns without PII when listTransactions hits MAX_TRANSACTION_PAGES (PA7)", async () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      let idx = 0;
+      const client = {
+        from: () => ({
+          select: () => ({
+            eq: () => ({
+              in: () => ({
+                order: () => ({
+                  order: () => ({
+                    order: () => ({
+                      range: async () => {
+                        idx += 1;
+                        return {
+                          data: [{ ...SAMPLE_RPC_ROW, id: `row-${idx}` }],
+                          error: null,
+                        };
+                      },
+                    }),
+                  }),
+                }),
+              }),
+            }),
+          }),
+        }),
+      } as unknown as SupabaseClient;
+      const repo = new SupabaseBudgetRepository(
+        client,
+        "00000000-0000-4000-8000-000000000001",
+        1,
+      );
+      const rows = await repo.listTransactions();
+      expect(rows).toHaveLength(20);
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      expect(String(warnSpy.mock.calls[0]?.[0])).toMatch(/MAX_TRANSACTION_PAGES/);
+      expect(String(warnSpy.mock.calls[0]?.[0])).not.toContain(
+        "00000000-0000-4000-8000-000000000001",
+      );
+    } finally {
+      warnSpy.mockRestore();
+    }
   });
 });

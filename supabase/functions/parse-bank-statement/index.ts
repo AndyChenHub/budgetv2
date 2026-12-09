@@ -1,8 +1,12 @@
 import { createClient } from "@supabase/supabase-js";
 import { getDocumentProxy } from "unpdf";
 import {
+  MAX_ITEMS_PER_PAGE,
+  MAX_LINE_CHARS,
   MAX_PDF_PAGES,
   MAX_PDF_UPLOAD_BYTES,
+  MAX_TOTAL_CHARS,
+  MAX_TOTAL_LINES,
   classifyPdfError,
   groupPdfTextItemsToLines,
   hasPdfMagicHeader,
@@ -13,21 +17,64 @@ import {
 const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
 const supabaseAnonKey = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
 const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+const PDF_EXTRACT_TIMEOUT_MS = 20_000;
 
-const BASE_HEADERS: Record<string, string> = {
-  "Content-Type": "application/json",
-  "Cache-Control": "no-store, private",
-  Pragma: "no-cache",
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers":
-    "authorization, x-client-info, apikey, content-type, cache-control",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-};
+const allowedOriginsRaw = (Deno.env.get("ALLOWED_ORIGINS") ?? "").trim();
+const allowedOrigins: Set<string> | null =
+  allowedOriginsRaw.length > 0
+    ? new Set(
+        allowedOriginsRaw
+          .split(",")
+          .map((o) => o.trim())
+          .filter((o) => o.length > 0),
+      )
+    : null;
 
-function jsonResponse(body: unknown, status: number): Response {
+function buildResponseHeaders(req: Request): Record<string, string> {
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    "Cache-Control": "no-store, private",
+    Pragma: "no-cache",
+    "Access-Control-Allow-Headers":
+      "authorization, x-client-info, apikey, content-type, cache-control",
+    "Access-Control-Allow-Methods": "POST, OPTIONS",
+  };
+  if (allowedOrigins) {
+    const origin = req.headers.get("origin")?.trim() ?? "";
+    if (origin.length > 0 && allowedOrigins.has(origin)) {
+      headers["Access-Control-Allow-Origin"] = origin;
+      headers["Vary"] = "Origin";
+    }
+  } else {
+    headers["Access-Control-Allow-Origin"] = "*";
+  }
+  return headers;
+}
+
+class PdfExtractionError extends Error {
+  readonly code: "PDF_TOO_COMPLEX" | "PARSE_TIMEOUT";
+  readonly status: number;
+
+  constructor(
+    code: "PDF_TOO_COMPLEX" | "PARSE_TIMEOUT",
+    status: number,
+    message: string,
+  ) {
+    super(message);
+    this.name = "PdfExtractionError";
+    this.code = code;
+    this.status = status;
+  }
+}
+
+function jsonResponse(
+  body: unknown,
+  status: number,
+  headers: Record<string, string>,
+): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: BASE_HEADERS,
+    headers,
   });
 }
 
@@ -64,6 +111,7 @@ async function readStreamWithLimit(
 
 async function extractPdfBytesFromRequest(
   req: Request,
+  headers: Record<string, string>,
 ): Promise<{ ok: true; bytes: Uint8Array } | { ok: false; response: Response }> {
   const declaredLen = Number(req.headers.get("content-length") ?? "");
   if (
@@ -78,6 +126,7 @@ async function extractPdfBytesFromRequest(
           error: "Bank statements must be 10 MB or smaller.",
         },
         413,
+        headers,
       ),
     };
   }
@@ -91,6 +140,7 @@ async function extractPdfBytesFromRequest(
         response: jsonResponse(
           { code: "INVALID_PDF", error: "Empty request body." },
           400,
+          headers,
         ),
       };
     }
@@ -108,6 +158,7 @@ async function extractPdfBytesFromRequest(
             error: "Bank statements must be 10 MB or smaller.",
           },
           413,
+          headers,
         ),
       };
     }
@@ -125,6 +176,7 @@ async function extractPdfBytesFromRequest(
         response: jsonResponse(
           { code: "INVALID_PDF", error: "Could not read uploaded statement." },
           400,
+          headers,
         ),
       };
     } finally {
@@ -141,6 +193,7 @@ async function extractPdfBytesFromRequest(
         response: jsonResponse(
           { code: "INVALID_PDF", error: "Missing or empty PDF file upload." },
           400,
+          headers,
         ),
       };
     }
@@ -153,6 +206,7 @@ async function extractPdfBytesFromRequest(
             error: "Bank statements must be 10 MB or smaller.",
           },
           413,
+          headers,
         ),
       };
     }
@@ -166,6 +220,7 @@ async function extractPdfBytesFromRequest(
       response: jsonResponse(
         { code: "INVALID_PDF", error: "Empty request body." },
         400,
+        headers,
       ),
     };
   }
@@ -180,6 +235,7 @@ async function extractPdfBytesFromRequest(
           error: "Bank statements must be 10 MB or smaller.",
         },
         413,
+        headers,
       ),
     };
   }
@@ -192,22 +248,24 @@ async function extractPdfBytesFromRequest(
  * zeroes the buffer, and never writes to Storage, disk, Postgres, or logs.
  */
 Deno.serve(async (req: Request): Promise<Response> => {
+  const headers = buildResponseHeaders(req);
   if (req.method === "OPTIONS") {
-    return new Response(null, { status: 204, headers: BASE_HEADERS });
+    return new Response(null, { status: 204, headers });
   }
   if (req.method !== "POST") {
-    return jsonResponse({ error: "Method not allowed." }, 405);
+    return jsonResponse({ error: "Method not allowed." }, 405, headers);
   }
 
   const authHeader = req.headers.get("authorization") ?? "";
   if (!authHeader.toLowerCase().startsWith("bearer ")) {
-    return jsonResponse({ error: "Sign in required." }, 401);
+    return jsonResponse({ error: "Sign in required." }, 401, headers);
   }
 
   if (!supabaseUrl || !supabaseAnonKey || !serviceRoleKey) {
     return jsonResponse(
       { error: "Statement parser service is not configured." },
       500,
+      headers,
     );
   }
 
@@ -217,7 +275,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
   });
   const { data: userData, error: userErr } = await userClient.auth.getUser();
   if (userErr || !userData.user) {
-    return jsonResponse({ error: "Invalid or expired session." }, 401);
+    return jsonResponse({ error: "Invalid or expired session." }, 401, headers);
   }
 
   const adminClient = createClient(supabaseUrl, serviceRoleKey, {
@@ -235,10 +293,11 @@ Deno.serve(async (req: Request): Promise<Response> => {
     return jsonResponse(
       { error: "Forbidden: active household membership required." },
       403,
+      headers,
     );
   }
 
-  const payload = await extractPdfBytesFromRequest(req);
+  const payload = await extractPdfBytesFromRequest(req, headers);
   if (!payload.ok) {
     return payload.response;
   }
@@ -252,27 +311,51 @@ Deno.serve(async (req: Request): Promise<Response> => {
         error: "Please choose a valid PDF bank statement (or CSV, OFX, or QIF).",
       },
       400,
+      headers,
     );
   }
 
   let doc: Awaited<ReturnType<typeof getDocumentProxy>> | null = null;
-  try {
-    doc = await getDocumentProxy(pdfBytes, {
+  let timedOut = false;
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
+
+  const extractAllLines = async () => {
+    const loadedDoc = await getDocumentProxy(pdfBytes, {
       useSystemFonts: true,
       disableFontFace: true,
+      isEvalSupported: false,
+      disableAutoFetch: true,
+      disableStream: true,
+      useWorkerFetch: false,
     });
-    const totalPages = doc.numPages;
+    if (timedOut) {
+      await loadedDoc.destroy().catch(() => undefined);
+      return { allLines: [] as string[], pagesToRead: 0, totalPages: 0 };
+    }
+    doc = loadedDoc;
+
+    const totalPages = loadedDoc.numPages;
     const pagesToRead = Math.min(totalPages, MAX_PDF_PAGES);
     const allLines: string[] = [];
+    let totalChars = 0;
     let anchors: ReturnType<typeof groupPdfTextItemsToLines>["anchors"] = null;
 
     for (let pageNum = 1; pageNum <= pagesToRead; pageNum += 1) {
-      const page = await doc.getPage(pageNum);
+      if (timedOut) break;
+      const page = await loadedDoc.getPage(pageNum);
       try {
         const textContent = await page.getTextContent();
+        if (timedOut) break;
         const positioned: PositionedPdfTextItem[] = [];
         for (const raw of textContent.items) {
           if (!raw || typeof raw !== "object" || !("str" in raw)) continue;
+          if (positioned.length >= MAX_ITEMS_PER_PAGE) {
+            throw new PdfExtractionError(
+              "PDF_TOO_COMPLEX",
+              422,
+              "This PDF contains too much text to process safely. Try a shorter statement or export a CSV file from your bank.",
+            );
+          }
           const item = raw as {
             str: string;
             transform?: number[];
@@ -287,15 +370,57 @@ Deno.serve(async (req: Request): Promise<Response> => {
               ? item.height
               : Math.hypot(tx[2] ?? 0, tx[3] ?? 0) || 10;
           const width = typeof item.width === "number" ? item.width : 0;
-          positioned.push({ str: item.str, x, y, width, height });
+          positioned.push({
+            str: item.str.slice(0, MAX_LINE_CHARS),
+            x,
+            y,
+            width,
+            height,
+          });
         }
         const grouped = groupPdfTextItemsToLines(positioned, anchors);
         anchors = grouped.anchors;
-        allLines.push(...grouped.lines);
+        for (const rawLine of grouped.lines) {
+          const line =
+            rawLine.length > MAX_LINE_CHARS
+              ? rawLine.slice(0, MAX_LINE_CHARS)
+              : rawLine;
+          totalChars += line.length;
+          if (allLines.length >= MAX_TOTAL_LINES || totalChars > MAX_TOTAL_CHARS) {
+            throw new PdfExtractionError(
+              "PDF_TOO_COMPLEX",
+              422,
+              "This PDF contains too much text to process safely. Try a shorter statement or export a CSV file from your bank.",
+            );
+          }
+          allLines.push(line);
+        }
       } finally {
         page.cleanup();
       }
     }
+
+    return { allLines, pagesToRead, totalPages };
+  };
+
+  try {
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      timeoutId = setTimeout(() => {
+        timedOut = true;
+        reject(
+          new PdfExtractionError(
+            "PARSE_TIMEOUT",
+            504,
+            "Processing this PDF timed out. Try a shorter statement or export a CSV file from your bank.",
+          ),
+        );
+      }, PDF_EXTRACT_TIMEOUT_MS);
+    });
+
+    const { allLines, pagesToRead, totalPages } = await Promise.race([
+      extractAllLines(),
+      timeoutPromise,
+    ]);
 
     if (isLikelyScannedPdf(allLines)) {
       return jsonResponse(
@@ -305,6 +430,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
             "This PDF looks like a scanned image without selectable text. Download the digital PDF, CSV, or OFX export from your bank instead.",
         },
         422,
+        headers,
       );
     }
 
@@ -316,16 +442,25 @@ Deno.serve(async (req: Request): Promise<Response> => {
         truncatedPages: totalPages > MAX_PDF_PAGES,
       },
       200,
+      headers,
     );
   } catch (err) {
+    if (err instanceof PdfExtractionError) {
+      console.error(`parse-bank-statement error: ${err.code}`);
+      return jsonResponse({ code: err.code, error: err.message }, err.status, headers);
+    }
     const classified = classifyPdfError(err);
     // Log strictly the classified code — never PDF contents, names, or amounts.
     console.error(`parse-bank-statement error: ${classified.code}`);
     return jsonResponse(
       { code: classified.code, error: classified.message },
       classified.status,
+      headers,
     );
   } finally {
+    if (timeoutId !== undefined) {
+      clearTimeout(timeoutId);
+    }
     if (doc) {
       await doc.destroy().catch(() => undefined);
     }

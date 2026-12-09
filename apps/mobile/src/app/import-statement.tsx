@@ -1,4 +1,4 @@
-import { Ionicons } from "@expo/vector-icons";
+import { Ionicons } from "../components/Icon";
 import {
   MAX_BANK_STATEMENT_IMPORT_ITEMS,
   classifyStatementDuplicates,
@@ -13,8 +13,9 @@ import {
 } from "@budget-app/shared";
 import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
-import { useRouter } from "expo-router";
+import { useNavigation, usePreventRemove, useRouter } from "expo-router";
 import {
+  memo,
   useCallback,
   useEffect,
   useMemo,
@@ -23,7 +24,6 @@ import {
 } from "react";
 import {
   ActivityIndicator,
-  Alert,
   FlatList,
   KeyboardAvoidingView,
   Platform,
@@ -39,6 +39,7 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { SlidingSegmentedControl } from "../components/Motion";
 import { useBudget } from "../context/BudgetContext";
+import { confirmAction } from "../lib/confirm";
 import { getLocalTodayIso } from "../lib/id";
 import {
   MAX_STATEMENT_FILE_BYTES,
@@ -51,7 +52,13 @@ import {
   formatMerchantDisplayName,
   formatRecentTransactionTimestamp,
 } from "../lib/transactions";
-import { COLORS, RADIUS, SPACING, buildUniqueMemberLabels } from "../theme";
+import {
+  COLORS,
+  LAYOUT,
+  RADIUS,
+  SPACING,
+  buildUniqueMemberLabels,
+} from "../theme";
 
 type Stage = "pick" | "review" | "done";
 type FilterTab = "all" | "new" | "possible" | "duplicates";
@@ -85,6 +92,31 @@ const DATE_ORDER_OPTIONS = [
   { key: "dmy", label: "DD/MM" },
   { key: "mdy", label: "MM/DD" },
 ];
+
+const EMPTY_DUPLICATE_MATCH: StatementDuplicateMatch = {
+  kind: "none",
+  matchedTransactionId: null,
+  matchedDescription: null,
+  matchedDate: null,
+  matchedStatus: null,
+  matchedCategory: null,
+  matchedMemberId: null,
+  matchedIsSharedPartner: false,
+  reason: null,
+};
+
+type ParsedStatementResult = ReturnType<typeof parseBankStatementText>;
+
+interface CachedInitialParse {
+  rawText: string;
+  fileName: string | null;
+  formatHint: StatementFormat | undefined;
+  dateOrder: StatementDateOrderOption;
+  defaultDateOrder: "dmy" | "mdy";
+  invertSigns: boolean;
+  referenceDateIso: string;
+  result: ParsedStatementResult;
+}
 
 async function createPlatformFileIo(): Promise<StatementFileIo> {
   if (Platform.OS === "web") {
@@ -149,7 +181,7 @@ async function createPlatformFileIo(): Promise<StatementFileIo> {
           handle.close();
         }
       } catch {
-        return new Uint8Array(0);
+        throw new Error("Couldn't read that file. Try picking it again.");
       }
     },
     async readUtf8Text(asset) {
@@ -174,8 +206,223 @@ function formatSignedAmount(amountCents: number, currencyCode: string): string {
   return amountCents < 0 ? `+${formatted}` : formatted;
 }
 
+function formatMatchCaption(
+  match: StatementDuplicateMatch,
+  todayIso: string,
+  memberLabels: ReadonlyMap<string, string>,
+): string {
+  const parts: string[] = [];
+  if (match.reason) parts.push(match.reason);
+  if (match.matchedDescription) {
+    parts.push(formatMerchantDisplayName(match.matchedDescription));
+  }
+  if (match.matchedDate) {
+    parts.push(
+      formatRecentTransactionTimestamp(
+        {
+          txDate: match.matchedDate,
+          occurredAt: match.matchedDate,
+          source: "manual",
+        },
+        todayIso,
+      ),
+    );
+  }
+  if (match.matchedIsSharedPartner && match.matchedMemberId) {
+    const name = memberLabels.get(match.matchedMemberId);
+    if (name) parts.push(name);
+  } else if (match.matchedStatus === "inbox") {
+    parts.push("To Sort");
+  } else if (match.matchedCategory) {
+    parts.push(match.matchedCategory);
+  }
+  return parts.join(" · ");
+}
+
+interface ReviewRowProps {
+  row: ParsedStatementRow;
+  match: StatementDuplicateMatch;
+  selected: boolean;
+  isFlipped: boolean;
+  isFirst: boolean;
+  isLast: boolean;
+  disabled: boolean;
+  todayIso: string;
+  currencyCode: string;
+  memberLabels: ReadonlyMap<string, string>;
+  onToggle: (rowId: string, currentlySelected: boolean) => void;
+  onFlipSign: (rowId: string) => void;
+}
+
+const ReviewRow = memo(function ReviewRow({
+  row,
+  match,
+  selected,
+  isFlipped,
+  isFirst,
+  isLast,
+  disabled,
+  todayIso,
+  currencyCode,
+  memberLabels,
+  onToggle,
+  onFlipSign,
+}: ReviewRowProps) {
+  const isExact = match.kind === "exact";
+  const isPossible = match.kind === "possible";
+  const isCredit = row.amountCents < 0;
+  const rowDisabled = isExact || disabled;
+  const displayName = formatMerchantDisplayName(row.description);
+  const dateLabel = formatRecentTransactionTimestamp(
+    { txDate: row.txDate, occurredAt: row.txDate, source: "bank_statement" },
+    todayIso,
+  );
+  const amtText = formatSignedAmount(row.amountCents, currencyCode);
+
+  return (
+    <View
+      style={[
+        styles.txRowWrap,
+        isFirst && styles.txRowFirst,
+        isLast && styles.txRowLast,
+        isExact && styles.txRowMuted,
+      ]}
+    >
+      {!isFirst ? <View style={styles.txDivider} /> : null}
+      <View style={styles.txRowInner}>
+        <Pressable
+          disabled={rowDisabled}
+          onPress={() => onToggle(row.id, selected)}
+          style={({ pressed }) => [
+            styles.txSelectArea,
+            pressed && !rowDisabled && styles.rowPressed,
+          ]}
+          accessibilityRole="checkbox"
+          accessibilityState={{
+            checked: selected,
+            disabled: rowDisabled,
+          }}
+          accessibilityLabel={`${displayName}, ${dateLabel}, ${amtText}${isExact ? ", already saved duplicate" : isPossible ? ", possible match" : ""}${isFlipped ? ", type switched" : ""}`}
+          accessibilityHint={
+            isExact
+              ? undefined
+              : selected
+                ? "Removes this transaction from the import"
+                : "Includes this transaction in the import"
+          }
+        >
+          <View
+            style={[
+              styles.checkbox,
+              isExact
+                ? styles.checkboxLocked
+                : selected
+                  ? styles.checkboxChecked
+                  : styles.checkboxUnchecked,
+            ]}
+          >
+            {isExact ? (
+              <Ionicons
+                name="lock-closed-outline"
+                size={13}
+                color={COLORS.inkMuted}
+              />
+            ) : selected ? (
+              <Ionicons name="checkmark" size={14} color={COLORS.white} />
+            ) : null}
+          </View>
+
+          <View style={styles.txMid}>
+            <Text
+              style={[styles.txTitle, isExact && styles.txTitleMuted]}
+              numberOfLines={2}
+            >
+              {displayName}
+            </Text>
+            <Text style={styles.txDate} numberOfLines={1}>
+              {dateLabel}
+            </Text>
+            {isExact ? (
+              <View style={styles.badgeNeutral}>
+                <Text style={styles.badgeNeutralText} numberOfLines={2}>
+                  {formatMatchCaption(match, todayIso, memberLabels)}
+                </Text>
+              </View>
+            ) : isPossible ? (
+              <View style={styles.badgeWarn}>
+                <Ionicons
+                  name="alert-circle-outline"
+                  size={12}
+                  color={COLORS.warning}
+                  style={styles.badgeIcon}
+                />
+                <Text style={styles.badgeWarnText} numberOfLines={2}>
+                  {formatMatchCaption(match, todayIso, memberLabels)}
+                </Text>
+              </View>
+            ) : null}
+          </View>
+        </Pressable>
+
+        <Pressable
+          disabled={rowDisabled}
+          onPress={() => onFlipSign(row.id)}
+          hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
+          style={({ pressed }) => [
+            styles.txAmtBtn,
+            pressed && !rowDisabled && styles.rowPressed,
+          ]}
+          accessibilityRole="button"
+          accessibilityState={{ disabled: rowDisabled }}
+          accessibilityLabel={
+            isExact
+              ? `${isCredit ? "Credit" : "Expense"} ${amtText}, locked duplicate`
+              : `${isCredit ? "Credit" : "Expense"} ${amtText}`
+          }
+          accessibilityHint={
+            isExact
+              ? undefined
+              : "Switches this row between expense and credit"
+          }
+        >
+          <Text
+            style={[
+              styles.txAmt,
+              isCredit && styles.txAmtCredit,
+              isExact && styles.txTitleMuted,
+            ]}
+            numberOfLines={1}
+          >
+            {amtText}
+          </Text>
+          {!isExact ? (
+            <View
+              style={[styles.txKindPill, isCredit && styles.txKindPillCredit]}
+            >
+              <Ionicons
+                name="swap-vertical-outline"
+                size={11}
+                color={isCredit ? COLORS.success : COLORS.inkSecondary}
+              />
+              <Text
+                style={[
+                  styles.txKindPillText,
+                  isCredit && styles.txKindPillTextCredit,
+                ]}
+              >
+                {isCredit ? "Credit" : "Expense"}
+              </Text>
+            </View>
+          ) : null}
+        </Pressable>
+      </View>
+    </View>
+  );
+});
+
 export default function ImportStatementScreen() {
   const router = useRouter();
+  const navigation = useNavigation();
   const {
     mode,
     household,
@@ -216,14 +463,18 @@ export default function ImportStatementScreen() {
     insertedCount: number;
     duplicateCount: number;
     wasFromFile: boolean;
+    tempFileRemoved: boolean;
   } | null>(null);
 
   const busyRef = useRef(false);
   const importingRef = useRef(false);
   const mountedRef = useRef(true);
+  const confirmingLeaveRef = useRef(false);
+  const initialParseRef = useRef<CachedInitialParse | null>(null);
   const prevMemberIdRef = useRef<string | null>(activeMember?.id ?? null);
 
   const wipeEphemeralSource = useCallback(() => {
+    initialParseRef.current = null;
     setSourceText("");
     setSourceFormatHint(undefined);
     setSourceFileHintName(null);
@@ -259,7 +510,7 @@ export default function ImportStatementScreen() {
     };
   }, []);
 
-  const todayIso = useMemo(() => getLocalTodayIso(), []);
+  const todayIso = getLocalTodayIso();
   const defaultOrder = useMemo(
     () => defaultDateOrderForCurrency(household.currencyCode),
     [household.currencyCode],
@@ -271,6 +522,20 @@ export default function ImportStatementScreen() {
 
   const parsed = useMemo(() => {
     if (!sourceText) return null;
+    const cached = initialParseRef.current;
+    if (
+      cached &&
+      cached.rawText === sourceText &&
+      cached.fileName === sourceFileHintName &&
+      cached.formatHint === sourceFormatHint &&
+      cached.dateOrder === dateOrderOption &&
+      cached.defaultDateOrder === defaultOrder &&
+      cached.invertSigns === invertSigns &&
+      cached.referenceDateIso === todayIso
+    ) {
+      return cached.result;
+    }
+    initialParseRef.current = null;
     return parseBankStatementText(sourceText, {
       fileName: sourceFileHintName,
       formatHint: sourceFormatHint,
@@ -368,17 +633,7 @@ export default function ImportStatementScreen() {
             ? duplicateRows
             : effectiveRows;
     return source.map((row, idx) => {
-      const match: StatementDuplicateMatch = duplicateMap[row.id] ?? {
-        kind: "none",
-        matchedTransactionId: null,
-        matchedDescription: null,
-        matchedDate: null,
-        matchedStatus: null,
-        matchedCategory: null,
-        matchedMemberId: null,
-        matchedIsSharedPartner: false,
-        reason: null,
-      };
+      const match = duplicateMap[row.id] ?? EMPTY_DUPLICATE_MATCH;
       const selected =
         match.kind === "exact"
           ? false
@@ -405,39 +660,71 @@ export default function ImportStatementScreen() {
     flippedRowIds,
   ]);
 
+  useEffect(() => {
+    if (filterTab === "new" && newRows.length === 0) {
+      setFilterTab("all");
+    } else if (filterTab === "possible" && possibleRows.length === 0) {
+      setFilterTab("all");
+    } else if (filterTab === "duplicates" && duplicateRows.length === 0) {
+      setFilterTab("all");
+    }
+  }, [filterTab, newRows.length, possibleRows.length, duplicateRows.length]);
+
+  const hasManualEdits = useMemo(
+    () =>
+      Object.keys(manualSelection).length > 0 ||
+      Object.keys(flippedRowIds).length > 0,
+    [manualSelection, flippedRowIds],
+  );
+
   const loadExtractedText = useCallback(
     (
       payload: EphemeralStatementPayload,
       extHintName: string | null,
       fromFile: boolean,
     ) => {
+      // Keep only the extension as a format hint (never keep the full bank filename).
+      const extMatch = /\.([a-z0-9]{1,8})$/i.exec(extHintName ?? "");
+      const safeExtHint = extMatch ? `statement.${extMatch[1]!.toLowerCase()}` : null;
+      const referenceDateIso = getLocalTodayIso();
+
       const initialParse = parseBankStatementText(payload.rawText, {
-        fileName: extHintName,
+        fileName: safeExtHint,
         formatHint: payload.formatHint,
         dateOrder: "auto",
         defaultDateOrder: defaultOrder,
-        referenceDateIso: todayIso,
+        invertSigns: false,
+        referenceDateIso,
       });
 
       if (initialParse.rows.length === 0) {
+        initialParseRef.current = null;
         setErrorMsg(
           payload.wasPdf
-            ? "No transactions could be recognized in this PDF's layout. Try exporting a CSV, OFX, or QIF statement from your bank instead."
+            ? "No transactions could be recognised in this PDF's layout. Try exporting a CSV, OFX, or QIF statement from your bank instead."
             : "No transactions were found. Make sure each row includes a date, description, and amount.",
         );
         return;
       }
 
       if (initialParse.rows.length > MAX_BANK_STATEMENT_IMPORT_ITEMS) {
+        initialParseRef.current = null;
         setErrorMsg(
           `Found ${initialParse.rows.length.toLocaleString()} rows, which exceeds the ${MAX_BANK_STATEMENT_IMPORT_ITEMS.toLocaleString()}-row limit per import. Export a shorter date range and try again.`,
         );
         return;
       }
 
-      // Keep only the extension as a format hint (never keep the full bank filename).
-      const extMatch = /\.([a-z0-9]{1,8})$/i.exec(extHintName ?? "");
-      const safeExtHint = extMatch ? `statement.${extMatch[1]!.toLowerCase()}` : null;
+      initialParseRef.current = {
+        rawText: payload.rawText,
+        fileName: safeExtHint,
+        formatHint: payload.formatHint,
+        dateOrder: "auto",
+        defaultDateOrder: defaultOrder,
+        invertSigns: false,
+        referenceDateIso,
+        result: initialParse,
+      };
 
       setErrorMsg(null);
       setSourceText(payload.rawText);
@@ -460,7 +747,7 @@ export default function ImportStatementScreen() {
         Haptics.NotificationFeedbackType.Success,
       ).catch(() => undefined);
     },
-    [defaultOrder, todayIso],
+    [defaultOrder],
   );
 
   const handlePickFile = useCallback(async () => {
@@ -576,7 +863,14 @@ export default function ImportStatementScreen() {
   }, []);
 
   const handleFlipRowSign = useCallback((rowId: string) => {
-    setFlippedRowIds((prev) => ({ ...prev, [rowId]: !prev[rowId] }));
+    setFlippedRowIds((prev) => {
+      if (prev[rowId]) {
+        const next = { ...prev };
+        delete next[rowId];
+        return next;
+      }
+      return { ...prev, [rowId]: true };
+    });
     void Haptics.selectionAsync().catch(() => undefined);
   }, []);
 
@@ -598,46 +892,167 @@ export default function ImportStatementScreen() {
     setManualSelection(next);
   }, [effectiveRows]);
 
+  const confirmDiscardReview = useCallback(
+    () =>
+      confirmAction({
+        title: "Discard parsed transactions?",
+        message: "Your statement data will be cleared from memory.",
+        confirmLabel: "Discard",
+        cancelLabel: "Keep reviewing",
+        destructive: true,
+      }),
+    [],
+  );
+
+  const shouldPreventRemove = importing || stage === "review";
+
+  useEffect(() => {
+    navigation.setOptions({
+      gestureEnabled: !shouldPreventRemove,
+    });
+  }, [navigation, shouldPreventRemove]);
+
+  const disableRemovePrevention = usePreventRemove(
+    shouldPreventRemove,
+    ({ repeat }) => {
+      if (
+        importingRef.current ||
+        stage !== "review" ||
+        confirmingLeaveRef.current
+      ) {
+        return;
+      }
+      confirmingLeaveRef.current = true;
+      void confirmDiscardReview()
+        .then((accepted) => {
+          if (!accepted || !mountedRef.current || importingRef.current) return;
+          wipeEphemeralSource();
+          setErrorMsg(null);
+          setStage("pick");
+          repeat();
+        })
+        .finally(() => {
+          confirmingLeaveRef.current = false;
+        });
+    },
+  );
+
   const handleBack = useCallback(() => {
     if (importingRef.current) return;
     if (stage === "review") {
-      const discard = () => {
-        wipeEphemeralSource();
-        setErrorMsg(null);
-        router.back();
-      };
-      if (Platform.OS === "web") {
-        const confirmFn = (globalThis as { confirm?: (msg: string) => boolean }).confirm;
-        if (!confirmFn || confirmFn("Discard parsed transactions? Your statement data will be cleared from memory.")) {
-          discard();
-        }
-        return;
-      }
-      Alert.alert(
-        "Discard parsed transactions?",
-        "Your statement data will be cleared from memory.",
-        [
-          { text: "Keep reviewing", style: "cancel" },
-          {
-            text: "Discard",
-            style: "destructive",
-            onPress: discard,
-          },
-        ],
-      );
+      if (confirmingLeaveRef.current) return;
+      confirmingLeaveRef.current = true;
+      void confirmDiscardReview()
+        .then((accepted) => {
+          if (!accepted || !mountedRef.current || importingRef.current) return;
+          wipeEphemeralSource();
+          setErrorMsg(null);
+          setStage("pick");
+          disableRemovePrevention();
+          router.back();
+        })
+        .finally(() => {
+          confirmingLeaveRef.current = false;
+        });
       return;
     }
     wipeEphemeralSource();
     router.back();
-  }, [router, stage, wipeEphemeralSource]);
+  }, [
+    router,
+    stage,
+    confirmDiscardReview,
+    disableRemovePrevention,
+    wipeEphemeralSource,
+  ]);
 
   const handleResetToPick = useCallback(() => {
     if (importingRef.current) return;
-    wipeEphemeralSource();
-    setErrorMsg(null);
-    setImportSummary(null);
-    setStage("pick");
-  }, [wipeEphemeralSource]);
+    const applyReset = () => {
+      wipeEphemeralSource();
+      setErrorMsg(null);
+      setImportSummary(null);
+      setStage("pick");
+    };
+    if (stage === "review" && hasManualEdits) {
+      void confirmAction({
+        title: "Replace this statement?",
+        message:
+          "Choosing another file clears your current selections and row type changes.",
+        confirmLabel: "Replace",
+        cancelLabel: "Keep reviewing",
+        destructive: true,
+      }).then((accepted) => {
+        if (accepted && mountedRef.current && !importingRef.current) {
+          applyReset();
+        }
+      });
+      return;
+    }
+    applyReset();
+  }, [stage, hasManualEdits, wipeEphemeralSource]);
+
+  const handleChangeDateOrder = useCallback(
+    (next: StatementDateOrderOption, currentDisplayOrder?: "dmy" | "mdy") => {
+      if (
+        currentDisplayOrder
+          ? next === currentDisplayOrder
+          : next === dateOrderOption
+      ) {
+        return;
+      }
+      const apply = () => {
+        setDateOrderOption(next);
+        setManualSelection({});
+        setFlippedRowIds({});
+      };
+      if (hasManualEdits) {
+        void confirmAction({
+          title: "Change date order?",
+          message:
+            "Re-parsing dates clears your manual selections and row type changes.",
+          confirmLabel: "Change & reset",
+          cancelLabel: "Keep edits",
+          destructive: true,
+        }).then((accepted) => {
+          if (accepted && mountedRef.current && !importingRef.current) {
+            apply();
+          }
+        });
+        return;
+      }
+      apply();
+    },
+    [dateOrderOption, hasManualEdits],
+  );
+
+  const handleToggleInvertSigns = useCallback(
+    (next: boolean) => {
+      if (next === invertSigns) return;
+      const apply = () => {
+        setInvertSigns(next);
+        setFlippedRowIds({});
+        setManualSelection({});
+      };
+      if (hasManualEdits) {
+        void confirmAction({
+          title: "Flip expenses and credits?",
+          message:
+            "This clears your manual selections and row type changes.",
+          confirmLabel: "Flip & reset",
+          cancelLabel: "Keep edits",
+          destructive: true,
+        }).then((accepted) => {
+          if (accepted && mountedRef.current && !importingRef.current) {
+            apply();
+          }
+        });
+        return;
+      }
+      apply();
+    },
+    [invertSigns, hasManualEdits],
+  );
 
   const handleConfirmImport = useCallback(async () => {
     if (importingRef.current || selectedRows.length === 0) return;
@@ -646,6 +1061,7 @@ export default function ImportStatementScreen() {
     setErrorMsg(null);
     const clientSkippedDupes = duplicateRows.length;
     const wasFromFile = sourceFromFile;
+    const tempFileRemoved = sourceTempRemoved;
 
     try {
       const label = accountLabel.trim().slice(0, 40) || null;
@@ -660,6 +1076,7 @@ export default function ImportStatementScreen() {
         insertedCount: result.insertedCount,
         duplicateCount: clientSkippedDupes + result.duplicateCount,
         wasFromFile,
+        tempFileRemoved,
       });
       setStage("done");
       void Haptics.notificationAsync(
@@ -682,6 +1099,7 @@ export default function ImportStatementScreen() {
     selectedRows,
     duplicateRows,
     sourceFromFile,
+    sourceTempRemoved,
     accountLabel,
     importBankStatement,
     wipeEphemeralSource,
@@ -693,163 +1111,30 @@ export default function ImportStatementScreen() {
     reopenTriageDeck(Platform.OS === "ios" ? 220 : 0);
   }, [router, reopenTriageDeck, wipeEphemeralSource]);
 
-  const formatMatchCaption = useCallback(
-    (match: StatementDuplicateMatch): string => {
-      const parts: string[] = [];
-      if (match.reason) parts.push(match.reason);
-      if (match.matchedDescription) {
-        parts.push(formatMerchantDisplayName(match.matchedDescription));
-      }
-      if (match.matchedDate) {
-        parts.push(
-          formatRecentTransactionTimestamp(
-            {
-              txDate: match.matchedDate,
-              occurredAt: match.matchedDate,
-              source: "manual",
-            },
-            todayIso,
-          ),
-        );
-      }
-      if (match.matchedIsSharedPartner && match.matchedMemberId) {
-        const name = memberLabels.get(match.matchedMemberId);
-        if (name) parts.push(name);
-      } else if (match.matchedStatus === "inbox") {
-        parts.push("To Sort");
-      } else if (match.matchedCategory) {
-        parts.push(match.matchedCategory);
-      }
-      return parts.join(" · ");
-    },
-    [todayIso, memberLabels],
-  );
-
   const renderReviewItem = useCallback(
-    ({ item }: ListRenderItemInfo<ReviewItem>) => {
-      const { row, match, selected, isFirst, isLast } = item;
-      const isExact = match.kind === "exact";
-      const isPossible = match.kind === "possible";
-      const isCredit = row.amountCents < 0;
-      const displayName = formatMerchantDisplayName(row.description);
-      const dateLabel = formatRecentTransactionTimestamp(
-        { txDate: row.txDate, occurredAt: row.txDate, source: "bank_statement" },
-        todayIso,
-      );
-      const amtText = formatSignedAmount(row.amountCents, household.currencyCode);
-
-      return (
-        <View
-          style={[
-            styles.txRowWrap,
-            isFirst && styles.txRowFirst,
-            isLast && styles.txRowLast,
-            isExact && styles.txRowMuted,
-          ]}
-        >
-          {!isFirst ? <View style={styles.txDivider} /> : null}
-          <View style={styles.txRowInner}>
-            <Pressable
-              disabled={isExact || importing}
-              onPress={() => handleToggleRow(row.id, selected)}
-              style={({ pressed }) => [
-                styles.txSelectArea,
-                pressed && !isExact && styles.rowPressed,
-              ]}
-              accessibilityRole="checkbox"
-              accessibilityState={{
-                checked: selected,
-                disabled: isExact || importing,
-              }}
-              accessibilityLabel={`${displayName}, ${dateLabel}, ${amtText}${isExact ? ", already saved duplicate" : isPossible ? ", possible match" : ""}`}
-            >
-              <View
-                style={[
-                  styles.checkbox,
-                  isExact
-                    ? styles.checkboxLocked
-                    : selected
-                      ? styles.checkboxChecked
-                      : styles.checkboxUnchecked,
-                ]}
-              >
-                {isExact ? (
-                  <Ionicons name="checkmark" size={13} color={COLORS.inkSubtle} />
-                ) : selected ? (
-                  <Ionicons name="checkmark" size={14} color={COLORS.white} />
-                ) : null}
-              </View>
-
-              <View style={styles.txMid}>
-                <Text
-                  style={[styles.txTitle, isExact && styles.txTitleMuted]}
-                  numberOfLines={2}
-                >
-                  {displayName}
-                </Text>
-                <Text style={styles.txDate} numberOfLines={1}>
-                  {dateLabel}
-                </Text>
-                {isExact ? (
-                  <View style={styles.badgeNeutral}>
-                    <Text style={styles.badgeNeutralText} numberOfLines={2}>
-                      {formatMatchCaption(match)}
-                    </Text>
-                  </View>
-                ) : isPossible ? (
-                  <View style={styles.badgeWarn}>
-                    <Ionicons
-                      name="alert-circle-outline"
-                      size={12}
-                      color={COLORS.warning}
-                      style={styles.badgeIcon}
-                    />
-                    <Text style={styles.badgeWarnText} numberOfLines={2}>
-                      {formatMatchCaption(match)}
-                    </Text>
-                  </View>
-                ) : null}
-              </View>
-            </Pressable>
-
-            <Pressable
-              disabled={isExact || importing}
-              onPress={() => handleFlipRowSign(row.id)}
-              hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
-              style={({ pressed }) => [
-                styles.txAmtBtn,
-                pressed && !isExact && styles.rowPressed,
-              ]}
-              accessibilityRole="button"
-              accessibilityLabel={`${isCredit ? "Credit" : "Expense"} ${amtText}. Double tap to switch.`}
-            >
-              <Text
-                style={[
-                  styles.txAmt,
-                  isCredit && styles.txAmtCredit,
-                  isExact && styles.txTitleMuted,
-                ]}
-                numberOfLines={1}
-              >
-                {amtText}
-              </Text>
-              {!isExact ? (
-                <Text style={styles.txKindHint}>
-                  {isCredit ? "Credit" : "Expense"}
-                </Text>
-              ) : null}
-            </Pressable>
-          </View>
-        </View>
-      );
-    },
+    ({ item }: ListRenderItemInfo<ReviewItem>) => (
+      <ReviewRow
+        row={item.row}
+        match={item.match}
+        selected={item.selected}
+        isFlipped={item.isFlipped}
+        isFirst={item.isFirst}
+        isLast={item.isLast}
+        disabled={importing}
+        todayIso={todayIso}
+        currencyCode={household.currencyCode}
+        memberLabels={memberLabels}
+        onToggle={handleToggleRow}
+        onFlipSign={handleFlipRowSign}
+      />
+    ),
     [
+      importing,
       todayIso,
       household.currencyCode,
-      importing,
+      memberLabels,
       handleToggleRow,
       handleFlipRowSign,
-      formatMatchCaption,
     ],
   );
 
@@ -917,9 +1202,24 @@ export default function ImportStatementScreen() {
               name="shield-checkmark-outline"
               size={15}
               color={COLORS.success}
+              style={styles.ephemeralIcon}
             />
             <Text style={styles.ephemeralText}>
-              Temporary app copy removed · {formatTag}
+              Temporary app copy removed · parsed rows live in memory only ·{" "}
+              {formatTag}
+            </Text>
+          </View>
+        ) : sourceFromFile ? (
+          <View style={styles.ephemeralStripWarn} accessibilityRole="text">
+            <Ionicons
+              name="alert-circle-outline"
+              size={16}
+              color={COLORS.warning}
+              style={styles.ephemeralIcon}
+            />
+            <Text style={styles.ephemeralTextWarn}>
+              Couldn&apos;t confirm temporary copy removal — iOS will purge app
+              cache automatically · {formatTag}
             </Text>
           </View>
         ) : (
@@ -928,9 +1228,10 @@ export default function ImportStatementScreen() {
               name="shield-checkmark-outline"
               size={15}
               color={COLORS.success}
+              style={styles.ephemeralIcon}
             />
             <Text style={styles.ephemeralText}>
-              Processed in memory only · {formatTag}
+              Processed in memory only · never saved to disk · {formatTag}
             </Text>
           </View>
         )}
@@ -976,8 +1277,10 @@ export default function ImportStatementScreen() {
                 ]}
                 selectedKey={parsed.detectedDateOrder}
                 onSelect={(key) => {
-                  setDateOrderOption(key === "mdy" ? "mdy" : "dmy");
-                  setManualSelection({});
+                  handleChangeDateOrder(
+                    key === "mdy" ? "mdy" : "dmy",
+                    parsed.detectedDateOrder,
+                  );
                 }}
               />
             </View>
@@ -1019,10 +1322,9 @@ export default function ImportStatementScreen() {
                   options={DATE_ORDER_OPTIONS}
                   selectedKey={dateOrderOption}
                   onSelect={(key) => {
-                    setDateOrderOption(
+                    handleChangeDateOrder(
                       key === "dmy" || key === "mdy" ? key : "auto",
                     );
-                    setManualSelection({});
                   }}
                 />
               </View>
@@ -1039,12 +1341,9 @@ export default function ImportStatementScreen() {
                 </View>
                 <Switch
                   value={invertSigns}
-                  onValueChange={(val) => {
-                    setInvertSigns(val);
-                    setFlippedRowIds({});
-                    setManualSelection({});
-                  }}
-                  trackColor={{ false: COLORS.separator, true: COLORS.primary }}
+                  onValueChange={handleToggleInvertSigns}
+                  trackColor={{ false: COLORS.separator, true: COLORS.success }}
+                  thumbColor={COLORS.white}
                   accessibilityLabel="Flip expenses and credits"
                 />
               </View>
@@ -1056,7 +1355,7 @@ export default function ImportStatementScreen() {
                   value={accountLabel}
                   onChangeText={setAccountLabel}
                   placeholder="e.g. Everyday, Visa"
-                  placeholderTextColor={COLORS.inkSubtle}
+                  placeholderTextColor={COLORS.inkMuted}
                   maxLength={40}
                   returnKeyType="done"
                   style={styles.textField}
@@ -1092,6 +1391,7 @@ export default function ImportStatementScreen() {
                 <Pressable
                   key={chip.key}
                   onPress={() => setFilterTab(chip.key)}
+                  hitSlop={{ top: 3, bottom: 3 }}
                   style={({ pressed }) => [
                     styles.filterChip,
                     active && styles.filterChipActive,
@@ -1117,7 +1417,7 @@ export default function ImportStatementScreen() {
 
         <View style={styles.listToolbar}>
           <Text style={styles.listHint}>
-            Tap row to toggle · tap amount for credit
+            Tap row to include · tap pill to switch type
           </Text>
           {hasUnselectedNew ? (
             <Pressable
@@ -1158,6 +1458,8 @@ export default function ImportStatementScreen() {
     warningMessages,
     filterChips,
     filterTab,
+    handleChangeDateOrder,
+    handleToggleInvertSigns,
     handleSelectAllNew,
     handleClearSelection,
   ]);
@@ -1174,6 +1476,7 @@ export default function ImportStatementScreen() {
             importing && styles.disabledOpacity,
           ]}
           accessibilityRole="button"
+          accessibilityState={{ disabled: importing }}
           accessibilityLabel={stage === "review" ? "Cancel import" : "Back to Settings"}
         >
           <Ionicons name="chevron-back" size={20} color={COLORS.primaryText} />
@@ -1182,7 +1485,11 @@ export default function ImportStatementScreen() {
           </Text>
         </Pressable>
 
-        <Text style={styles.headerTitle} numberOfLines={1}>
+        <Text
+          style={styles.headerTitle}
+          accessibilityRole="header"
+          numberOfLines={1}
+        >
           Bank statement
         </Text>
 
@@ -1196,6 +1503,7 @@ export default function ImportStatementScreen() {
               importing && styles.disabledOpacity,
             ]}
             accessibilityRole="button"
+            accessibilityState={{ disabled: importing }}
             accessibilityLabel="Choose a different file"
           >
             <Text style={styles.headerBtnText}>Replace</Text>
@@ -1209,6 +1517,7 @@ export default function ImportStatementScreen() {
         <KeyboardAvoidingView
           style={styles.flex}
           behavior={Platform.OS === "ios" ? "padding" : undefined}
+          keyboardVerticalOffset={Platform.OS === "ios" ? 16 : 0}
         >
           <ScrollView
             contentContainerStyle={styles.pickContent}
@@ -1252,8 +1561,8 @@ export default function ImportStatementScreen() {
 
               {mode === "demo" ? (
                 <Text style={styles.demoHint}>
-                  Demo mode reads CSV, TSV, OFX, and QIF on this device. Sign in
-                  to extract PDF statements.
+                  Demo mode reads CSV, TSV, OFX, QFX, and QIF on this device.
+                  Sign in to extract PDF statements.
                 </Text>
               ) : null}
             </View>
@@ -1279,7 +1588,10 @@ export default function ImportStatementScreen() {
                   pressed && styles.rowPressed,
                 ]}
                 accessibilityRole="button"
-                accessibilityState={{ expanded: pasteOpen }}
+                accessibilityState={{
+                  expanded: pasteOpen,
+                  disabled: busyStage !== null,
+                }}
                 accessibilityLabel="Paste statement text instead"
               >
                 <Ionicons
@@ -1307,7 +1619,7 @@ export default function ImportStatementScreen() {
                       if (errorMsg) setErrorMsg(null);
                     }}
                     placeholder="Paste CSV rows or copied lines from your bank statement…"
-                    placeholderTextColor={COLORS.inkSubtle}
+                    placeholderTextColor={COLORS.inkMuted}
                     multiline
                     textAlignVertical="top"
                     autoCapitalize="none"
@@ -1336,6 +1648,7 @@ export default function ImportStatementScreen() {
                         pressed && pasteInput.trim() && styles.primaryBtnPressed,
                       ]}
                       accessibilityRole="button"
+                      accessibilityState={{ disabled: !pasteInput.trim() }}
                       accessibilityLabel="Process pasted statement text"
                     >
                       <Text style={styles.primaryBtnText}>Process text</Text>
@@ -1348,13 +1661,14 @@ export default function ImportStatementScreen() {
             <View style={styles.infoGroup}>
               <View style={styles.infoRow}>
                 <Ionicons
-                  name="trash-outline"
+                  name="shield-checkmark-outline"
                   size={17}
                   color={COLORS.inkSecondary}
                 />
                 <Text style={styles.infoRowText}>
-                  Processed once and immediately deleted from temporary storage.
-                  Statements are never saved on your phone or server.
+                  CSV, TSV, OFX, QFX, and QIF files stay 100% on your iPhone.
+                  PDFs are sent temporarily (renamed statement.pdf) only to
+                  extract text lines and are never stored on our server.
                 </Text>
               </View>
               <View style={styles.infoDivider} />
@@ -1401,6 +1715,19 @@ export default function ImportStatementScreen() {
                 <Text style={styles.emptyText}>
                   No transactions in this filter.
                 </Text>
+                {filterTab !== "all" ? (
+                  <Pressable
+                    onPress={() => setFilterTab("all")}
+                    style={({ pressed }) => [
+                      styles.secondaryBtn,
+                      pressed && styles.rowPressed,
+                    ]}
+                    accessibilityRole="button"
+                    accessibilityLabel="Show all transactions"
+                  >
+                    <Text style={styles.secondaryBtnText}>Show all</Text>
+                  </Pressable>
+                ) : null}
               </View>
             }
             contentContainerStyle={styles.listContent}
@@ -1437,7 +1764,9 @@ export default function ImportStatementScreen() {
                 disabled={importing || selectedRows.length === 0}
                 style={({ pressed }) => [
                   styles.primaryBtn,
-                  (importing || selectedRows.length === 0) &&
+                  importing && styles.primaryBtnBusy,
+                  !importing &&
+                    selectedRows.length === 0 &&
                     styles.disabledOpacity,
                   pressed &&
                     !importing &&
@@ -1445,6 +1774,10 @@ export default function ImportStatementScreen() {
                     styles.primaryBtnPressed,
                 ]}
                 accessibilityRole="button"
+                accessibilityState={{
+                  disabled: importing || selectedRows.length === 0,
+                  busy: importing,
+                }}
                 accessibilityLabel={
                   selectedRows.length > 0
                     ? `Add ${selectedRows.length} ${selectedRows.length === 1 ? "transaction" : "transactions"} to To Sort`
@@ -1492,9 +1825,26 @@ export default function ImportStatementScreen() {
                   : "All selected entries kept their bank statement date."
                 : `${importSummary?.duplicateCount ?? 0} matching ${(importSummary?.duplicateCount ?? 0) === 1 ? "entry was" : "entries were"} already in your ledger.`}
               {importSummary?.wasFromFile
-                ? " The temporary statement file and parsed text have been removed."
-                : " The parsed statement text has been cleared."}
+                ? importSummary.tempFileRemoved
+                  ? " The temporary statement file and parsed text have been removed."
+                  : " Parsed text and rows have been cleared from memory."
+                : " The pasted text and parsed rows have been cleared from memory."}
             </Text>
+
+            {importSummary?.wasFromFile && !importSummary.tempFileRemoved ? (
+              <View style={styles.ephemeralStripWarn} accessibilityRole="text">
+                <Ionicons
+                  name="alert-circle-outline"
+                  size={16}
+                  color={COLORS.warning}
+                  style={styles.ephemeralIcon}
+                />
+                <Text style={styles.ephemeralTextWarn}>
+                  Couldn&apos;t confirm temporary copy removal — iOS will purge
+                  app cache automatically.
+                </Text>
+              </View>
+            ) : null}
 
             {importSummary && importSummary.insertedCount > 0 ? (
               <Pressable
@@ -1592,14 +1942,14 @@ const styles = StyleSheet.create({
   pickContent: {
     padding: SPACING.lg,
     gap: SPACING.lg,
-    maxWidth: 560,
+    maxWidth: LAYOUT.pageMaxWidth,
     width: "100%",
     alignSelf: "center",
   },
   doneContent: {
     padding: SPACING.lg,
     paddingTop: SPACING.xxxl,
-    maxWidth: 560,
+    maxWidth: LAYOUT.pageMaxWidth,
     width: "100%",
     alignSelf: "center",
   },
@@ -1690,6 +2040,9 @@ const styles = StyleSheet.create({
   },
   primaryBtnPressed: {
     opacity: 0.86,
+  },
+  primaryBtnBusy: {
+    backgroundColor: COLORS.primaryBusy,
   },
   primaryBtnText: {
     fontSize: 16,
@@ -1829,7 +2182,7 @@ const styles = StyleSheet.create({
   listContent: {
     padding: SPACING.lg,
     paddingBottom: SPACING.xxxl,
-    maxWidth: 640,
+    maxWidth: LAYOUT.pageMaxWidth,
     width: "100%",
     alignSelf: "center",
   },
@@ -1839,14 +2192,40 @@ const styles = StyleSheet.create({
   },
   ephemeralStrip: {
     flexDirection: "row",
-    alignItems: "center",
+    alignItems: "flex-start",
     justifyContent: "center",
     gap: SPACING.xs,
+    paddingHorizontal: SPACING.sm,
+  },
+  ephemeralStripWarn: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: SPACING.sm,
+    width: "100%",
+    backgroundColor: COLORS.warningSoft,
+    borderRadius: RADIUS.md,
+    paddingHorizontal: SPACING.md,
+    paddingVertical: SPACING.sm,
+  },
+  ephemeralIcon: {
+    marginTop: 1,
+    flexShrink: 0,
   },
   ephemeralText: {
+    flexShrink: 1,
     fontSize: 12.5,
+    lineHeight: 17,
     fontWeight: "500",
     color: COLORS.success,
+    textAlign: "center",
+    fontVariant: ["tabular-nums"],
+  },
+  ephemeralTextWarn: {
+    flex: 1,
+    fontSize: 12.5,
+    lineHeight: 17,
+    fontWeight: "500",
+    color: COLORS.warning,
     fontVariant: ["tabular-nums"],
   },
   summaryCard: {
@@ -2104,15 +2483,35 @@ const styles = StyleSheet.create({
   txAmtCredit: {
     color: COLORS.success,
   },
-  txKindHint: {
+  txKindPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 3,
+    marginTop: 4,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: RADIUS.pill,
+    backgroundColor: COLORS.surfaceMuted,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: COLORS.separator,
+  },
+  txKindPillCredit: {
+    backgroundColor: COLORS.successSoft,
+    borderColor: COLORS.successMark,
+  },
+  txKindPillText: {
     fontSize: 11,
-    color: COLORS.inkMuted,
-    marginTop: 2,
+    fontWeight: "500",
+    color: COLORS.inkSecondary,
+  },
+  txKindPillTextCredit: {
+    color: COLORS.success,
   },
   emptyBox: {
     backgroundColor: COLORS.surface,
     borderRadius: RADIUS.lg,
     padding: SPACING.xxl,
+    gap: SPACING.md,
     alignItems: "center",
   },
   emptyText: {
@@ -2128,7 +2527,7 @@ const styles = StyleSheet.create({
     padding: SPACING.lg,
     paddingTop: SPACING.md,
     gap: SPACING.sm,
-    maxWidth: 640,
+    maxWidth: LAYOUT.pageMaxWidth,
     width: "100%",
     alignSelf: "center",
   },

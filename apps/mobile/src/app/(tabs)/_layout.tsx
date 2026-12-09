@@ -1,20 +1,20 @@
-import { Ionicons } from "@expo/vector-icons";
+import * as Haptics from "expo-haptics";
 import { Tabs } from "expo-router";
-import { useEffect, useRef, type ComponentProps } from "react";
+import { memo, useEffect, useMemo, useRef } from "react";
 import { Animated, Platform, StyleSheet } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { Ionicons, type IoniconsName } from "../../components/Icon";
 import { useReducedMotion } from "../../components/Motion";
 import { useBudget } from "../../context/BudgetContext";
-import { COLORS, MOTION } from "../../theme";
+import { COLORS, MOTION, getTabBarMetrics } from "../../theme";
 
-type IoniconName = ComponentProps<typeof Ionicons>["name"];
-
-function AnimatedTabIcon({
+const AnimatedTabIcon = memo(function AnimatedTabIcon({
   name,
   size,
   color,
   focused,
 }: {
-  name: IoniconName;
+  name: IoniconsName;
   size: number;
   color: string;
   focused: boolean;
@@ -40,31 +40,54 @@ function AnimatedTabIcon({
   }, [focused, reducedMotion, scale]);
 
   return (
-    <Animated.View style={{ transform: [{ scale }] }}>
-      <Ionicons name={name} size={size} color={color} />
+    <Animated.View
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      style={{ transform: [{ scale }] }}
+    >
+      <Ionicons
+        name={name}
+        size={size}
+        color={color}
+        importantForAccessibility="no"
+      />
     </Animated.View>
   );
-}
+});
 
 export default function TabsLayout() {
   const { myUnsortedCount } = useBudget();
+  const insets = useSafeAreaInsets();
+  const tabMetrics = useMemo(
+    () => getTabBarMetrics(insets.bottom, Platform.OS),
+    [insets.bottom],
+  );
+  const homeBadge =
+    myUnsortedCount > 99
+      ? "99+"
+      : myUnsortedCount > 0
+        ? myUnsortedCount
+        : undefined;
 
   return (
     <Tabs
+      screenListeners={{
+        tabPress: () => {
+          void Haptics.selectionAsync().catch(() => undefined);
+        },
+      }}
       screenOptions={{
         headerShown: false,
         tabBarActiveTintColor: COLORS.primary,
         tabBarInactiveTintColor: COLORS.inkMuted,
         tabBarStyle: {
           backgroundColor:
-            Platform.OS === "ios"
-              ? "rgba(255, 255, 255, 0.94)"
-              : COLORS.surface,
+            Platform.OS === "ios" ? COLORS.tabBarIos : COLORS.surface,
           borderTopColor: COLORS.separator,
           borderTopWidth: StyleSheet.hairlineWidth,
-          height: Platform.OS === "ios" ? 86 : 68,
-          paddingTop: 6,
-          paddingBottom: Platform.OS === "ios" ? 24 : 8,
+          height: tabMetrics.height,
+          paddingTop: tabMetrics.paddingTop,
+          paddingBottom: tabMetrics.paddingBottom,
         },
         tabBarItemStyle: {
           justifyContent: "center",
@@ -89,15 +112,17 @@ export default function TabsLayout() {
         name="index"
         options={{
           title: "Home",
-          tabBarBadge: myUnsortedCount > 0 ? myUnsortedCount : undefined,
+          tabBarBadge: homeBadge,
           tabBarBadgeStyle: {
             backgroundColor: COLORS.danger,
             color: COLORS.white,
             fontSize: 11,
             fontWeight: "600",
+            fontVariant: ["tabular-nums"],
             minWidth: 18,
             height: 18,
             lineHeight: 16,
+            paddingHorizontal: myUnsortedCount > 9 ? 4 : 0,
           },
           tabBarIcon: ({ color, focused }) => (
             <AnimatedTabIcon

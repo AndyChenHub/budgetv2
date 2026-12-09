@@ -1,4 +1,4 @@
-import { Ionicons } from "@expo/vector-icons";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as Clipboard from "expo-clipboard";
 import { useEffect, useRef, useState, type ComponentRef } from "react";
 import {
@@ -15,26 +15,41 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useBudget } from "../context/BudgetContext";
 import { formatHouseholdLoadError, validateSignInCredentials } from "../lib/auth";
+import { getSupabaseClient } from "../lib/supabase";
 import { COLORS, RADIUS, SHADOWS, SPACING } from "../theme";
+import { Ionicons } from "./Icon";
+
+const RESET_EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 interface AuthScreenProps {
   variant: "loading" | "sign_in" | "unlinked" | "load_error";
+  onResetPassword?: (email: string) => Promise<void>;
 }
 
-export function AuthScreen({ variant }: AuthScreenProps) {
-  const { authUser, error, refreshing, signInWithPassword, signOut, refresh } =
-    useBudget();
+export function AuthScreen({ variant, onResetPassword }: AuthScreenProps) {
+  const {
+    mode,
+    authUser,
+    error,
+    refreshing,
+    signInWithPassword,
+    signOut,
+    refresh,
+  } = useBudget();
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [resetting, setResetting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [resetNotice, setResetNotice] = useState<string | null>(null);
   const [copiedField, setCopiedField] = useState<"uid" | "sql" | null>(null);
   const [showAdminSteps, setShowAdminSteps] = useState(false);
   const passwordRef = useRef<ComponentRef<typeof TextInput> | null>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const submittingRef = useRef(false);
+  const resettingRef = useRef(false);
   const mountedRef = useRef(true);
 
   useEffect(() => {
@@ -54,6 +69,7 @@ export function AuthScreen({ variant }: AuthScreenProps) {
     }
     submittingRef.current = true;
     setFormError(null);
+    setResetNotice(null);
     setSubmitting(true);
     try {
       await signInWithPassword(validation.email, validation.password);
@@ -67,6 +83,63 @@ export function AuthScreen({ variant }: AuthScreenProps) {
     } finally {
       submittingRef.current = false;
       if (mountedRef.current) setSubmitting(false);
+    }
+  }
+
+  const canResetPassword = Boolean(onResetPassword) || mode === "supabase";
+
+  async function handleForgotPassword() {
+    if (!canResetPassword || resettingRef.current || submittingRef.current) {
+      return;
+    }
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail || !RESET_EMAIL_PATTERN.test(cleanEmail)) {
+      setResetNotice(null);
+      setFormError("Enter a valid email address above to reset your password.");
+      return;
+    }
+    resettingRef.current = true;
+    setFormError(null);
+    setResetNotice(null);
+    setResetting(true);
+    try {
+      if (onResetPassword) {
+        await onResetPassword(cleanEmail);
+      } else {
+        const client = getSupabaseClient(AsyncStorage);
+        const { error: resetErr } =
+          await client.auth.resetPasswordForEmail(cleanEmail);
+        if (resetErr) throw resetErr;
+      }
+      if (mountedRef.current) {
+        setResetNotice(
+          "If an account exists for that email, a password reset link has been sent.",
+        );
+      }
+    } catch (err) {
+      if (mountedRef.current) {
+        const msg =
+          err instanceof Error ? err.message.toLowerCase() : "";
+        if (msg.includes("rate limit") || msg.includes("too many requests")) {
+          setFormError("Too many reset requests. Wait a minute and try again.");
+        } else if (
+          msg.includes("network") ||
+          msg.includes("fetch") ||
+          msg.includes("timeout") ||
+          msg.includes("offline")
+        ) {
+          setFormError(
+            "Could not reach the server. Check your internet connection and try again.",
+          );
+        } else {
+          setResetNotice(
+            "If an account exists for that email, a password reset link has been sent.",
+          );
+        }
+      }
+    } finally {
+      resettingRef.current = false;
+      if (mountedRef.current) setResetting(false);
     }
   }
 
@@ -91,7 +164,12 @@ export function AuthScreen({ variant }: AuthScreenProps) {
       <SafeAreaView style={styles.safe}>
         <View style={styles.center}>
           <View style={styles.logoMark}>
-            <Ionicons name="wallet-outline" size={30} color={COLORS.white} />
+            <Ionicons
+              name="wallet-outline"
+              size={30}
+              color={COLORS.obsidianInk}
+              importantForAccessibility="no"
+            />
           </View>
           <ActivityIndicator
             size="large"
@@ -116,7 +194,9 @@ export function AuthScreen({ variant }: AuthScreenProps) {
                 color={COLORS.warning}
               />
             </View>
-            <Text style={styles.cardTitle}>Couldn&apos;t load household</Text>
+            <Text style={styles.cardTitle} accessibilityRole="header">
+              Couldn&apos;t load household
+            </Text>
             <Text style={styles.cardBody}>
               {formatHouseholdLoadError(error)}
             </Text>
@@ -125,11 +205,12 @@ export function AuthScreen({ variant }: AuthScreenProps) {
               disabled={refreshing}
               style={({ pressed }) => [
                 styles.primaryBtn,
-                pressed && styles.pressed,
-                refreshing && styles.btnDisabled,
+                pressed && !refreshing && styles.pressed,
+                refreshing && styles.primaryBtnBusy,
               ]}
               accessibilityRole="button"
               accessibilityLabel="Retry loading household"
+              accessibilityState={{ disabled: refreshing, busy: refreshing }}
             >
               <Text style={styles.primaryBtnText}>
                 {refreshing ? "Retrying…" : "Try Again"}
@@ -154,22 +235,42 @@ export function AuthScreen({ variant }: AuthScreenProps) {
 
   if (variant === "unlinked") {
     const uid = authUser?.id ?? "<YOUR_AUTH_USER_ID>";
-    const linkSql = `update public.members set auth_user_id = '${uid}' where sheet_code = '<MEMBER_CODE>';`;
+    const linkSnippet = `update public.members set auth_user_id = '${uid}' where id = '<MEMBER_ID>';`;
     return (
       <SafeAreaView style={styles.safe}>
         <ScrollView contentContainerStyle={styles.scrollContent}>
           <View style={styles.card}>
             <View style={[styles.badgeIcon, styles.badgeIconInfo]}>
-              <Ionicons name="link-outline" size={26} color={COLORS.primary} />
+              <Ionicons
+                name="link-outline"
+                size={26}
+                color={COLORS.primary}
+                importantForAccessibility="no"
+              />
             </View>
-            <Text style={styles.cardTitle}>Almost there</Text>
+            <Text style={styles.cardTitle} accessibilityRole="header">
+              Almost there
+            </Text>
             <Text style={styles.cardBody}>
               You&apos;re signed in as{" "}
               <Text style={styles.bold}>{authUser?.email ?? "your account"}</Text>
-              , but your login hasn&apos;t been linked to a household profile yet.
-              Share your Account ID below with your household admin, then tap{" "}
+              , but your login hasn&apos;t been connected to a household profile
+              yet. Share your Account ID below so your household admin can assign
+              it to your member record, then tap{" "}
               <Text style={styles.bold}>Check Again</Text>.
             </Text>
+
+            {formError ? (
+              <View style={styles.errorBox} accessibilityRole="alert">
+                <Ionicons
+                  name="alert-circle"
+                  size={18}
+                  color={COLORS.danger}
+                  importantForAccessibility="no"
+                />
+                <Text style={styles.errorText}>{formError}</Text>
+              </View>
+            ) : null}
 
             <Pressable
               onPress={() => {
@@ -200,33 +301,34 @@ export function AuthScreen({ variant }: AuthScreenProps) {
               ]}
               accessibilityRole="button"
               accessibilityState={{ expanded: showAdminSteps }}
-              accessibilityLabel="Toggle admin linking steps"
+              accessibilityLabel="Toggle admin setup note"
             >
-              <Text style={styles.disclosureText}>Admin linking steps</Text>
+              <Text style={styles.disclosureText}>For household admins</Text>
               <Ionicons
                 name={showAdminSteps ? "chevron-up" : "chevron-down"}
                 size={16}
                 color={COLORS.inkSubtle}
+                importantForAccessibility="no"
               />
             </Pressable>
 
             {showAdminSteps ? (
               <Pressable
-                onPress={() => void handleCopyValue("sql", linkSql)}
+                onPress={() => void handleCopyValue("sql", linkSnippet)}
                 style={({ pressed }) => [
                   styles.copyBox,
                   pressed && styles.pressed,
                 ]}
                 accessibilityRole="button"
-                accessibilityLabel="Copy SQL command to link household member"
+                accessibilityLabel="Copy admin linking snippet"
               >
                 <Text style={styles.copyLabel}>
                   {copiedField === "sql"
-                    ? "Copied SQL snippet"
-                    : "Run once in Supabase SQL Editor (tap to copy)"}
+                    ? "Copied snippet"
+                    : "Save this ID to public.members.auth_user_id (tap to copy)"}
                 </Text>
                 <Text style={styles.mono} selectable>
-                  {linkSql}
+                  {linkSnippet}
                 </Text>
               </Pressable>
             ) : null}
@@ -236,11 +338,12 @@ export function AuthScreen({ variant }: AuthScreenProps) {
               disabled={refreshing}
               style={({ pressed }) => [
                 styles.primaryBtn,
-                pressed && styles.pressed,
-                refreshing && styles.btnDisabled,
+                pressed && !refreshing && styles.pressed,
+                refreshing && styles.primaryBtnBusy,
               ]}
               accessibilityRole="button"
               accessibilityLabel="Check if profile is linked"
+              accessibilityState={{ disabled: refreshing, busy: refreshing }}
             >
               <Text style={styles.primaryBtnText}>
                 {refreshing ? "Checking…" : "Check Again"}
@@ -269,16 +372,25 @@ export function AuthScreen({ variant }: AuthScreenProps) {
       <KeyboardAvoidingView
         style={styles.flex}
         behavior={Platform.OS === "ios" ? "padding" : undefined}
+        keyboardVerticalOffset={Platform.OS === "ios" ? 16 : 0}
       >
         <ScrollView
           contentContainerStyle={styles.scrollContent}
           keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="interactive"
         >
           <View style={styles.brandBlock}>
             <View style={styles.logoMark}>
-              <Ionicons name="wallet-outline" size={32} color={COLORS.white} />
+              <Ionicons
+                name="wallet-outline"
+                size={32}
+                color={COLORS.obsidianInk}
+                importantForAccessibility="no"
+              />
             </View>
-            <Text style={styles.brandTitle}>Budget App</Text>
+            <Text style={styles.brandTitle} accessibilityRole="header">
+              Budget App
+            </Text>
             <Text style={styles.brandSub}>
               Sign in to access your personal transactions and household summary.
             </Text>
@@ -291,8 +403,21 @@ export function AuthScreen({ variant }: AuthScreenProps) {
                   name="alert-circle"
                   size={18}
                   color={COLORS.danger}
+                  importantForAccessibility="no"
                 />
                 <Text style={styles.errorText}>{formError}</Text>
+              </View>
+            ) : null}
+
+            {resetNotice ? (
+              <View style={styles.infoBox} accessibilityRole="alert">
+                <Ionicons
+                  name="checkmark-circle"
+                  size={18}
+                  color={COLORS.info}
+                  importantForAccessibility="no"
+                />
+                <Text style={styles.infoText}>{resetNotice}</Text>
               </View>
             ) : null}
 
@@ -344,7 +469,8 @@ export function AuthScreen({ variant }: AuthScreenProps) {
                 />
                 <Pressable
                   onPress={() => setShowPassword((prev) => !prev)}
-                  hitSlop={10}
+                  hitSlop={12}
+                  style={styles.eyeBtn}
                   accessibilityRole="button"
                   accessibilityLabel={
                     showPassword ? "Hide password" : "Show password"
@@ -354,6 +480,7 @@ export function AuthScreen({ variant }: AuthScreenProps) {
                     name={showPassword ? "eye-off-outline" : "eye-outline"}
                     size={20}
                     color={COLORS.inkMuted}
+                    importantForAccessibility="no"
                   />
                 </Pressable>
               </View>
@@ -364,11 +491,12 @@ export function AuthScreen({ variant }: AuthScreenProps) {
               disabled={submitting}
               style={({ pressed }) => [
                 styles.primaryBtn,
-                pressed && styles.pressed,
-                submitting && styles.btnDisabled,
+                pressed && !submitting && styles.pressed,
+                submitting && styles.primaryBtnBusy,
               ]}
               accessibilityRole="button"
               accessibilityLabel="Sign in"
+              accessibilityState={{ disabled: submitting, busy: submitting }}
             >
               {submitting ? (
                 <View style={styles.btnInner}>
@@ -379,6 +507,27 @@ export function AuthScreen({ variant }: AuthScreenProps) {
                 <Text style={styles.primaryBtnText}>Sign In</Text>
               )}
             </Pressable>
+
+            {canResetPassword ? (
+              <Pressable
+                onPress={() => void handleForgotPassword()}
+                disabled={submitting || resetting}
+                style={({ pressed }) => [
+                  styles.forgotBtn,
+                  pressed && !submitting && !resetting && styles.pressed,
+                ]}
+                accessibilityRole="button"
+                accessibilityLabel="Forgot password"
+                accessibilityState={{
+                  disabled: submitting || resetting,
+                  busy: resetting,
+                }}
+              >
+                <Text style={styles.forgotText}>
+                  {resetting ? "Sending reset link…" : "Forgot password?"}
+                </Text>
+              </Pressable>
+            ) : null}
 
             <Text style={styles.footnote}>
               Private household app. Need an account? Ask your household admin
@@ -424,11 +573,13 @@ const styles = StyleSheet.create({
     width: 68,
     height: 68,
     borderRadius: 18,
-    backgroundColor: COLORS.primary,
+    backgroundColor: COLORS.obsidian,
+    borderWidth: 1,
+    borderColor: COLORS.obsidianRimTop,
     alignItems: "center",
     justifyContent: "center",
     marginBottom: SPACING.xs,
-    ...SHADOWS.elevated,
+    ...SHADOWS.obsidian,
   },
   brandTitle: {
     fontSize: 30,
@@ -491,6 +642,21 @@ const styles = StyleSheet.create({
     fontWeight: "600",
     lineHeight: 18,
   },
+  infoBox: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: SPACING.sm,
+    backgroundColor: COLORS.infoSoft,
+    padding: SPACING.md,
+    borderRadius: RADIUS.md,
+  },
+  infoText: {
+    flex: 1,
+    color: COLORS.info,
+    fontSize: 13,
+    fontWeight: "600",
+    lineHeight: 18,
+  },
   field: { gap: 6 },
   label: {
     fontSize: 13,
@@ -498,7 +664,7 @@ const styles = StyleSheet.create({
     color: COLORS.inkSecondary,
   },
   input: {
-    backgroundColor: COLORS.bg,
+    backgroundColor: COLORS.surfaceMuted,
     borderWidth: 1,
     borderColor: COLORS.border,
     borderRadius: RADIUS.md,
@@ -511,13 +677,20 @@ const styles = StyleSheet.create({
   passwordWrap: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: COLORS.bg,
+    backgroundColor: COLORS.surfaceMuted,
     borderWidth: 1,
     borderColor: COLORS.border,
     borderRadius: RADIUS.md,
-    paddingHorizontal: 14,
+    paddingLeft: 14,
+    paddingRight: 4,
     minHeight: 48,
-    gap: SPACING.sm,
+    gap: SPACING.xs,
+  },
+  eyeBtn: {
+    width: 44,
+    height: 44,
+    alignItems: "center",
+    justifyContent: "center",
   },
   passwordInput: {
     flex: 1,
@@ -533,7 +706,21 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     marginTop: SPACING.xs,
   },
-  btnDisabled: { opacity: 0.65 },
+  primaryBtnBusy: {
+    backgroundColor: COLORS.primaryBusy,
+    opacity: 1,
+  },
+  forgotBtn: {
+    minHeight: 44,
+    alignItems: "center",
+    justifyContent: "center",
+    marginTop: -SPACING.xs,
+  },
+  forgotText: {
+    color: COLORS.primaryText,
+    fontSize: 14,
+    fontWeight: "500",
+  },
   btnInner: {
     flexDirection: "row",
     alignItems: "center",

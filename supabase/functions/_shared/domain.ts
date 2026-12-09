@@ -29,7 +29,10 @@ export function parseCurrencyToCents(
       normalized = String(input);
     }
   } else if (typeof input === "string") {
-    let working = input.trim();
+    let working = input
+      .replace(/[\u00A0\u202F]/g, " ")
+      .replace(/\u2212/g, "-")
+      .trim();
     if (working.length === 0) throw new Error("Amount cannot be empty");
     if (working.startsWith("-")) {
       if (!allowNegative) throw new Error("Amount must be positive");
@@ -44,7 +47,13 @@ export function parseCurrencyToCents(
       working = working.slice(1).trim();
     }
     if (working.includes("-")) throw new Error("Invalid currency amount");
-    normalized = working.replace(/,/g, "").trim();
+    normalized = working
+      .replace(/,/g, "")
+      .replace(/(?<=\d) (?=\d{3}(?:[^\d]|$))/g, "")
+      .trim();
+    if (normalized.startsWith(".")) {
+      normalized = `0${normalized}`;
+    }
   } else {
     throw new Error("Unsupported amount type");
   }

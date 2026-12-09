@@ -178,10 +178,11 @@ test.describe("Bank statement import E2E", () => {
     await page.getByRole("button", { name: /expense \$25\.00/i }).click();
     await expect(page.getByText("+$25.00", { exact: true })).toBeVisible();
 
-    // Open Adjust parsing & flip globally.
+    // Open Adjust parsing & flip globally (confirm discard of prior manual row flip).
     await page
       .getByRole("button", { name: /adjust parsing and account label/i })
       .click();
+    page.once("dialog", (d) => void d.accept());
     await page.getByRole("switch", { name: /flip expenses and credits/i }).click();
     await expect(page.getByText("+$25.00", { exact: true })).toBeVisible();
 

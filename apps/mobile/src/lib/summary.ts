@@ -5,6 +5,24 @@ import {
   type Member,
   type RecurringItem,
 } from "@budget-app/shared";
+import {
+  ANDREW_ACCENT,
+  ANNIE_ACCENT,
+  EXTRA_MEMBER_ACCENTS,
+  FALLBACK_MEMBER_ACCENT,
+  TOGETHER_ACCENT,
+  type MemberAccentPalette,
+} from "../tokens";
+import { deriveAccessibleMemberPalette } from "./categories";
+
+export {
+  ANDREW_ACCENT,
+  ANNIE_ACCENT,
+  EXTRA_MEMBER_ACCENTS,
+  FALLBACK_MEMBER_ACCENT,
+  TOGETHER_ACCENT,
+  type MemberAccentPalette,
+};
 
 /** True when a logged/pending transaction represents additional income (not an expense refund). */
 export function isIncomeTransaction(
@@ -15,16 +33,6 @@ export function isIncomeTransaction(
 
 /** Scope key used across Home, Summary, and Yearly Savings views: `"all"`, `"together"`, or a member UUID. */
 export type BudgetScopeKey = "all" | "together" | string;
-
-export const TOGETHER_ACCENT: MemberAccentPalette = {
-  color: "#4338CA",
-  vivid: "#818CF8",
-  darkText: "#A5B4FC",
-  darkBg: "rgba(129, 140, 248, 0.18)",
-  darkBorder: "rgba(129, 140, 248, 0.40)",
-  muted: "#A5B4FC",
-  softBg: "#EEF2FF",
-};
 
 /**
  * Matches a transaction or recurring item against a view scope:
@@ -352,48 +360,25 @@ export function computeYearlyMonthlySavings(
   return rows;
 }
 
-export interface MemberAccentPalette {
-  /** Accessible saturated accent for light surfaces (`#FFFFFF` / `#F2F2F7`). */
-  color: string;
-  /** Vivid iOS tint for Obsidian dark cards and active chart bars. */
-  vivid: string;
-  /** High-contrast text color on `#111214` Obsidian cards. */
-  darkText: string;
-  /** Soft fill for subtle member pills on `#111214` Obsidian cards. */
-  darkBg: string;
-  /** Subtle border for member pills on `#111214` Obsidian cards. */
-  darkBorder: string;
-  /** Muted bar tint for unselected trend chart columns. */
-  muted: string;
-  /** Soft tint background on light surfaces. */
-  softBg: string;
+function pickDeterministicMemberAccent(seed: string): MemberAccentPalette {
+  const clean = seed.trim().toLowerCase();
+  if (clean.length === 0 || EXTRA_MEMBER_ACCENTS.length === 0) {
+    return FALLBACK_MEMBER_ACCENT;
+  }
+  let hash = 2166136261;
+  for (let i = 0; i < clean.length; i += 1) {
+    hash ^= clean.charCodeAt(i);
+    hash = Math.imul(hash, 16777619) >>> 0;
+  }
+  return EXTRA_MEMBER_ACCENTS[hash % EXTRA_MEMBER_ACCENTS.length] ?? FALLBACK_MEMBER_ACCENT;
 }
-
-export const ANNIE_ACCENT: MemberAccentPalette = {
-  color: "#0066D6",
-  vivid: "#0A84FF",
-  darkText: "#66B2FF",
-  darkBg: "rgba(10, 132, 255, 0.17)",
-  darkBorder: "rgba(10, 132, 255, 0.36)",
-  muted: "#8CC2FA",
-  softBg: "#EBF3FF",
-};
-
-export const ANDREW_ACCENT: MemberAccentPalette = {
-  color: "#1B7A34",
-  vivid: "#30D158",
-  darkText: "#7AE596",
-  darkBg: "rgba(48, 209, 88, 0.17)",
-  darkBorder: "rgba(48, 209, 88, 0.36)",
-  muted: "#8CE0A2",
-  softBg: "#EAF7ED",
-};
 
 /**
  * Resolves the canonical Summary color palette for a household member:
- * - Annie (`AQ`) → iOS Blue (`#0066D6` light / `#0A84FF` dark)
- * - Andrew (`AC`) → Emerald Green (`#1B7A34` light / `#30D158` dark)
- * - Any additional member → falls back cleanly to their stored `avatarColor`.
+ * - Annie (`AQ`) → iOS Blue (`ANNIE_ACCENT`)
+ * - Andrew (`AC`) → Emerald Green (`ANDREW_ACCENT`)
+ * - Any additional member with a valid `avatarColor` → hue-preserved WCAG-clamped palette
+ * - Any additional member without a valid `avatarColor` → deterministic distinct palette from `EXTRA_MEMBER_ACCENTS`
  */
 export function getMemberSummaryColors(
   member: Pick<Member, "displayName" | "memberCode" | "avatarColor">,
@@ -406,16 +391,9 @@ export function getMemberSummaryColors(
   if (code === "AC" || name === "andrew" || name.startsWith("andrew ")) {
     return ANDREW_ACCENT;
   }
-  const base = member.avatarColor?.trim() || "#64748B";
-  return {
-    color: base,
-    vivid: base,
-    darkText: "#D1D1D8",
-    darkBg: "rgba(255, 255, 255, 0.10)",
-    darkBorder: "rgba(255, 255, 255, 0.18)",
-    muted: "#C7C7D1",
-    softBg: "#EEEEF0",
-  };
+  const derived = deriveAccessibleMemberPalette(member.avatarColor);
+  if (derived) return derived;
+  return pickDeterministicMemberAccent(code || name);
 }
 
 export interface MemberSpendSlice {
@@ -433,7 +411,7 @@ export interface CategoryBreakdown {
   totalCents: number;
   leftToSpendCents: number;
   count: number;
-  /** Share of net spend (0 when total net spend <= 0 or category net <= 0). */
+  /** Share of positive net category spend (0..100; 0 when category net <= 0). */
   percent: number;
   /** Usage % of category budget (null when budgetCents === 0). */
   budgetPercent: number | null;
@@ -491,6 +469,8 @@ export function getAvailableMonths(
 
 const MONTH_KEY_PATTERN = /^(\d{4})-(0[1-9]|1[0-2])$/;
 const MAX_CONTINUOUS_MONTH_SPAN = 120; // 10-year safety cap against stray typo dates
+const MAX_FUTURE_MONTH_SPAN = 60; // 5-year forward safety cap keeping currentMonth reachable
+let monthLabelFormatter: Intl.DateTimeFormat | null = null;
 
 export interface ContinuousMonthRange {
   /** Continuous `YYYY-MM` list from `maxMonth` down to `minMonth` (inclusive, descending). */
@@ -517,33 +497,43 @@ function ordinalToMonthKey(ordinal: number): string {
 
 /**
  * Expands available data months into a continuous descending month/year range
- * starting from the earliest available data month up to `currentMonthKey`
- * (this month), inclusive. Any stray dates beyond `currentMonthKey` are excluded
- * from `maxMonth` unless `includeFutureMonths` is true.
+ * spanning from the earliest available data month up to the later of
+ * `currentMonthKey` and the newest data month (bounded safely against extreme
+ * outlier dates so `MonthStrip` stays fast and always keeps `currentMonthKey`).
  */
 export function buildContinuousMonthRange(
   dataMonths: ReadonlyArray<string>,
   currentMonthKey: string,
-  options: { maxSpanMonths?: number } = {},
+  options: { maxSpanMonths?: number; maxFutureMonths?: number } = {},
 ): ContinuousMonthRange {
   const maxSpan = Math.max(1, options.maxSpanMonths ?? MAX_CONTINUOUS_MONTH_SPAN);
-  const fallbackOrd =
-    monthKeyToOrdinal(currentMonthKey) ??
-    new Date().getUTCFullYear() * 12 + new Date().getUTCMonth();
-  const maxOrd = fallbackOrd;
+  const parsedCurrent = monthKeyToOrdinal(currentMonthKey);
+  const now = new Date();
+  const currentOrd =
+    parsedCurrent ?? now.getFullYear() * 12 + now.getMonth();
+  const maxFuture = Math.max(
+    0,
+    Math.min(options.maxFutureMonths ?? MAX_FUTURE_MONTH_SPAN, maxSpan - 1),
+  );
+  const upperCapOrd = currentOrd + maxFuture;
 
   const dataMonthSet = new Set<string>();
-  let minOrd = maxOrd;
+  let minOrd = currentOrd;
+  let latestTxOrd = currentOrd;
   for (const raw of dataMonths) {
     const key = raw.slice(0, 7);
     const ord = monthKeyToOrdinal(key);
     if (ord === null) continue;
     dataMonthSet.add(key);
-    if (ord <= maxOrd && ord < minOrd) {
+    if (ord < minOrd) {
       minOrd = ord;
+    }
+    if (ord > latestTxOrd) {
+      latestTxOrd = ord;
     }
   }
 
+  const maxOrd = Math.min(Math.max(currentOrd, latestTxOrd), upperCapOrd);
   const clampedMinOrd = Math.max(minOrd, maxOrd - (maxSpan - 1));
   const monthsDesc: string[] = [];
   const yearSet = new Set<number>();
@@ -568,11 +558,14 @@ export function formatMonthLabel(monthKey: string): string {
   const month = Number(monthStr);
   if (!year || !month) return monthKey;
   const dt = new Date(Date.UTC(year, month - 1, 1));
-  return new Intl.DateTimeFormat("en-AU", {
-    month: "long",
-    year: "numeric",
-    timeZone: "UTC",
-  }).format(dt);
+  if (!monthLabelFormatter) {
+    monthLabelFormatter = new Intl.DateTimeFormat("en-AU", {
+      month: "long",
+      year: "numeric",
+      timeZone: "UTC",
+    });
+  }
+  return monthLabelFormatter.format(dt);
 }
 
 const SHORT_MONTH_LABELS = [
@@ -827,14 +820,22 @@ export function computeMonthlySummary(
     }
   }
 
+  // Divide spend share by the sum of positive category totals so offsetting refunds never push shares > 100%.
+  let positiveTotalCents = 0;
+  for (const agg of catMap.values()) {
+    if (agg.totalCents > 0) {
+      positiveTotalCents += agg.totalCents;
+    }
+  }
+
   const byCategory: CategoryBreakdown[] = orderedCategories
     .map((category) => {
       const agg = catMap.get(category) ?? { totalCents: 0, count: 0 };
       const budgetCents = catBudgetMap.get(category) ?? 0;
       const leftToSpendCents = budgetCents - agg.totalCents;
       const percent =
-        totalCents > 0 && agg.totalCents > 0
-          ? Math.round((agg.totalCents / totalCents) * 100)
+        positiveTotalCents > 0 && agg.totalCents > 0
+          ? Math.round((agg.totalCents / positiveTotalCents) * 100)
           : 0;
       const budgetPercent =
         budgetCents > 0
@@ -870,7 +871,7 @@ export function computeMonthlySummary(
       };
     })
     .sort((a, b) => {
-      // Preserve explicit workbook category order when provided; otherwise sort by spend desc.
+      // Preserve explicit household category order when provided; otherwise sort by spend desc.
       if (options.categories && options.categories.length > 0) {
         const idxA = options.categories.indexOf(a.category);
         const idxB = options.categories.indexOf(b.category);
@@ -885,6 +886,13 @@ export function computeMonthlySummary(
   const memberIds = Array.from(
     new Set([...scopedMembers.map((m) => m.id), ...memMap.keys()]),
   ).filter((id) => memMap.has(id) || (isMultiMemberScope && scopedMembers.some((m) => m.id === id)));
+
+  let positiveMemberTotalCents = 0;
+  for (const agg of memMap.values()) {
+    if (agg.totalCents > 0) {
+      positiveMemberTotalCents += agg.totalCents;
+    }
+  }
 
   const byMember: MemberBreakdown[] = memberIds
     .map((memberId) => {
@@ -903,14 +911,14 @@ export function computeMonthlySummary(
         memberCode: m?.memberCode ?? "",
         avatarColor: m
           ? getMemberSummaryColors(m).color
-          : "#64748B",
+          : FALLBACK_MEMBER_ACCENT.color,
         budgetCents,
         totalCents: agg.totalCents,
         leftToSpendCents: budgetCents - agg.totalCents,
         count: agg.count,
         percent:
-          totalCents > 0 && agg.totalCents > 0
-            ? Math.round((agg.totalCents / totalCents) * 100)
+          positiveMemberTotalCents > 0 && agg.totalCents > 0
+            ? Math.round((agg.totalCents / positiveMemberTotalCents) * 100)
             : 0,
       };
     })
@@ -1011,7 +1019,7 @@ export function computeCategoryDetailBreakdown(
       ? members
       : members.filter((m) => m.id === scopeKey);
 
-  let monthNetSpendCents = 0;
+  const monthCatTotals = new Map<string, number>();
   let prevCatTotalCents = 0;
   let totalCents = 0;
   let grossSpendCents = 0;
@@ -1045,7 +1053,7 @@ export function computeCategoryDetailBreakdown(
     }
 
     if (!tx.txDate.startsWith(monthKey)) continue;
-    monthNetSpendCents += tx.amountCents;
+    monthCatTotals.set(txCat, (monthCatTotals.get(txCat) ?? 0) + tx.amountCents);
 
     if (txCat !== normalizedCat) continue;
 
@@ -1122,7 +1130,7 @@ export function computeCategoryDetailBreakdown(
         memberId,
         displayName: m?.displayName ?? "Member",
         memberCode: m?.memberCode ?? "",
-        avatarColor: m ? getMemberSummaryColors(m).color : "#64748B",
+        avatarColor: m ? getMemberSummaryColors(m).color : FALLBACK_MEMBER_ACCENT.color,
         totalCents: agg.totalCents,
         grossSpendCents: agg.grossSpendCents,
         refundTotalCents: agg.refundTotalCents,
@@ -1152,9 +1160,13 @@ export function computeCategoryDetailBreakdown(
   const leftToSpendCents = budgetCents - totalCents;
   const budgetPercent =
     budgetCents > 0 ? Math.max(0, Math.round((totalCents / budgetCents) * 100)) : null;
+  let monthPositiveSpendCents = 0;
+  for (const catNet of monthCatTotals.values()) {
+    if (catNet > 0) monthPositiveSpendCents += catNet;
+  }
   const shareOfMonthPercent =
-    monthNetSpendCents > 0 && totalCents > 0
-      ? Math.round((totalCents / monthNetSpendCents) * 100)
+    monthPositiveSpendCents > 0 && totalCents > 0
+      ? Math.round((totalCents / monthPositiveSpendCents) * 100)
       : 0;
 
   return {
