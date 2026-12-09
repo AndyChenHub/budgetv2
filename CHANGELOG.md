@@ -3,6 +3,16 @@
 All notable changes to **Budget App** are documented in this file.
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.5.0] - 2026-12-09
+
+Native iOS Log Apple Pay Tap AppIntent with Keychain token storage (zero URL/token/JSON in Shortcuts), simplified 1-action webhook + AI prompt fallback, and fix for fake 11:00 UTC-midnight timestamp on edited dates
+
+### Features
+- feat(mobile): add native iOS Log Apple Pay Tap AppIntent and Keychain bridge (bf3cedc)
+
+### Fixes
+- fix(mobile): omit fake 11:00 UTC-midnight times and simplify Apple Wallet shortcut setup (e004007)
+
 ## [1.4.1] - 2026-12-08
 
 Include BudgetGithubOta native Swift & Podspec sources in release archive
