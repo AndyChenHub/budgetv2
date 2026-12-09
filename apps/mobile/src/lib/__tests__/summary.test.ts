@@ -1,10 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { BudgetTransaction, Member } from "@budget-app/shared";
 import {
+  ANDREW_ACCENT,
+  ANNIE_ACCENT,
   computeCategoryDetailBreakdown,
   computeMonthlySummary,
+  computeMonthlyTrend,
   formatMonthLabel,
   getAvailableMonths,
+  getMemberSummaryColors,
 } from "../summary";
 import { getCurrentMonthKey } from "../id";
 
@@ -203,5 +207,55 @@ describe("summary helpers", () => {
     expect(andrewScoped.budgetCents).toBe(40000);
     expect(andrewScoped.ownTransactions).toEqual([]);
     expect(andrewScoped.otherMembersTxCount).toBe(1);
+  });
+
+  it("maps Annie to blue, Andrew to green, and exposes per-member slices on categories and trend", () => {
+    expect(getMemberSummaryColors(MEMBERS[0]!).color).toBe(ANNIE_ACCENT.color);
+    expect(getMemberSummaryColors(MEMBERS[1]!).color).toBe(ANDREW_ACCENT.color);
+    expect(
+      getMemberSummaryColors({
+        displayName: "Guest",
+        sheetCode: "GS",
+        avatarColor: "#8B5CF6",
+      }).color,
+    ).toBe("#8B5CF6");
+
+    const txs = [
+      tx({ id: "1", memberId: "m1", txDate: "2026-12-03", categoryType: "GROCERIES", amountCents: 6000 }),
+      tx({ id: "2", memberId: "m2", txDate: "2026-12-04", categoryType: "GROCERIES", amountCents: 4000 }),
+    ];
+    const summary = computeMonthlySummary(txs, MEMBERS, "2026-12", {
+      categories: ["GROCERIES"],
+    });
+    expect(summary.byMember.find((m) => m.memberId === "m1")?.avatarColor).toBe(
+      ANNIE_ACCENT.color,
+    );
+    expect(summary.byMember.find((m) => m.memberId === "m2")?.avatarColor).toBe(
+      ANDREW_ACCENT.color,
+    );
+    expect(summary.byCategory[0]?.byMember).toEqual([
+      {
+        memberId: "m1",
+        displayName: "Annie",
+        sheetCode: "AQ",
+        avatarColor: ANNIE_ACCENT.color,
+        totalCents: 6000,
+        count: 1,
+      },
+      {
+        memberId: "m2",
+        displayName: "Andrew",
+        sheetCode: "AC",
+        avatarColor: ANDREW_ACCENT.color,
+        totalCents: 4000,
+        count: 1,
+      },
+    ]);
+
+    const trend = computeMonthlyTrend(txs, MEMBERS, ["2026-12"]);
+    expect(trend[0]?.byMember.map((s) => [s.displayName, s.avatarColor, s.totalCents])).toEqual([
+      ["Annie", ANNIE_ACCENT.color, 6000],
+      ["Andrew", ANDREW_ACCENT.color, 4000],
+    ]);
   });
 });

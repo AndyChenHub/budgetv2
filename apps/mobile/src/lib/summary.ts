@@ -1,5 +1,80 @@
 import type { BudgetTransaction, Member } from "@budget-app/shared";
 
+export interface MemberAccentPalette {
+  /** Accessible saturated accent for light surfaces (`#FFFFFF` / `#F2F2F7`). */
+  color: string;
+  /** Vivid iOS tint for Obsidian dark cards and active chart bars. */
+  vivid: string;
+  /** High-contrast text color on `#111214` Obsidian cards. */
+  darkText: string;
+  /** Soft fill for subtle member pills on `#111214` Obsidian cards. */
+  darkBg: string;
+  /** Subtle border for member pills on `#111214` Obsidian cards. */
+  darkBorder: string;
+  /** Muted bar tint for unselected trend chart columns. */
+  muted: string;
+  /** Soft tint background on light surfaces. */
+  softBg: string;
+}
+
+export const ANNIE_ACCENT: MemberAccentPalette = {
+  color: "#0066D6",
+  vivid: "#0A84FF",
+  darkText: "#66B2FF",
+  darkBg: "rgba(10, 132, 255, 0.17)",
+  darkBorder: "rgba(10, 132, 255, 0.36)",
+  muted: "#8CC2FA",
+  softBg: "#EBF3FF",
+};
+
+export const ANDREW_ACCENT: MemberAccentPalette = {
+  color: "#1B7A34",
+  vivid: "#30D158",
+  darkText: "#7AE596",
+  darkBg: "rgba(48, 209, 88, 0.17)",
+  darkBorder: "rgba(48, 209, 88, 0.36)",
+  muted: "#8CE0A2",
+  softBg: "#EAF7ED",
+};
+
+/**
+ * Resolves the canonical Summary color palette for a household member:
+ * - Annie (`AQ`) → iOS Blue (`#0066D6` light / `#0A84FF` dark)
+ * - Andrew (`AC`) → Emerald Green (`#1B7A34` light / `#30D158` dark)
+ * - Any additional member → falls back cleanly to their stored `avatarColor`.
+ */
+export function getMemberSummaryColors(
+  member: Pick<Member, "displayName" | "sheetCode" | "avatarColor">,
+): MemberAccentPalette {
+  const code = (member.sheetCode ?? "").trim().toUpperCase();
+  const name = (member.displayName ?? "").trim().toLowerCase();
+  if (code === "AQ" || name === "annie" || name.startsWith("annie ")) {
+    return ANNIE_ACCENT;
+  }
+  if (code === "AC" || name === "andrew" || name.startsWith("andrew ")) {
+    return ANDREW_ACCENT;
+  }
+  const base = member.avatarColor?.trim() || "#64748B";
+  return {
+    color: base,
+    vivid: base,
+    darkText: "#D1D1D8",
+    darkBg: "rgba(255, 255, 255, 0.10)",
+    darkBorder: "rgba(255, 255, 255, 0.18)",
+    muted: "#C7C7D1",
+    softBg: "#EEEEF0",
+  };
+}
+
+export interface MemberSpendSlice {
+  memberId: string;
+  displayName: string;
+  sheetCode: string;
+  avatarColor: string;
+  totalCents: number;
+  count: number;
+}
+
 export interface CategoryBreakdown {
   category: string;
   budgetCents: number;
@@ -11,6 +86,8 @@ export interface CategoryBreakdown {
   /** Usage % of category budget (null when budgetCents === 0). */
   budgetPercent: number | null;
   isOverBudget: boolean;
+  /** Per-member net integer-cent breakdown in stable member order (for stacked `Everyone` bars). */
+  byMember: MemberSpendSlice[];
 }
 
 export interface MemberBreakdown {
@@ -196,6 +273,8 @@ export interface MonthlyTrendPoint {
   budgetCents: number;
   count: number;
   isOverBudget: boolean;
+  /** Per-member net integer-cent slices in stable member order (used for stacked `Everyone` columns). */
+  byMember: MemberSpendSlice[];
 }
 
 /** Computes chronological (oldest -> newest) monthly spend totals for historical trend bars. */
@@ -227,6 +306,10 @@ export function computeMonthlyTrend(
   const multiYear = years.size > 1;
 
   const totals = new Map<string, { totalCents: number; count: number }>();
+  const memberMonthTotals = new Map<
+    string,
+    Map<string, { totalCents: number; count: number }>
+  >();
   for (const tx of transactions) {
     if (tx.status !== "logged" || tx.txDate.length < 7) continue;
     if (scopedMemberId !== null && tx.memberId !== scopedMemberId) continue;
@@ -236,10 +319,35 @@ export function computeMonthlyTrend(
       totalCents: prev.totalCents + tx.amountCents,
       count: prev.count + 1,
     });
+
+    let perMem = memberMonthTotals.get(mk);
+    if (!perMem) {
+      perMem = new Map();
+      memberMonthTotals.set(mk, perMem);
+    }
+    const prevM = perMem.get(tx.memberId) ?? { totalCents: 0, count: 0 };
+    perMem.set(tx.memberId, {
+      totalCents: prevM.totalCents + tx.amountCents,
+      count: prevM.count + 1,
+    });
   }
 
   return orderedAsc.map((monthKey) => {
     const agg = totals.get(monthKey) ?? { totalCents: 0, count: 0 };
+    const perMem = memberMonthTotals.get(monthKey);
+    const byMember: MemberSpendSlice[] = scopedMembers
+      .map((m) => {
+        const mAgg = perMem?.get(m.id);
+        return {
+          memberId: m.id,
+          displayName: m.displayName,
+          sheetCode: m.sheetCode ?? "",
+          avatarColor: getMemberSummaryColors(m).color,
+          totalCents: mAgg?.totalCents ?? 0,
+          count: mAgg?.count ?? 0,
+        };
+      })
+      .filter((s) => s.count > 0);
     return {
       monthKey,
       shortLabel: formatMonthShortLabel(monthKey, { includeYear: multiYear }),
@@ -247,6 +355,7 @@ export function computeMonthlyTrend(
       budgetCents: monthlyBudgetCents,
       count: agg.count,
       isOverBudget: monthlyBudgetCents > 0 && agg.totalCents > monthlyBudgetCents,
+      byMember,
     };
   });
 }
@@ -296,6 +405,10 @@ export function computeMonthlySummary(
   let totalCents = 0;
   let refundTotalCents = 0;
   const catMap = new Map<string, { totalCents: number; count: number }>();
+  const catMemMap = new Map<
+    string,
+    Map<string, { totalCents: number; count: number }>
+  >();
   const memMap = new Map<string, { totalCents: number; count: number }>();
 
   for (const tx of logged) {
@@ -309,6 +422,17 @@ export function computeMonthlySummary(
     catMap.set(catKey, {
       totalCents: prevCat.totalCents + tx.amountCents,
       count: prevCat.count + 1,
+    });
+
+    let perMem = catMemMap.get(catKey);
+    if (!perMem) {
+      perMem = new Map();
+      catMemMap.set(catKey, perMem);
+    }
+    const prevCatMem = perMem.get(tx.memberId) ?? { totalCents: 0, count: 0 };
+    perMem.set(tx.memberId, {
+      totalCents: prevCatMem.totalCents + tx.amountCents,
+      count: prevCatMem.count + 1,
     });
 
     const prevMem = memMap.get(tx.memberId) ?? { totalCents: 0, count: 0 };
@@ -361,6 +485,21 @@ export function computeMonthlySummary(
           : null;
       const isOverBudget = budgetCents > 0 && agg.totalCents > budgetCents;
 
+      const perMem = catMemMap.get(category);
+      const catByMember: MemberSpendSlice[] = scopedMembers
+        .map((m) => {
+          const mAgg = perMem?.get(m.id);
+          return {
+            memberId: m.id,
+            displayName: m.displayName,
+            sheetCode: m.sheetCode ?? "",
+            avatarColor: getMemberSummaryColors(m).color,
+            totalCents: mAgg?.totalCents ?? 0,
+            count: mAgg?.count ?? 0,
+          };
+        })
+        .filter((s) => s.count > 0);
+
       return {
         category,
         budgetCents,
@@ -370,6 +509,7 @@ export function computeMonthlySummary(
         percent,
         budgetPercent,
         isOverBudget,
+        byMember: catByMember,
       };
     })
     .sort((a, b) => {
@@ -401,7 +541,9 @@ export function computeMonthlySummary(
         memberId,
         displayName: m?.displayName ?? "Member",
         sheetCode: m?.sheetCode ?? "",
-        avatarColor: m?.avatarColor ?? "#64748B",
+        avatarColor: m
+          ? getMemberSummaryColors(m).color
+          : "#64748B",
         budgetCents,
         totalCents: agg.totalCents,
         leftToSpendCents: budgetCents - agg.totalCents,
@@ -609,7 +751,7 @@ export function computeCategoryDetailBreakdown(
         memberId,
         displayName: m?.displayName ?? "Member",
         sheetCode: m?.sheetCode ?? "",
-        avatarColor: m?.avatarColor ?? "#64748B",
+        avatarColor: m ? getMemberSummaryColors(m).color : "#64748B",
         totalCents: agg.totalCents,
         grossSpendCents: agg.grossSpendCents,
         refundTotalCents: agg.refundTotalCents,

@@ -46,6 +46,7 @@ import {
   formatMonthLabel,
   formatMonthShortLabel,
   getAvailableMonths,
+  getMemberSummaryColors,
 } from "../../lib/summary";
 import {
   countAllUnsorted,
@@ -227,16 +228,48 @@ export default function SummaryScreen() {
     };
   }, [transactions, effectiveMonth, scopedMember]);
 
+  const scopedMemberPalette = useMemo(
+    () => (scopedMember ? getMemberSummaryColors(scopedMember) : null),
+    [scopedMember],
+  );
+
   const memberSegmentOptions = useMemo<ReadonlyArray<SegmentedOption>>(
     () => [
       { key: "all", label: "Everyone" },
       ...members.map((m) => ({
         key: m.id,
         label: m.displayName,
-        dotColor: m.avatarColor,
+        dotColor: getMemberSummaryColors(m).vivid,
       })),
     ],
     [members],
+  );
+
+  const trendLegendMembers = useMemo(
+    () =>
+      members.map((m) => ({
+        memberId: m.id,
+        displayName: m.displayName,
+        color: getMemberSummaryColors(m).vivid,
+      })),
+    [members],
+  );
+
+  /** Member summary rows in stable household order (so Annie stays left/blue, Andrew stays right/green). */
+  const orderedMemberTotals = useMemo(() => {
+    const byId = new Map(summary.byMember.map((r) => [r.memberId, r]));
+    return members
+      .map((m) => byId.get(m.id))
+      .filter((r): r is NonNullable<typeof r> => Boolean(r));
+  }, [members, summary.byMember]);
+
+  const positiveMemberTotals = useMemo(
+    () => orderedMemberTotals.filter((r) => r.totalCents > 0),
+    [orderedMemberTotals],
+  );
+  const positiveMemberSum = useMemo(
+    () => positiveMemberTotals.reduce((s, r) => s + r.totalCents, 0),
+    [positiveMemberTotals],
   );
 
   const categoryDetail = useMemo(
@@ -564,14 +597,31 @@ export default function SummaryScreen() {
             },
           ]}
         >
-          <View style={styles.obsidianHeroCard}>
+          <View
+            style={[
+              styles.obsidianHeroCard,
+              scopedMemberPalette && {
+                borderTopColor: scopedMemberPalette.vivid,
+              },
+            ]}
+          >
             <View style={styles.obsidianHeroBody}>
               <View style={styles.heroTopRow}>
-                <Text style={styles.obsidianHeroLabel}>
-                  {scopedMember
-                    ? `${scopedMember.displayName}'s Spend`
-                    : "Household Spend"}
-                </Text>
+                <View style={styles.heroLabelRow}>
+                  {scopedMemberPalette ? (
+                    <View
+                      style={[
+                        styles.heroMemberDot,
+                        { backgroundColor: scopedMemberPalette.vivid },
+                      ]}
+                    />
+                  ) : null}
+                  <Text style={styles.obsidianHeroLabel}>
+                    {scopedMember
+                      ? `${scopedMember.displayName}'s Spend`
+                      : "Household Spend"}
+                  </Text>
+                </View>
                 {momDelta && prevMonthKey ? (
                   <View
                     style={[
@@ -653,24 +703,26 @@ export default function SummaryScreen() {
                   borderRadius={5}
                   trackColor={COLORS.obsidianTrack}
                   fillColor={
-                    overallOver ? COLORS.obsidianDanger : COLORS.obsidianTint
+                    scopedMemberPalette
+                      ? scopedMemberPalette.vivid
+                      : overallOver
+                        ? COLORS.obsidianDanger
+                        : COLORS.obsidianTint
                   }
                   style={styles.obsidianBarWrap}
                 >
-                  {positiveSpendSum > 0 ? (
+                  {memberScope === "all" && positiveMemberTotals.length > 0 ? (
                     <View style={styles.obsidianSegRow}>
-                      {positiveSpendCategories.map((row) => {
-                        const vis = getCategoryVisual(row.category);
+                      {positiveMemberTotals.map((mRow) => {
+                        const pal = getMemberSummaryColors(mRow);
                         return (
                           <View
-                            key={row.category}
+                            key={mRow.memberId}
                             style={[
                               styles.obsidianSeg,
                               {
-                                flexGrow: Math.max(row.totalCents, 1),
-                                backgroundColor: overallOver
-                                  ? COLORS.obsidianDanger
-                                  : vis.darkColor,
+                                flexGrow: Math.max(mRow.totalCents, 1),
+                                backgroundColor: pal.vivid,
                               },
                             ]}
                           />
@@ -679,6 +731,72 @@ export default function SummaryScreen() {
                     </View>
                   ) : null}
                 </AnimatedBar>
+              ) : null}
+
+              {memberScope === "all" && orderedMemberTotals.length > 0 ? (
+                <View style={styles.heroMemberStrip}>
+                  {orderedMemberTotals.map((mRow) => {
+                    const pal = getMemberSummaryColors(mRow);
+                    const sharePct =
+                      positiveMemberSum > 0 && mRow.totalCents > 0
+                        ? Math.round(
+                            (mRow.totalCents / positiveMemberSum) * 100,
+                          )
+                        : 0;
+                    const isCredit = mRow.totalCents < 0;
+                    return (
+                      <SpringPressable
+                        key={mRow.memberId}
+                        onPress={() => setMemberScope(mRow.memberId)}
+                        scaleTo={0.97}
+                        haptic="selection"
+                        style={styles.heroMemberPillSlot}
+                        contentStyle={[
+                          styles.heroMemberPill,
+                          {
+                            backgroundColor: pal.darkBg,
+                            borderColor: pal.darkBorder,
+                          },
+                        ]}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Focus ${mRow.displayName}: ${formatCents(mRow.totalCents, household.currencyCode)} (${sharePct}%)`}
+                      >
+                        <View style={styles.heroMemberPillTop}>
+                          <View
+                            style={[
+                              styles.heroMemberDot,
+                              { backgroundColor: pal.vivid },
+                            ]}
+                          />
+                          <Text
+                            style={styles.heroMemberName}
+                            numberOfLines={1}
+                          >
+                            {mRow.displayName}
+                          </Text>
+                          {sharePct > 0 ? (
+                            <Text style={styles.heroMemberPct}>
+                              {sharePct}%
+                            </Text>
+                          ) : null}
+                        </View>
+                        <Text
+                          style={[
+                            styles.heroMemberAmt,
+                            { color: pal.darkText },
+                          ]}
+                          numberOfLines={1}
+                        >
+                          {isCredit ? "+" : ""}
+                          {formatCents(
+                            Math.abs(mRow.totalCents),
+                            household.currencyCode,
+                          )}
+                        </Text>
+                      </SpringPressable>
+                    );
+                  })}
+                </View>
               ) : null}
             </View>
 
@@ -847,6 +965,10 @@ export default function SummaryScreen() {
             points={trendPoints}
             selectedMonth={effectiveMonth}
             onSelectMonth={setSelectedMonth}
+            stackedByMember={memberScope === "all"}
+            accentColor={scopedMemberPalette?.vivid}
+            mutedAccentColor={scopedMemberPalette?.muted}
+            legendMembers={memberScope === "all" ? trendLegendMembers : undefined}
           />
         ) : (
           <Pressable
@@ -941,9 +1063,19 @@ export default function SummaryScreen() {
               const showBar = barWidth > 0;
               const barColor = row.isOverBudget
                 ? COLORS.danger
-                : row.budgetPercent !== null && row.budgetPercent >= 85
-                  ? COLORS.warning
-                  : vis.color;
+                : scopedMemberPalette
+                  ? scopedMemberPalette.color
+                  : row.budgetPercent !== null && row.budgetPercent >= 85
+                    ? COLORS.warning
+                    : vis.color;
+              const positiveCatMembers =
+                memberScope === "all"
+                  ? row.byMember.filter((s) => s.totalCents > 0)
+                  : [];
+              const nonZeroCatMembers =
+                memberScope === "all"
+                  ? row.byMember.filter((s) => s.totalCents !== 0)
+                  : [];
               const isLast = idx === summary.byCategory.length - 1;
 
               return (
@@ -989,7 +1121,62 @@ export default function SummaryScreen() {
                       borderRadius={3.5}
                       trackColor={COLORS.surfaceSubtle}
                       fillColor={barColor}
-                    />
+                    >
+                      {positiveCatMembers.length > 0 ? (
+                        <View style={styles.catMemberSegRow}>
+                          {positiveCatMembers.map((slice) => {
+                            const pal = getMemberSummaryColors(slice);
+                            return (
+                              <View
+                                key={slice.memberId}
+                                style={[
+                                  styles.catMemberSeg,
+                                  {
+                                    flexGrow: Math.max(slice.totalCents, 1),
+                                    backgroundColor: pal.color,
+                                  },
+                                ]}
+                              />
+                            );
+                          })}
+                        </View>
+                      ) : null}
+                    </AnimatedBar>
+                    {nonZeroCatMembers.length > 0 ? (
+                      <View style={styles.catMemberSplitRow}>
+                        {nonZeroCatMembers.map((slice) => {
+                          const pal = getMemberSummaryColors(slice);
+                          const isCred = slice.totalCents < 0;
+                          return (
+                            <View
+                              key={slice.memberId}
+                              style={styles.catMemberSplitItem}
+                            >
+                              <View
+                                style={[
+                                  styles.catMemberSplitDot,
+                                  { backgroundColor: pal.color },
+                                ]}
+                              />
+                              <Text
+                                style={[
+                                  styles.catMemberSplitText,
+                                  { color: pal.color },
+                                ]}
+                                numberOfLines={1}
+                              >
+                                {slice.displayName}{" "}
+                                {isCred ? "+" : ""}
+                                {formatCents(
+                                  Math.abs(slice.totalCents),
+                                  household.currencyCode,
+                                )}
+                              </Text>
+                            </View>
+                          );
+                        })}
+                      </View>
+                    ) : null}
                     <View style={styles.catFoot}>
                       <Text style={styles.catFootMuted}>
                         {row.budgetCents > 0
@@ -1035,10 +1222,65 @@ export default function SummaryScreen() {
               <Text style={styles.sectionTitle}>Household Split</Text>
               <Text style={styles.sectionHint}>Tap member to focus</Text>
             </View>
-            {summary.byMember.length === 0 ? (
+            {orderedMemberTotals.length === 0 ? (
               <Text style={styles.emptyText}>No member activity yet.</Text>
             ) : (
-              summary.byMember.map((row) => {
+              <>
+                {positiveMemberTotals.length > 0 ? (
+                  <View style={styles.combinedSplitWrap}>
+                    <View style={styles.combinedSplitBar}>
+                      {positiveMemberTotals.map((mRow) => {
+                        const pal = getMemberSummaryColors(mRow);
+                        return (
+                          <View
+                            key={mRow.memberId}
+                            style={[
+                              styles.combinedSplitSeg,
+                              {
+                                flexGrow: Math.max(mRow.totalCents, 1),
+                                backgroundColor: pal.color,
+                              },
+                            ]}
+                          />
+                        );
+                      })}
+                    </View>
+                    <View style={styles.combinedSplitLegend}>
+                      {positiveMemberTotals.map((mRow) => {
+                        const pal = getMemberSummaryColors(mRow);
+                        const sharePct =
+                          positiveMemberSum > 0
+                            ? Math.round(
+                                (mRow.totalCents / positiveMemberSum) * 100,
+                              )
+                            : 0;
+                        return (
+                          <View
+                            key={mRow.memberId}
+                            style={styles.catMemberSplitItem}
+                          >
+                            <View
+                              style={[
+                                styles.catMemberSplitDot,
+                                { backgroundColor: pal.color },
+                              ]}
+                            />
+                            <Text
+                              style={[
+                                styles.combinedSplitLegendText,
+                                { color: pal.color },
+                              ]}
+                            >
+                              {mRow.displayName} · {sharePct}%
+                            </Text>
+                          </View>
+                        );
+                      })}
+                    </View>
+                  </View>
+                ) : null}
+                {orderedMemberTotals.map((row) => {
+                const pal = getMemberSummaryColors(row);
                 const over =
                   row.budgetCents > 0 && row.totalCents > row.budgetCents;
                 const fillPct =
@@ -1062,7 +1304,7 @@ export default function SummaryScreen() {
                     <View
                       style={[
                         styles.memberAvatar,
-                        { backgroundColor: row.avatarColor },
+                        { backgroundColor: pal.color },
                       ]}
                     >
                       <Text style={styles.memberAvatarText}>
@@ -1078,7 +1320,7 @@ export default function SummaryScreen() {
                             {row.count}
                           </Text>
                         </Text>
-                        <Text style={styles.barAmount}>
+                        <Text style={[styles.barAmount, { color: pal.color }]}>
                           {formatCents(row.totalCents, household.currencyCode)}
                           {row.budgetCents > 0 ? (
                             <Text style={styles.barBudgetCap}>
@@ -1107,7 +1349,7 @@ export default function SummaryScreen() {
                         height={7}
                         borderRadius={3.5}
                         trackColor={COLORS.surfaceSubtle}
-                        fillColor={over ? COLORS.danger : row.avatarColor}
+                        fillColor={over ? COLORS.danger : pal.color}
                       />
                     </View>
                     <Ionicons
@@ -1117,7 +1359,8 @@ export default function SummaryScreen() {
                     />
                   </Pressable>
                 );
-              })
+              })}
+              </>
             )}
           </View>
         ) : null}
@@ -1381,7 +1624,16 @@ export default function SummaryScreen() {
                 );
               })()}
 
-              {memberScope === "all" && categoryDetail.byMember.length > 0 ? (
+              {memberScope === "all" && categoryDetail.byMember.length > 0 ? (() => {
+                const detailPositiveMembers = members
+                  .map((m) =>
+                    categoryDetail.byMember.find((r) => r.memberId === m.id),
+                  )
+                  .filter(
+                    (r): r is NonNullable<typeof r> =>
+                      Boolean(r) && r!.totalCents > 0,
+                  );
+                return (
                 <View style={styles.section}>
                   <View style={styles.sectionHeader}>
                     <Text style={styles.sectionTitle}>Member Split</Text>
@@ -1389,7 +1641,27 @@ export default function SummaryScreen() {
                       {formatCategoryLabel(categoryDetail.category)}
                     </Text>
                   </View>
+                  {detailPositiveMembers.length > 0 ? (
+                    <View style={styles.combinedSplitBarSm}>
+                      {detailPositiveMembers.map((mRow) => {
+                        const pal = getMemberSummaryColors(mRow);
+                        return (
+                          <View
+                            key={mRow.memberId}
+                            style={[
+                              styles.combinedSplitSeg,
+                              {
+                                flexGrow: Math.max(mRow.totalCents, 1),
+                                backgroundColor: pal.color,
+                              },
+                            ]}
+                          />
+                        );
+                      })}
+                    </View>
+                  ) : null}
                   {categoryDetail.byMember.map((mRow, idx) => {
+                    const pal = getMemberSummaryColors(mRow);
                     const fillPct =
                       mRow.budgetPercent !== null
                         ? Math.min(mRow.budgetPercent, 100)
@@ -1406,7 +1678,7 @@ export default function SummaryScreen() {
                         <View
                           style={[
                             styles.memberAvatar,
-                            { backgroundColor: mRow.avatarColor },
+                            { backgroundColor: pal.color },
                           ]}
                         >
                           <Text style={styles.memberAvatarText}>
@@ -1421,7 +1693,9 @@ export default function SummaryScreen() {
                                 · {mRow.count}
                               </Text>
                             </Text>
-                            <Text style={styles.barAmount}>
+                            <Text
+                              style={[styles.barAmount, { color: pal.color }]}
+                            >
                               {formatCents(
                                 mRow.totalCents,
                                 household.currencyCode,
@@ -1451,9 +1725,7 @@ export default function SummaryScreen() {
                             borderRadius={3.5}
                             trackColor={COLORS.surfaceSubtle}
                             fillColor={
-                              mRow.isOverBudget
-                                ? COLORS.danger
-                                : mRow.avatarColor
+                              mRow.isOverBudget ? COLORS.danger : pal.color
                             }
                           />
                           <View style={styles.catFoot}>
@@ -1484,7 +1756,8 @@ export default function SummaryScreen() {
                     );
                   })}
                 </View>
-              ) : null}
+                );
+              })() : null}
 
               {scopedMember && scopedMember.id !== activeMember?.id ? (
                 <View style={styles.privacyCard}>
@@ -2349,6 +2622,124 @@ const styles = StyleSheet.create({
     fontSize: 12.5,
     fontWeight: "600",
     color: COLORS.inkSecondary,
+    fontVariant: ["tabular-nums"],
+  },
+  heroLabelRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+  },
+  heroMemberDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    flexShrink: 0,
+  },
+  heroMemberStrip: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
+    marginTop: 10,
+  },
+  heroMemberPillSlot: {
+    flex: 1,
+    minWidth: 126,
+  },
+  heroMemberPill: {
+    borderRadius: RADIUS.md,
+    borderWidth: 1,
+    paddingHorizontal: 11,
+    paddingVertical: 8,
+    gap: 3,
+  },
+  heroMemberPillTop: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  heroMemberName: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: "600",
+    color: COLORS.obsidianInkSecondary,
+  },
+  heroMemberPct: {
+    fontSize: 11,
+    fontWeight: "600",
+    color: COLORS.obsidianInkMuted,
+    fontVariant: ["tabular-nums"],
+  },
+  heroMemberAmt: {
+    fontSize: 15.5,
+    fontWeight: "700",
+    letterSpacing: -0.25,
+    fontVariant: ["tabular-nums"],
+  },
+  catMemberSegRow: {
+    flex: 1,
+    flexDirection: "row",
+    height: 7,
+    gap: 1.5,
+  },
+  catMemberSeg: {
+    height: 7,
+  },
+  catMemberSplitRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    gap: 10,
+    marginTop: 2,
+  },
+  catMemberSplitItem: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+  },
+  catMemberSplitDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+  },
+  catMemberSplitText: {
+    fontSize: 11,
+    fontWeight: "600",
+    fontVariant: ["tabular-nums"],
+  },
+  combinedSplitWrap: {
+    gap: 6,
+    marginBottom: 4,
+  },
+  combinedSplitBar: {
+    flexDirection: "row",
+    height: 11,
+    borderRadius: 5.5,
+    overflow: "hidden",
+    backgroundColor: COLORS.surfaceSubtle,
+    gap: 2,
+  },
+  combinedSplitBarSm: {
+    flexDirection: "row",
+    height: 9,
+    borderRadius: 4.5,
+    overflow: "hidden",
+    backgroundColor: COLORS.surfaceSubtle,
+    gap: 2,
+    marginBottom: 4,
+  },
+  combinedSplitSeg: {
+    height: "100%",
+  },
+  combinedSplitLegend: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+  },
+  combinedSplitLegendText: {
+    fontSize: 12,
+    fontWeight: "700",
     fontVariant: ["tabular-nums"],
   },
 });

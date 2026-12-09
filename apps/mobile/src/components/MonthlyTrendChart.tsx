@@ -11,15 +11,29 @@ import {
 import {
   formatCompactCents,
   formatMonthLabel,
+  getMemberSummaryColors,
   type MonthlyTrendPoint,
 } from "../lib/summary";
 import { COLORS, MOTION, RADIUS, SHADOWS, SPACING } from "../theme";
 import { useReducedMotion } from "./Motion";
 
+export interface TrendLegendMember {
+  memberId: string;
+  displayName: string;
+  color: string;
+}
+
 interface MonthlyTrendChartProps {
   points: ReadonlyArray<MonthlyTrendPoint>;
   selectedMonth: string;
   onSelectMonth: (monthKey: string) => void;
+  /** Stacked multi-member color split mode (used in the combined `Everyone` view). */
+  stackedByMember?: boolean;
+  /** Optional single-member bar colors when focused on one person (e.g. Annie blue, Andrew green). */
+  accentColor?: string;
+  mutedAccentColor?: string;
+  /** Legend chips shown under the subtitle in combined `Everyone` mode. */
+  legendMembers?: ReadonlyArray<TrendLegendMember>;
 }
 
 const CHART_HEIGHT = 148;
@@ -35,6 +49,7 @@ interface AnimatedTrendColumnProps {
   point: MonthlyTrendPoint;
   barH: number;
   fillColor: string;
+  stackedByMember: boolean;
   selected: boolean;
   scrollable: boolean;
   reducedMotion: boolean;
@@ -45,6 +60,7 @@ function AnimatedTrendColumn({
   point,
   barH,
   fillColor,
+  stackedByMember,
   selected,
   scrollable,
   reducedMotion,
@@ -109,6 +125,10 @@ function AnimatedTrendColumn({
 
   const labelText =
     point.totalCents === 0 ? "—" : formatCompactCents(point.totalCents);
+  const positiveSlices = stackedByMember
+    ? point.byMember.filter((s) => s.totalCents > 0)
+    : [];
+  const renderStacked = barH > 4 && positiveSlices.length > 0;
 
   return (
     <Pressable
@@ -151,14 +171,36 @@ function AnimatedTrendColumn({
             style={[
               styles.bar,
               barH <= 4 && styles.barStub,
+              renderStacked && styles.barStacked,
               {
                 height: barH,
-                backgroundColor: fillColor,
+                backgroundColor: renderStacked ? "transparent" : fillColor,
                 transform: [{ translateY }, { scaleY: growAnim }],
               },
               selected && styles.barSelected,
             ]}
-          />
+          >
+            {renderStacked
+              ? // Render reversed inside column-reverse so member[0] (Annie) anchors consistently at the bottom.
+                positiveSlices.map((slice, sIdx) => {
+                  const pal = getMemberSummaryColors(slice);
+                  const segColor = selected ? pal.vivid : pal.muted;
+                  return (
+                    <View
+                      key={slice.memberId}
+                      style={[
+                        styles.stackSeg,
+                        {
+                          flexGrow: Math.max(slice.totalCents, 1),
+                          backgroundColor: segColor,
+                        },
+                        sIdx > 0 && styles.stackSegGap,
+                      ]}
+                    />
+                  );
+                })
+              : null}
+          </Animated.View>
         </View>
         <Text
           style={[styles.monthLabel, selected && styles.monthLabelActive]}
@@ -173,13 +215,18 @@ function AnimatedTrendColumn({
 
 /**
  * Pure React Native vertical bar chart comparing historical monthly spend with
- * baseline-anchored GPU springs, haptic selection, and an obsidian floating
- * pill readout on the active month.
+ * baseline-anchored GPU springs, haptic selection, member-colored stacked bars
+ * in the combined `Everyone` view, and an obsidian floating pill readout on the
+ * active month.
  */
 export function MonthlyTrendChart({
   points,
   selectedMonth,
   onSelectMonth,
+  stackedByMember = false,
+  accentColor,
+  mutedAccentColor,
+  legendMembers,
 }: MonthlyTrendChartProps) {
   const reducedMotion = useReducedMotion();
   if (points.length === 0) return null;
@@ -197,6 +244,8 @@ export function MonthlyTrendChart({
     ? Math.round((budgetCents / maxSpend) * CHART_HEIGHT)
     : null;
   const scrollable = points.length > 6;
+  const activeFill = accentColor ?? COLORS.tint;
+  const inactiveFill = mutedAccentColor ?? "#D8D8DF";
 
   const bars = (
     <View style={[styles.barsWrap, !scrollable && styles.barsFit]}>
@@ -219,12 +268,16 @@ export function MonthlyTrendChart({
             ? 4
             : Math.max(14, Math.round((posCents / maxSpend) * CHART_HEIGHT));
         const fillColor = selected
-          ? pt.isOverBudget
-            ? COLORS.dangerMark
-            : COLORS.tint
-          : pt.isOverBudget
-            ? "#F5B8BC"
-            : "#D8D8DF";
+          ? accentColor
+            ? activeFill
+            : pt.isOverBudget
+              ? COLORS.dangerMark
+              : activeFill
+          : accentColor
+            ? inactiveFill
+            : pt.isOverBudget
+              ? "#F5B8BC"
+              : inactiveFill;
 
         return (
           <Fragment key={pt.monthKey}>
@@ -244,6 +297,7 @@ export function MonthlyTrendChart({
               point={pt}
               barH={barH}
               fillColor={fillColor}
+              stackedByMember={stackedByMember}
               selected={selected}
               scrollable={scrollable}
               reducedMotion={reducedMotion}
@@ -258,7 +312,7 @@ export function MonthlyTrendChart({
   return (
     <View style={styles.card}>
       <View style={styles.header}>
-        <View>
+        <View style={styles.headerLeft}>
           <Text style={styles.title}>Monthly Trend</Text>
           <Text style={styles.sub}>
             Tap any month to inspect · {points.length} month
@@ -274,6 +328,19 @@ export function MonthlyTrendChart({
           </View>
         ) : null}
       </View>
+
+      {stackedByMember && legendMembers && legendMembers.length > 0 ? (
+        <View style={styles.memberLegendRow}>
+          {legendMembers.map((m) => (
+            <View key={m.memberId} style={styles.memberLegendItem}>
+              <View
+                style={[styles.memberLegendDot, { backgroundColor: m.color }]}
+              />
+              <Text style={styles.memberLegendText}>{m.displayName}</Text>
+            </View>
+          ))}
+        </View>
+      ) : null}
 
       {scrollable ? (
         <ScrollView
@@ -303,6 +370,10 @@ const styles = StyleSheet.create({
     alignItems: "flex-start",
     justifyContent: "space-between",
     gap: SPACING.sm,
+  },
+  headerLeft: {
+    flex: 1,
+    minWidth: 0,
   },
   title: {
     fontSize: 17,
@@ -335,6 +406,28 @@ const styles = StyleSheet.create({
     fontWeight: "600",
     color: COLORS.inkSecondary,
     fontVariant: ["tabular-nums"],
+  },
+  memberLegendRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    gap: 12,
+    marginTop: -6,
+  },
+  memberLegendItem: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+  },
+  memberLegendDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+  },
+  memberLegendText: {
+    fontSize: 11.5,
+    fontWeight: "600",
+    color: COLORS.inkSecondary,
   },
   scrollContent: {
     paddingRight: SPACING.xs,
@@ -437,6 +530,17 @@ const styles = StyleSheet.create({
     borderTopRightRadius: 10,
     borderBottomLeftRadius: 4,
     borderBottomRightRadius: 4,
+  },
+  barStacked: {
+    flexDirection: "column-reverse",
+    overflow: "hidden",
+  },
+  stackSeg: {
+    width: "100%",
+  },
+  stackSegGap: {
+    borderBottomWidth: 1.5,
+    borderBottomColor: COLORS.surface,
   },
   barStub: {
     borderRadius: 2,
