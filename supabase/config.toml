@@ -16,3 +16,6 @@ enabled = true
 
 [functions.ingest-apple-pay]
 verify_jwt = false
+
+[functions.parse-bank-statement]
+verify_jwt = true

@@ -250,3 +250,50 @@ export const deleteRecurringItemSchema = z.object({
 });
 
 export type DeleteRecurringItemInput = z.infer<typeof deleteRecurringItemSchema>;
+
+const sha256HexSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .regex(/^[0-9a-f]{64}$/, "Must be a 64-character lowercase SHA-256 hex digest");
+
+export const MAX_BANK_STATEMENT_IMPORT_ITEMS = 2000;
+export const MAX_BANK_STATEMENT_BATCH_SIZE = 250;
+
+export const bankStatementItemSchema = z.object({
+  txDate: isoDateSchema,
+  description: nonEmptyTrimmed("description", 200),
+  merchantRaw: z
+    .string()
+    .transform((s) => s.trim())
+    .pipe(z.string().max(200))
+    .transform((s) => (s.length > 0 ? s : null))
+    .nullable()
+    .optional(),
+  amountCents: signedAmountCentsSchema,
+  cardLabel: z
+    .string()
+    .transform((s) => s.trim())
+    .pipe(z.string().max(100))
+    .transform((s) => (s.length > 0 ? s : null))
+    .nullable()
+    .optional(),
+  ingestDedupeKey: sha256HexSchema,
+});
+
+export type BankStatementItemInput = z.input<typeof bankStatementItemSchema>;
+export type ParsedBankStatementItemInput = z.output<typeof bankStatementItemSchema>;
+
+export const importBankStatementSchema = z.object({
+  householdId: z.guid(),
+  memberId: z.guid(),
+  items: z
+    .array(bankStatementItemSchema)
+    .min(1, "Select at least one transaction to import")
+    .max(
+      MAX_BANK_STATEMENT_IMPORT_ITEMS,
+      `Statements are limited to ${MAX_BANK_STATEMENT_IMPORT_ITEMS} transactions per import`,
+    ),
+});
+
+export type ImportBankStatementInput = z.input<typeof importBankStatementSchema>;

@@ -1,4 +1,7 @@
-export type TransactionSource = "apple_pay_shortcut" | "manual";
+export type TransactionSource =
+  | "apple_pay_shortcut"
+  | "manual"
+  | "bank_statement";
 export type TransactionStatus = "inbox" | "logged" | "dismissed" | "deleted";
 export type BudgetScope = "personal" | "together";
 export type RecurringItemKind = "expense" | "income";

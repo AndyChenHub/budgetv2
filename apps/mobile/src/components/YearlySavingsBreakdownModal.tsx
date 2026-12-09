@@ -1194,7 +1194,11 @@ export function YearlySavingsBreakdownModal({
                         ? activeTx.cardLabel
                           ? `Apple Pay (${activeTx.cardLabel})`
                           : "Apple Pay"
-                        : "Manual entry",
+                        : activeTx.source === "bank_statement"
+                          ? activeTx.cardLabel
+                            ? `Bank statement (${activeTx.cardLabel})`
+                            : "Bank statement"
+                          : "Manual entry",
                   },
                 ];
                 return (

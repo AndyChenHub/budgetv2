@@ -1,7 +1,7 @@
 import type { BudgetScope, BudgetTransaction } from "@budget-app/shared";
 import * as Crypto from "expo-crypto";
 import * as Haptics from "expo-haptics";
-import { Stack } from "expo-router";
+import { Stack, usePathname } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Platform } from "react-native";
@@ -81,6 +81,7 @@ function RootNavigator() {
     simulateApplePayTap,
   } = useBudget();
 
+  const pathname = usePathname();
   const [editingTx, setEditingTx] = useState<BudgetTransaction | null>(null);
   const [editingScope, setEditingScope] = useState<BudgetScope>("personal");
   const autoPromptedKeyRef = useRef<string | null>(null);
@@ -271,9 +272,16 @@ function RootNavigator() {
     <>
       <Stack screenOptions={{ headerShown: false }}>
         <Stack.Screen name="(tabs)" />
+        <Stack.Screen name="import-statement" />
       </Stack>
 
-      <OtaUpdateBanner suppressed={walletModalOpen || editingTx !== null} />
+      <OtaUpdateBanner
+        suppressed={
+          walletModalOpen ||
+          editingTx !== null ||
+          pathname === "/import-statement"
+        }
+      />
 
       <GithubUpdaterModal />
 

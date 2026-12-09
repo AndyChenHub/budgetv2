@@ -5,6 +5,7 @@ import {
   type BudgetTransaction,
   type Household,
   type Member,
+  type ParsedStatementRow,
   type RecurringItem,
   type RecurringItemKind,
   type YearlySavingsGoal,
@@ -53,6 +54,12 @@ import {
   DEFAULT_YEARLY_SAVINGS_GOAL,
   type SavingsGoalConfig,
 } from "../lib/savingsGoal";
+import {
+  buildStatementImportItems,
+  uploadPdfForLineExtraction,
+  type ExtractedPdfResult,
+  type PdfUploadSource,
+} from "../lib/statementImport";
 import { getAppEnv, getSupabaseClient } from "../lib/supabase";
 import {
   canChangeBudgetScope,
@@ -125,6 +132,11 @@ interface BudgetContextValue {
   refresh: () => Promise<void>;
   flushOfflineQueue: () => Promise<void>;
   createManual: (values: SaveValues) => Promise<void>;
+  extractPdfStatement: (source: PdfUploadSource) => Promise<ExtractedPdfResult>;
+  importBankStatement: (
+    rows: ReadonlyArray<ParsedStatementRow>,
+    cardLabelOverride?: string | null,
+  ) => Promise<{ insertedCount: number; duplicateCount: number }>;
   approveInbox: (tx: BudgetTransaction, values: SaveValues) => Promise<void>;
   dismissInbox: (tx: BudgetTransaction) => Promise<void>;
   editLogged: (tx: BudgetTransaction, values: SaveValues) => Promise<void>;
@@ -194,6 +206,8 @@ interface RepoBundle {
   repo: BudgetRepository;
   supabase: SupabaseClient | null;
   ingestWebhookUrl: string;
+  parseStatementUrl: string;
+  supabaseAnonKey: string;
 }
 
 function createRepositoryBundle(): RepoBundle {
@@ -203,6 +217,8 @@ function createRepositoryBundle(): RepoBundle {
       repo: new DemoBudgetRepository(),
       supabase: null,
       ingestWebhookUrl: env.ingestWebhookUrl,
+      parseStatementUrl: "",
+      supabaseAnonKey: "",
     };
   }
   const supabase = getSupabaseClient(AsyncStorage);
@@ -210,6 +226,8 @@ function createRepositoryBundle(): RepoBundle {
     repo: new SupabaseBudgetRepository(supabase, env.householdId),
     supabase,
     ingestWebhookUrl: env.ingestWebhookUrl,
+    parseStatementUrl: env.parseStatementUrl,
+    supabaseAnonKey: env.supabaseAnonKey,
   };
 }
 
@@ -218,7 +236,8 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
   if (!repoBundleRef.current) {
     repoBundleRef.current = createRepositoryBundle();
   }
-  const { repo, supabase, ingestWebhookUrl } = repoBundleRef.current;
+  const { repo, supabase, ingestWebhookUrl, parseStatementUrl, supabaseAnonKey } =
+    repoBundleRef.current;
   const isDemo = repo.mode === "demo";
 
   const [authStatus, setAuthStatus] = useState<AuthStatus>(
@@ -1310,6 +1329,68 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
     ],
   );
 
+  const extractPdfStatement = useCallback(
+    async (source: PdfUploadSource): Promise<ExtractedPdfResult> => {
+      if (isDemo || !supabase || !parseStatementUrl) {
+        throw new Error(
+          "PDF parsing requires a signed-in account. In Demo mode, import a CSV, OFX, or QIF file or paste statement text.",
+        );
+      }
+      const { data: sessionData, error: sessionErr } =
+        await supabase.auth.getSession();
+      const accessToken = sessionData.session?.access_token;
+      if (sessionErr || !accessToken) {
+        throw new Error("Your session expired. Sign in again and try importing.");
+      }
+      return uploadPdfForLineExtraction({
+        functionUrl: parseStatementUrl,
+        anonKey: supabaseAnonKey,
+        accessToken,
+        source,
+      });
+    },
+    [isDemo, supabase, parseStatementUrl, supabaseAnonKey],
+  );
+
+  const importBankStatement = useCallback(
+    async (
+      rows: ReadonlyArray<ParsedStatementRow>,
+      cardLabelOverride?: string | null,
+    ): Promise<{ insertedCount: number; duplicateCount: number }> => {
+      if (!activeMember) {
+        throw new Error("Sign in to your household profile before importing.");
+      }
+      if (rows.length === 0) {
+        return { insertedCount: 0, duplicateCount: 0 };
+      }
+      const epoch = sessionEpochRef.current;
+      const items = await buildStatementImportItems(
+        rows,
+        activeMember.id,
+        cardLabelOverride,
+      );
+      const res = await repo.importBankStatement({
+        householdId: household.id,
+        memberId: activeMember.id,
+        items,
+      });
+      if (mountedRef.current && sessionEpochRef.current === epoch && res.transactions.length > 0) {
+        setServerTransactions((prev) => {
+          let next = prev;
+          for (const tx of res.transactions) {
+            next = mergeServerTransaction(next, tx, "create_manual");
+          }
+          return next;
+        });
+      }
+      return {
+        insertedCount: res.insertedCount,
+        duplicateCount: res.duplicateCount,
+      };
+    },
+    [activeMember, household.id, repo],
+  );
+
   const value = useMemo<BudgetContextValue>(
     () => ({
       mode: repo.mode,
@@ -1342,6 +1423,8 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
       },
       flushOfflineQueue: () => flushOfflineQueue(true),
       createManual,
+      extractPdfStatement,
+      importBankStatement,
       approveInbox,
       dismissInbox,
       editLogged,
@@ -1398,6 +1481,8 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
       flushOfflineQueue,
       loadAll,
       createManual,
+      extractPdfStatement,
+      importBankStatement,
       approveInbox,
       dismissInbox,
       editLogged,

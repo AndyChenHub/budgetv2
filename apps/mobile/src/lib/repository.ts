@@ -1,5 +1,6 @@
 import {
   DEFAULT_CATEGORIES,
+  MAX_BANK_STATEMENT_BATCH_SIZE,
   MAX_HOUSEHOLD_CATEGORIES,
   OptimisticConcurrencyError,
   PROTECTED_CATEGORY,
@@ -11,6 +12,8 @@ import {
   deleteTxSchema,
   dismissInboxTxSchema,
   editLoggedTxSchema,
+  importBankStatementSchema,
+  normalizeMerchant,
   renameCategorySchema,
   setCategoryBudgetSchema,
   setSharedCategoryBudgetSchema,
@@ -27,6 +30,7 @@ import {
   type DismissInboxTxInput,
   type EditLoggedTxInput,
   type Household,
+  type ImportBankStatementInput,
   type Member,
   type RecurringItem,
   type RenameCategoryInput,
@@ -42,11 +46,18 @@ import {
   DEFAULT_YEARLY_SAVINGS_GOAL,
   normalizeYearlySavingsGoal,
 } from "./savingsGoal";
+import { chunkStatementImportItems } from "./statementImport";
 import { isValidSha256Hex } from "./walletConnect";
 
 export interface RotateIngestTokenResult {
   memberId: string;
   rotatedAt: string;
+}
+
+export interface ImportBankStatementResult {
+  insertedCount: number;
+  duplicateCount: number;
+  transactions: BudgetTransaction[];
 }
 
 export interface BudgetRepository {
@@ -56,6 +67,9 @@ export interface BudgetRepository {
   listTransactions(): Promise<BudgetTransaction[]>;
   listRecurringItems(): Promise<RecurringItem[]>;
   createManualTx(input: CreateManualTxInput): Promise<BudgetTransaction>;
+  importBankStatement(
+    input: ImportBankStatementInput,
+  ): Promise<ImportBankStatementResult>;
   approveInboxTx(input: ApproveInboxTxInput): Promise<BudgetTransaction>;
   dismissInboxTx(input: DismissInboxTxInput): Promise<BudgetTransaction>;
   editLoggedTx(input: EditLoggedTxInput): Promise<BudgetTransaction>;
@@ -165,7 +179,9 @@ function mapMemberRow(m: Record<string, unknown>): Member {
 }
 
 function normalizeSource(raw: string): TransactionSource {
-  return raw === "apple_pay_shortcut" ? "apple_pay_shortcut" : "manual";
+  if (raw === "apple_pay_shortcut") return "apple_pay_shortcut";
+  if (raw === "bank_statement") return "bank_statement";
+  return "manual";
 }
 
 function mapTransactionRow(row: RpcRow): BudgetTransaction {
@@ -519,6 +535,57 @@ export class SupabaseBudgetRepository implements BudgetRepository {
           ? row.rotated_at
           : new Date().toISOString(),
     };
+  }
+
+  async importBankStatement(
+    input: ImportBankStatementInput,
+  ): Promise<ImportBankStatementResult> {
+    const parsed = importBankStatementSchema.parse(input);
+    const batches = chunkStatementImportItems(
+      parsed.items,
+      MAX_BANK_STATEMENT_BATCH_SIZE,
+    );
+    let insertedCount = 0;
+    let duplicateCount = 0;
+    const inserted: BudgetTransaction[] = [];
+
+    for (const batch of batches) {
+      const payload = batch.map((item) => ({
+        tx_date: item.txDate,
+        description: item.description,
+        merchant_raw: item.merchantRaw ?? null,
+        amount_cents: item.amountCents,
+        card_label: item.cardLabel ?? null,
+        ingest_dedupe_key: item.ingestDedupeKey,
+      }));
+      const { data, error } = await this.client.rpc(
+        "import_bank_statement_txs",
+        {
+          p_household_id: parsed.householdId,
+          p_items: payload,
+        },
+      );
+      if (error) {
+        throw new Error(`import_bank_statement_txs failed: ${error.message}`);
+      }
+      const res = data as {
+        insertedCount?: number;
+        duplicateCount?: number;
+        transactions?: RpcRow[];
+      } | null;
+      const batchRows = Array.isArray(res?.transactions)
+        ? res.transactions.map(mapTransactionRow)
+        : [];
+      inserted.push(...batchRows);
+      insertedCount +=
+        typeof res?.insertedCount === "number"
+          ? res.insertedCount
+          : batchRows.length;
+      duplicateCount +=
+        typeof res?.duplicateCount === "number" ? res.duplicateCount : 0;
+    }
+
+    return { insertedCount, duplicateCount, transactions: inserted };
   }
 
   subscribe(onChange: () => void): () => void {
@@ -1380,6 +1447,94 @@ export class DemoBudgetRepository implements BudgetRepository {
     return {
       memberId: this.members[0]?.id ?? "demo-member",
       rotatedAt: new Date().toISOString(),
+    };
+  }
+
+  private statementDedupeKeys = new Map<string, string>();
+
+  async importBankStatement(
+    input: ImportBankStatementInput,
+  ): Promise<ImportBankStatementResult> {
+    const parsed = importBankStatementSchema.parse(input);
+    const nowIso = new Date().toISOString();
+    const consumedIds = new Set<string>();
+    const inserted: BudgetTransaction[] = [];
+    let duplicateCount = 0;
+
+    for (const item of parsed.items) {
+      const priorByKey = this.statementDedupeKeys.get(item.ingestDedupeKey);
+      if (priorByKey) {
+        consumedIds.add(priorByKey);
+        duplicateCount += 1;
+        continue;
+      }
+
+      const normDesc = normalizeMerchant(item.description);
+      const normRaw = item.merchantRaw
+        ? normalizeMerchant(item.merchantRaw)
+        : null;
+
+      let existingMatchId: string | null = null;
+      for (const existing of this.txs.values()) {
+        if (
+          existing.householdId !== parsed.householdId ||
+          existing.memberId !== parsed.memberId ||
+          (existing.status !== "inbox" && existing.status !== "logged") ||
+          existing.txDate !== item.txDate ||
+          existing.amountCents !== item.amountCents ||
+          consumedIds.has(existing.id)
+        ) {
+          continue;
+        }
+        const exDesc = normalizeMerchant(existing.description);
+        const exRaw = existing.merchantRaw
+          ? normalizeMerchant(existing.merchantRaw)
+          : null;
+        if (
+          exDesc === normDesc ||
+          (exRaw !== null && exRaw === normDesc) ||
+          (normRaw !== null &&
+            (exDesc === normRaw || (exRaw !== null && exRaw === normRaw)))
+        ) {
+          existingMatchId = existing.id;
+          break;
+        }
+      }
+
+      if (existingMatchId) {
+        consumedIds.add(existingMatchId);
+        duplicateCount += 1;
+        continue;
+      }
+
+      const created: BudgetTransaction = {
+        id: generateUuid(),
+        householdId: parsed.householdId,
+        memberId: parsed.memberId,
+        source: "bank_statement",
+        status: "inbox",
+        budgetScope: "personal",
+        txDate: item.txDate,
+        occurredAt: `${item.txDate}T00:00:00.000Z`,
+        merchantRaw: item.merchantRaw ?? null,
+        description: item.description,
+        categoryType: null,
+        amountCents: item.amountCents,
+        cardLabel: item.cardLabel ?? null,
+        version: 1,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      this.txs.set(created.id, created);
+      this.statementDedupeKeys.set(item.ingestDedupeKey, created.id);
+      consumedIds.add(created.id);
+      inserted.push({ ...created });
+    }
+
+    return {
+      insertedCount: inserted.length,
+      duplicateCount,
+      transactions: inserted,
     };
   }
 

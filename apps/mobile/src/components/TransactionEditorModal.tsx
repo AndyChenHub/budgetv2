@@ -384,6 +384,19 @@ export function TransactionEditorModal({
                 Apple Pay · {transaction.cardLabel}
               </Text>
             </View>
+          ) : transaction?.source === "bank_statement" ? (
+            <View style={styles.metaPill}>
+              <Ionicons
+                name="document-text-outline"
+                size={14}
+                color={COLORS.primaryText}
+              />
+              <Text style={styles.metaText}>
+                {transaction.cardLabel
+                  ? `Bank statement · ${transaction.cardLabel}`
+                  : "Bank statement"}
+              </Text>
+            </View>
           ) : null}
 
               {error ? (

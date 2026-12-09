@@ -32,6 +32,9 @@ export function getAppEnv() {
     ingestWebhookUrl: hasValidSupabaseConfig
       ? `${supabaseUrl.replace(/\/$/, "")}/functions/v1/ingest-apple-pay`
       : "https://<YOUR_PROJECT_REF>.supabase.co/functions/v1/ingest-apple-pay",
+    parseStatementUrl: hasValidSupabaseConfig
+      ? `${supabaseUrl.replace(/\/$/, "")}/functions/v1/parse-bank-statement`
+      : "",
   };
 }
 

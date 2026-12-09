@@ -324,7 +324,10 @@ export function formatRecentTransactionTimestamp(
   }
 
   const dt = new Date(parsedMs);
-  if (tx.source === "manual" && isExactUtcMidnight(dt)) {
+  if (
+    (tx.source === "manual" || tx.source === "bank_statement") &&
+    isExactUtcMidnight(dt)
+  ) {
     return dayLabel;
   }
   if (

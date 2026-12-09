@@ -8,6 +8,7 @@ import {
 import * as Clipboard from "expo-clipboard";
 import Constants from "expo-constants";
 import * as Haptics from "expo-haptics";
+import { useRouter, type Href } from "expo-router";
 import {
   useCallback,
   useEffect,
@@ -223,6 +224,7 @@ const SHEET_TITLES: Record<SettingsSheet, string> = {
 };
 
 export default function SettingsScreen() {
+  const router = useRouter();
   const {
     mode,
     authUser,
@@ -780,6 +782,16 @@ export default function SettingsScreen() {
         : undefined,
       onPress: () => openSheet("wallet"),
     },
+    ...(activeMember
+      ? [
+          {
+            key: "import-statement",
+            icon: "document-text-outline" as IoniconName,
+            label: "Import bank statement",
+            onPress: () => router.push("/import-statement" as Href),
+          },
+        ]
+      : []),
     {
       key: "updates",
       icon: "arrow-down-circle-outline",
