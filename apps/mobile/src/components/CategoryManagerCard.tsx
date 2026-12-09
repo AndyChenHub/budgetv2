@@ -1,5 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
 import {
+  INCOME_CATEGORY,
   MAX_HOUSEHOLD_CATEGORIES,
   PROTECTED_CATEGORY,
   normalizeCategoryName,
@@ -27,7 +28,7 @@ import {
 } from "../lib/categories";
 import { COLORS, RADIUS, SPACING } from "../theme";
 
-const DEFAULT_NEW_SWATCH = CATEGORY_COLOR_SWATCHES[5]!;
+const DEFAULT_NEW_SWATCH = CATEGORY_COLOR_SWATCHES[9]!;
 const DEFAULT_NEW_ICON: CategoryIconName = "pricetag-outline";
 
 export interface CategoryStylePickerProps {
@@ -49,12 +50,12 @@ export function CategoryStylePicker({
   onSelectIcon,
   disabled = false,
 }: CategoryStylePickerProps) {
-  const normalizedColor = selectedColor.trim().toUpperCase();
-  const activeTone = resolveCategorySwatch(normalizedColor) ?? {
+  const activeTone = resolveCategorySwatch(selectedColor) ?? {
     color: COLORS.primary,
     darkColor: COLORS.primaryBright,
     bg: COLORS.primarySoft,
   };
+  const normalizedColor = activeTone.color.trim().toUpperCase();
 
   return (
     <View style={styles.pickerWrap}>
@@ -75,7 +76,7 @@ export function CategoryStylePicker({
                   void Haptics.selectionAsync().catch(() => undefined);
                 }}
                 disabled={disabled}
-                hitSlop={4}
+                hitSlop={5}
                 style={({ pressed }) => [
                   styles.swatchCell,
                   selected && {
@@ -157,6 +158,7 @@ interface CategoryManagerCardProps {
     newName: string,
     style?: CategoryStyle,
   ) => Promise<void>;
+  onReorder?: (categories: string[]) => Promise<void>;
   onSetStyle: (categoryType: string, style: CategoryStyle) => Promise<void>;
   onDelete: (name: string) => Promise<void>;
 }
@@ -171,6 +173,7 @@ export function CategoryManagerCard({
   categoryStyles,
   onAdd,
   onRename,
+  onReorder,
   onSetStyle,
   onDelete,
 }: CategoryManagerCardProps) {
@@ -178,6 +181,7 @@ export function CategoryManagerCard({
   const [newColor, setNewColor] = useState<string | null>(null);
   const [newIcon, setNewIcon] = useState<CategoryIconName | null>(null);
   const [addPickerOpen, setAddPickerOpen] = useState(false);
+  const [reordering, setReordering] = useState(false);
 
   const [editingCat, setEditingCat] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
@@ -246,6 +250,10 @@ export function CategoryManagerCard({
     }
     if (clean.length > 40) {
       setError("Keep category names to 40 characters or fewer.");
+      return;
+    }
+    if (clean === INCOME_CATEGORY) {
+      setError("Income is reserved for logged income entries.");
       return;
     }
     if (categories.some((c) => c.trim().toUpperCase() === clean)) {
@@ -329,9 +337,17 @@ export function CategoryManagerCard({
       setError("Keep category names to 40 characters or fewer.");
       return;
     }
+    if (clean === INCOME_CATEGORY) {
+      setError("Income is reserved for logged income entries.");
+      return;
+    }
     const nameChanged = clean !== oldName.trim().toUpperCase();
     if (!nameChanged && !styleChanged) {
       closeEdit();
+      return;
+    }
+    if (nameChanged && clean === INCOME_CATEGORY) {
+      setError("Income is reserved for logged income entries.");
       return;
     }
     if (
@@ -417,6 +433,37 @@ export function CategoryManagerCard({
         onPress: () => void runDelete(cat),
       },
     ]);
+  }
+
+  const movableCategories = categories.filter(
+    (c) => c.trim().toUpperCase() !== PROTECTED_CATEGORY,
+  );
+  const fallbackCategory = categories.find(
+    (c) => c.trim().toUpperCase() === PROTECTED_CATEGORY,
+  );
+  const canReorder = Boolean(onReorder) && movableCategories.length >= 2;
+
+  async function handleMoveCategory(movableIdx: number, delta: -1 | 1) {
+    if (!onReorder) return;
+    const targetIdx = movableIdx + delta;
+    if (targetIdx < 0 || targetIdx >= movableCategories.length) return;
+    const nextMovable = [...movableCategories];
+    const [moved] = nextMovable.splice(movableIdx, 1);
+    if (!moved) return;
+    nextMovable.splice(targetIdx, 0, moved);
+    const nextAll = fallbackCategory
+      ? [...nextMovable, fallbackCategory]
+      : nextMovable;
+    setError(null);
+    setStatus(null);
+    void Haptics.selectionAsync().catch(() => undefined);
+    try {
+      await onReorder(nextAll);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Could not reorder categories.",
+      );
+    }
   }
 
   const limitNote =
@@ -547,11 +594,47 @@ export function CategoryManagerCard({
       ) : null}
 
       <View style={styles.section}>
+        <View style={styles.sectionHeaderRow}>
+          <Text style={styles.sectionHeaderTitle}>
+            Categories ({categories.length})
+          </Text>
+          {canReorder ? (
+            <Pressable
+              onPress={() => {
+                setReordering((prev) => {
+                  const next = !prev;
+                  if (next) {
+                    setAddPickerOpen(false);
+                    closeEdit();
+                    setStatus(null);
+                  }
+                  return next;
+                });
+              }}
+              disabled={busyKey !== null}
+              style={({ pressed }) => [
+                styles.reorderToggleBtn,
+                pressed && busyKey === null && styles.pressed,
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel={
+                reordering ? "Finish reordering categories" : "Reorder categories"
+              }
+            >
+              <Text style={styles.reorderToggleText}>
+                {reordering ? "Done" : "Reorder"}
+              </Text>
+            </Pressable>
+          ) : null}
+        </View>
         <View style={styles.group}>
           {categories.map((cat, idx) => {
             const vis = getCategoryVisual(cat, categoryStyles);
             const isProtected = cat.trim().toUpperCase() === PROTECTED_CATEGORY;
-            const isEditing = editingCat === cat;
+            const movableIdx = isProtected
+              ? -1
+              : movableCategories.indexOf(cat);
+            const isEditing = !reordering && editingCat === cat;
             const isBusy = busyKey === cat;
             const isLast = idx === categories.length - 1;
             const draftTone = isEditing
@@ -564,22 +647,23 @@ export function CategoryManagerCard({
                 <View style={styles.row}>
                   <Pressable
                     onPress={() => {
+                      if (reordering) return;
                       if (isEditing) {
                         closeEdit();
                       } else {
                         beginEdit(cat, false);
                       }
                     }}
-                    disabled={busyKey !== null}
+                    disabled={reordering || busyKey !== null}
                     hitSlop={6}
                     style={({ pressed }) => [
                       styles.badgeBtn,
-                      pressed && busyKey === null && styles.pressed,
+                      pressed && !reordering && busyKey === null && styles.pressed,
                     ]}
-                    accessibilityRole="button"
+                    accessibilityRole={reordering ? "image" : "button"}
                     accessibilityState={{
                       expanded: isEditing,
-                      disabled: busyKey !== null,
+                      disabled: reordering || busyKey !== null,
                     }}
                     accessibilityLabel={`Customise ${vis.label} colour and icon`}
                   >
@@ -661,7 +745,64 @@ export function CategoryManagerCard({
                       <Text style={styles.label} numberOfLines={1}>
                         {vis.label}
                       </Text>
-                      {isProtected ? (
+                      {reordering ? (
+                        isProtected ? (
+                          <Text style={styles.defaultText}>Pinned last</Text>
+                        ) : (
+                          <View style={styles.actions}>
+                            <Pressable
+                              onPress={() =>
+                                void handleMoveCategory(movableIdx, -1)
+                              }
+                              disabled={movableIdx <= 0}
+                              style={({ pressed }) => [
+                                styles.iconBtn,
+                                pressed && movableIdx > 0 && styles.iconBtnPressed,
+                              ]}
+                              accessibilityRole="button"
+                              accessibilityLabel={`Move ${vis.label} up`}
+                            >
+                              <Ionicons
+                                name="chevron-up"
+                                size={19}
+                                color={COLORS.primaryText}
+                                style={
+                                  movableIdx <= 0 ? styles.textDisabled : undefined
+                                }
+                              />
+                            </Pressable>
+                            <Pressable
+                              onPress={() =>
+                                void handleMoveCategory(movableIdx, 1)
+                              }
+                              disabled={
+                                movableIdx < 0 ||
+                                movableIdx >= movableCategories.length - 1
+                              }
+                              style={({ pressed }) => [
+                                styles.iconBtn,
+                                pressed &&
+                                  movableIdx < movableCategories.length - 1 &&
+                                  styles.iconBtnPressed,
+                              ]}
+                              accessibilityRole="button"
+                              accessibilityLabel={`Move ${vis.label} down`}
+                            >
+                              <Ionicons
+                                name="chevron-down"
+                                size={19}
+                                color={COLORS.primaryText}
+                                style={
+                                  movableIdx < 0 ||
+                                  movableIdx >= movableCategories.length - 1
+                                    ? styles.textDisabled
+                                    : undefined
+                                }
+                              />
+                            </Pressable>
+                          </View>
+                        )
+                      ) : isProtected ? (
                         <View style={styles.actions}>
                           <Text style={styles.defaultText}>Default</Text>
                           <Pressable
@@ -751,9 +892,9 @@ export function CategoryManagerCard({
           })}
         </View>
         <Text style={styles.footnote}>
-          Tap any icon to pick its colour and symbol. Changes update sorting,
-          budgets, and summary for everyone. Deleting a category moves its past
-          entries to Uncategorised.{limitNote}
+          {reordering
+            ? "Use the arrows to set category order everywhere — Home, Summary, Budgets, sorting, and pickers. Uncategorised stays last."
+            : `Tap any icon to pick its colour and symbol, or tap Reorder to rearrange. Changes sync for everyone.${limitNote}`}
         </Text>
       </View>
     </View>
@@ -766,6 +907,30 @@ const styles = StyleSheet.create({
   },
   section: {
     gap: SPACING.sm,
+  },
+  sectionHeaderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingLeft: SPACING.lg,
+    paddingRight: SPACING.xs,
+    marginBottom: -4,
+  },
+  sectionHeaderTitle: {
+    fontSize: 13.5,
+    fontWeight: "600",
+    color: COLORS.inkSecondary,
+  },
+  reorderToggleBtn: {
+    minHeight: 44,
+    paddingHorizontal: SPACING.md,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  reorderToggleText: {
+    fontSize: 15,
+    fontWeight: "600",
+    color: COLORS.primaryText,
   },
   group: {
     backgroundColor: COLORS.surface,
@@ -928,19 +1093,19 @@ const styles = StyleSheet.create({
   swatchGrid: {
     flexDirection: "row",
     flexWrap: "wrap",
-    gap: 6,
+    gap: 5,
   },
   swatchCell: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+    width: 34,
+    height: 34,
+    borderRadius: 17,
     alignItems: "center",
     justifyContent: "center",
   },
   swatchDot: {
-    width: 26,
-    height: 26,
-    borderRadius: 13,
+    width: 25,
+    height: 25,
+    borderRadius: 12.5,
     alignItems: "center",
     justifyContent: "center",
   },

@@ -1,5 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
 import {
+  INCOME_CATEGORY,
   MAX_HOUSEHOLD_CATEGORIES,
   PROTECTED_CATEGORY,
   centsToDecimalNumber,
@@ -103,7 +104,7 @@ const STEPS = [
 type StepIndex = (typeof STEPS)[number]["key"];
 const TOTAL_STEPS = STEPS.length;
 
-const INCOME_PRESETS = ["Salary", "Side Income", "Bonus", "Rental"];
+const INCOME_PRESETS = ["Salary", "Rental income", "Side income", "Bonus"];
 const EXPENSE_PRESETS = [
   "Rent / Mortgage",
   "Internet",
@@ -620,6 +621,10 @@ export function BudgetSetupWizard({
     }
     if (clean.length > 40) {
       setError("Keep category names to 40 characters or fewer.");
+      return false;
+    }
+    if (clean === INCOME_CATEGORY) {
+      setError("Income is reserved for logged income entries.");
       return false;
     }
     if (household.categories.length >= MAX_HOUSEHOLD_CATEGORIES) {
@@ -1843,7 +1848,7 @@ export function BudgetSetupWizard({
                   <>
                     <View style={styles.insetSeparator} />
                     {(() => {
-                      const defaultSwatch = CATEGORY_COLOR_SWATCHES[5]!;
+                      const defaultSwatch = CATEGORY_COLOR_SWATCHES[9]!;
                       const autoVis = catInput.trim()
                         ? getDefaultCategoryVisual(catInput)
                         : {

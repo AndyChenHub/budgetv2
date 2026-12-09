@@ -7,7 +7,7 @@ import {
 import { useMemo } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { getCategoryVisual } from "../lib/categories";
-import { getMemberSummaryColors } from "../lib/summary";
+import { getMemberSummaryColors, isIncomeTransaction } from "../lib/summary";
 import {
   formatMerchantDisplayName,
   formatRecentTransactionTimestamp,
@@ -104,10 +104,11 @@ export function RecentTransactionsCard({
             const displayMerchant = formatMerchantDisplayName(tx.description);
             const payer = showPayer ? memberLookup.get(tx.memberId) : undefined;
             const payerColor = payer ? getMemberSummaryColors(payer).color : null;
+            const isIncome = isIncomeTransaction(tx);
             const subtitle = [
               payer?.displayName,
               showScopeBadge && tx.budgetScope === "together" ? "Together" : null,
-              isCredit ? "Credit" : null,
+              isIncome ? "Income" : isCredit ? "Credit" : null,
               formatRecentTransactionTimestamp(tx, todayIso),
             ]
               .filter(Boolean)
@@ -124,7 +125,9 @@ export function RecentTransactionsCard({
                   accessibilityRole="button"
                   accessibilityLabel={`${displayMerchant}, ${subtitle}, ${formatted}`}
                 >
-                  <View style={styles.iconCircle}>
+                  <View
+                    style={[styles.iconCircle, { backgroundColor: vis.bg }]}
+                  >
                     <Ionicons
                       name={vis.icon}
                       size={20}

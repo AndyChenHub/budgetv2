@@ -9,7 +9,7 @@ import {
   type RecurringItemKind,
 } from "@budget-app/shared";
 import * as Haptics from "expo-haptics";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Alert,
   Platform,
@@ -38,6 +38,8 @@ interface RecurringItemsCardProps {
   currencyCode: string;
   onSave: (values: SaveRecurringItemValues) => Promise<void>;
   onDelete: (itemId: string) => Promise<void>;
+  /** Initial segmented tab when opening the sheet (defaults to `"expense"`). */
+  initialTab?: RecurringItemKind;
   /** Optional callback used by the parent sheet to hide its header during inline edits. */
   onEditingChange?: (editing: boolean) => void;
 }
@@ -55,9 +57,13 @@ export function RecurringItemsCard({
   currencyCode,
   onSave,
   onDelete,
+  initialTab = "expense",
   onEditingChange,
 }: RecurringItemsCardProps) {
-  const [tab, setTab] = useState<RecurringItemKind>("expense");
+  const [tab, setTab] = useState<RecurringItemKind>(initialTab);
+  useEffect(() => {
+    setTab(initialTab);
+  }, [initialTab]);
   const [editorOpen, setEditorOpen] = useState(false);
   const [editing, setEditing] = useState<RecurringItem | null>(null);
   const [kind, setKind] = useState<RecurringItemKind>("expense");
@@ -325,7 +331,7 @@ export function RecurringItemsCard({
               }}
               placeholder={
                 kind === "income"
-                  ? "Salary, Freelance"
+                  ? "Salary, Rental income, Freelance"
                   : "Rent, Internet, Gym"
               }
               placeholderTextColor={COLORS.inkMuted}
@@ -355,7 +361,41 @@ export function RecurringItemsCard({
           </View>
         </View>
 
-        {kind === "expense" ? (
+        {kind === "income" ? (
+          <View style={styles.section}>
+            <Text style={styles.sectionCaption}>Quick fill</Text>
+            <View style={styles.chipWrap}>
+              {["Salary", "Rental income", "Side income", "Bonus"].map(
+                (preset) => {
+                  const selected =
+                    nameInput.trim().toLowerCase() === preset.toLowerCase();
+                  return (
+                    <Pressable
+                      key={preset}
+                      onPress={() => {
+                        setNameInput(preset);
+                        setFormError(null);
+                      }}
+                      hitSlop={4}
+                      style={[styles.chip, selected && styles.chipActive]}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Use ${preset} preset`}
+                    >
+                      <Text
+                        style={[
+                          styles.chipText,
+                          selected && styles.chipTextActive,
+                        ]}
+                      >
+                        {preset}
+                      </Text>
+                    </Pressable>
+                  );
+                },
+              )}
+            </View>
+          </View>
+        ) : (
           <View style={styles.section}>
             <Text style={styles.sectionCaption}>Category (optional)</Text>
             <View style={styles.chipWrap}>
@@ -406,7 +446,7 @@ export function RecurringItemsCard({
               })}
             </View>
           </View>
-        ) : null}
+        )}
 
         <View style={styles.section}>
           <View style={styles.group}>

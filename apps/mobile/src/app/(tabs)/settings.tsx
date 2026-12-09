@@ -4,11 +4,12 @@ import {
   formatCents,
   parseCurrencyToCents,
   type BudgetScope,
+  type RecurringItemKind,
 } from "@budget-app/shared";
 import * as Clipboard from "expo-clipboard";
 import Constants from "expo-constants";
 import * as Haptics from "expo-haptics";
-import { useRouter, type Href } from "expo-router";
+import { useLocalSearchParams, useRouter, type Href } from "expo-router";
 import {
   useCallback,
   useEffect,
@@ -225,6 +226,7 @@ const SHEET_TITLES: Record<SettingsSheet, string> = {
 
 export default function SettingsScreen() {
   const router = useRouter();
+  const searchParams = useLocalSearchParams<{ sheet?: string; tab?: string }>();
   const {
     mode,
     authUser,
@@ -243,6 +245,7 @@ export default function SettingsScreen() {
     setSharedCategoryBudget,
     addCategory,
     renameCategory,
+    reorderCategories,
     setCategoryStyle,
     deleteCategory,
     saveRecurringItem,
@@ -270,7 +273,22 @@ export default function SettingsScreen() {
   } = useOtaUpdate();
 
   const [activeSheet, setActiveSheet] = useState<SettingsSheet | null>(null);
+  const [recurringInitialTab, setRecurringInitialTab] =
+    useState<RecurringItemKind>("expense");
   const [recurringEditing, setRecurringEditing] = useState(false);
+
+  useEffect(() => {
+    if (searchParams.sheet === "recurring") {
+      setRecurringInitialTab(
+        searchParams.tab === "income" ? "income" : "expense",
+      );
+      setActiveSheet("recurring");
+      router.setParams({ sheet: undefined, tab: undefined });
+    } else if (searchParams.sheet === "categories") {
+      setActiveSheet("categories");
+      router.setParams({ sheet: undefined, tab: undefined });
+    }
+  }, [searchParams.sheet, searchParams.tab, router]);
   const [walletAdvancedOpen, setWalletAdvancedOpen] = useState(false);
   const [updatesAdvancedOpen, setUpdatesAdvancedOpen] = useState(false);
 
@@ -1225,6 +1243,7 @@ export default function SettingsScreen() {
                 activeMember={activeMember}
                 categories={household.categories}
                 currencyCode={household.currencyCode}
+                initialTab={recurringInitialTab}
                 onSave={saveRecurringItem}
                 onDelete={deleteRecurringItem}
                 onEditingChange={setRecurringEditing}
@@ -1237,6 +1256,7 @@ export default function SettingsScreen() {
                 categoryStyles={household.categoryStyles}
                 onAdd={addCategory}
                 onRename={renameCategory}
+                onReorder={reorderCategories}
                 onSetStyle={setCategoryStyle}
                 onDelete={deleteCategory}
               />

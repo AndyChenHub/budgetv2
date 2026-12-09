@@ -159,6 +159,7 @@ interface BudgetContextValue {
     newName: string,
     style?: CategoryStyle,
   ) => Promise<void>;
+  reorderCategories: (categories: string[]) => Promise<void>;
   setCategoryStyle: (
     categoryType: string,
     style: CategoryStyle,
@@ -1088,6 +1089,46 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
     [activeMember, household.id, repo, fetchLatestTransactions],
   );
 
+  const reorderSeqRef = useRef(0);
+  const reorderCategories = useCallback(
+    async (categories: string[]) => {
+      if (!activeMember) {
+        throw new Error("Sign in to manage household categories.");
+      }
+      const seq = ++reorderSeqRef.current;
+      let previous: Household | null = null;
+      setHousehold((prev) => {
+        previous = prev;
+        return { ...prev, categories: [...categories] };
+      });
+      try {
+        const updated = await repo.reorderCategories({
+          householdId: household.id,
+          categories,
+        });
+        if (seq === reorderSeqRef.current) {
+          setActiveCategoryStyles(updated.categoryStyles);
+          setHousehold(updated);
+        }
+      } catch (err) {
+        if (seq === reorderSeqRef.current) {
+          if (previous) setHousehold(previous);
+          void repo
+            .getHousehold()
+            .then((fresh) => {
+              if (fresh && seq === reorderSeqRef.current) {
+                setActiveCategoryStyles(fresh.categoryStyles);
+                setHousehold(fresh);
+              }
+            })
+            .catch(() => undefined);
+        }
+        throw err;
+      }
+    },
+    [activeMember, household.id, repo],
+  );
+
   const setCategoryStyle = useCallback(
     async (categoryType: string, style: CategoryStyle) => {
       if (!activeMember) {
@@ -1560,6 +1601,7 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
       setSharedCategoryBudget,
       addCategory,
       renameCategory,
+      reorderCategories,
       setCategoryStyle,
       deleteCategory,
       saveRecurringItem,
@@ -1619,6 +1661,7 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
       setSharedCategoryBudget,
       addCategory,
       renameCategory,
+      reorderCategories,
       setCategoryStyle,
       deleteCategory,
       saveRecurringItem,

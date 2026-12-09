@@ -766,4 +766,76 @@ describe("SupabaseBudgetRepository contract & env detection", () => {
       },
     ]);
   });
+
+  it("reorders categories with permutation guard, pins UNCATEGORISED last, and rejects reserved INCOME", async () => {
+    const { DemoBudgetRepository, SupabaseBudgetRepository } = await import(
+      "../repository"
+    );
+    const demo = new DemoBudgetRepository();
+    const hhId = "00000000-0000-4000-8000-000000000001";
+    const original = (await demo.getHousehold()).categories;
+    const rotated = [...original.slice(1).reverse(), original[0]!];
+
+    const reordered = await demo.reorderCategories({
+      householdId: hhId,
+      categories: rotated,
+    });
+    expect(reordered.categories.at(-1)).toBe("UNCATEGORISED");
+    expect(reordered.categories).toHaveLength(original.length);
+    expect(reordered.categories[0]).toBe(
+      rotated.find((c) => c !== "UNCATEGORISED"),
+    );
+
+    await expect(
+      demo.reorderCategories({ householdId: hhId, categories: ["GROCERIES"] }),
+    ).rejects.toThrow(/every existing/i);
+    await expect(
+      demo.addCategory({ householdId: hhId, name: "Income" }),
+    ).rejects.toThrow(/reserved/i);
+    await expect(
+      demo.renameCategory({
+        householdId: hhId,
+        oldName: "GROCERIES",
+        newName: "income",
+      }),
+    ).rejects.toThrow(/reserved/i);
+
+    let captured: { fn: string; args: Record<string, unknown> } | null = null;
+    const fakeClient = {
+      rpc: async (fn: string, args: Record<string, unknown>) => {
+        captured = { fn, args };
+        return {
+          data: {
+            id: hhId,
+            name: "Household",
+            currency_code: "AUD",
+            categories: reordered.categories,
+            category_styles: {},
+            shared_category_budgets: {},
+            yearly_savings_goal: {
+              name: "Goal",
+              targetCents: 100000,
+              savedOverrideCents: null,
+              scope: "all",
+            },
+            created_at: "2026-12-01T00:00:00Z",
+          },
+          error: null,
+        };
+      },
+    } as unknown as ConstructorParameters<typeof SupabaseBudgetRepository>[0];
+    const supa = new SupabaseBudgetRepository(fakeClient, hhId);
+    const res = await supa.reorderCategories({
+      householdId: hhId,
+      categories: reordered.categories,
+    });
+    expect(res.categories).toEqual(reordered.categories);
+    expect(captured).toEqual({
+      fn: "reorder_household_categories",
+      args: {
+        p_household_id: hhId,
+        p_categories: reordered.categories,
+      },
+    });
+  });
 });

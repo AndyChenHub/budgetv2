@@ -4,7 +4,7 @@ import {
   type BudgetTransaction,
 } from "@budget-app/shared";
 import * as Haptics from "expo-haptics";
-import { useRouter } from "expo-router";
+import { useRouter, type Href } from "expo-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -342,7 +342,8 @@ export default function FinanceDashboardScreen() {
 
   const hasRecurringBaseline =
     monthlyCashflow.activeIncomeCount > 0 ||
-    monthlyCashflow.activeExpenseCount > 0;
+    monthlyCashflow.activeExpenseCount > 0 ||
+    monthlyCashflow.extraIncomeCount > 0;
 
   const momDelta = useMemo(
     () =>
@@ -356,7 +357,6 @@ export default function FinanceDashboardScreen() {
     () =>
       summary.byCategory
         .filter((r) => r.totalCents > 0)
-        .sort((a, b) => b.totalCents - a.totalCents)
         .map((row) => {
           const vis = getCategoryVisual(row.category, household.categoryStyles);
           return {
@@ -421,16 +421,8 @@ export default function FinanceDashboardScreen() {
     ],
   );
 
-  // Ordered categories: active spend first (descending), then zero-spend in configured order.
-  const orderedCategories = useMemo(() => {
-    const active = summary.byCategory
-      .filter((r) => r.totalCents !== 0 || r.count > 0)
-      .sort((a, b) => b.totalCents - a.totalCents);
-    const inactive = summary.byCategory.filter(
-      (r) => r.totalCents === 0 && r.count === 0,
-    );
-    return [...active, ...inactive];
-  }, [summary.byCategory]);
+  // Render categories strictly in the household's configured custom order.
+  const orderedCategories = summary.byCategory;
 
   // Logged transactions for the active scope (Personal for Andrew/Annie, or shared Together).
   const scopedMonthLogged = useMemo(
@@ -941,7 +933,12 @@ export default function FinanceDashboardScreen() {
           {/* Monthly recurring baseline cashflow strip (auto-applied, configured in Settings) */}
           {hasRecurringBaseline ? (
             <Pressable
-              onPress={() => router.push("/(tabs)/settings")}
+              onPress={() =>
+                router.push({
+                  pathname: "/(tabs)/settings",
+                  params: { sheet: "recurring", tab: "income" },
+                } as Href)
+              }
               style={({ pressed }) => [
                 styles.cashflowStrip,
                 pressed && styles.pressedOpacity,
@@ -949,7 +946,7 @@ export default function FinanceDashboardScreen() {
               accessibilityRole="button"
               accessibilityLabel="Manage recurring monthly income and expenses in Settings"
             >
-              {monthlyCashflow.recurringIncomeCents > 0 ? (
+              {monthlyCashflow.totalIncomeCents > 0 ? (
                 <View style={styles.cashflowCell}>
                   <Text style={styles.cashflowLabel}>Income</Text>
                   <Text
@@ -958,7 +955,7 @@ export default function FinanceDashboardScreen() {
                     adjustsFontSizeToFit
                     minimumFontScale={0.78}
                   >
-                    +{formatCompactCents(monthlyCashflow.recurringIncomeCents)}
+                    +{formatCompactCents(monthlyCashflow.totalIncomeCents)}
                   </Text>
                 </View>
               ) : null}
@@ -985,7 +982,7 @@ export default function FinanceDashboardScreen() {
                   {formatCompactCents(Math.abs(monthlyCashflow.totalOutflowCents))}
                 </Text>
               </View>
-              {monthlyCashflow.recurringIncomeCents > 0 ? (
+              {monthlyCashflow.totalIncomeCents > 0 ? (
                 <View style={styles.cashflowCellRight}>
                   <Text style={styles.cashflowLabel}>Net</Text>
                   <Text

@@ -450,4 +450,78 @@ describe("summary helpers", () => {
       transactionCount: 0,
     });
   });
+
+  it("counts logged one-off INCOME entries toward cashflow and yearly savings without offsetting category spend", async () => {
+    const mod = await import("../summary");
+    const txs: BudgetTransaction[] = [
+      {
+        id: "tx-exp",
+        householdId: "hh-1",
+        memberId: MEMBERS[0]!.id,
+        source: "manual",
+        status: "logged",
+        budgetScope: "personal",
+        txDate: "2026-05-04",
+        occurredAt: "2026-05-04T09:00:00Z",
+        merchantRaw: "Grocer",
+        description: "Grocer",
+        categoryType: "GROCERIES",
+        amountCents: 10000,
+        cardLabel: null,
+        version: 1,
+        createdAt: "2026-05-04T09:00:00Z",
+        updatedAt: "2026-05-04T09:00:00Z",
+      },
+      {
+        id: "tx-rent-in",
+        householdId: "hh-1",
+        memberId: MEMBERS[0]!.id,
+        source: "manual",
+        status: "logged",
+        budgetScope: "together",
+        txDate: "2026-05-10",
+        occurredAt: "2026-05-10T09:00:00Z",
+        merchantRaw: null,
+        description: "Rental income",
+        categoryType: "INCOME",
+        amountCents: -65000,
+        cardLabel: null,
+        version: 1,
+        createdAt: "2026-05-10T09:00:00Z",
+        updatedAt: "2026-05-10T09:00:00Z",
+      },
+    ];
+    expect(mod.isIncomeTransaction(txs[1]!)).toBe(true);
+    expect(mod.isIncomeTransaction(txs[0]!)).toBe(false);
+
+    const summary = mod.computeMonthlySummary(txs, MEMBERS, "2026-05", {
+      categories: ["GROCERIES", "UNCATEGORISED"],
+      scopeKey: "all",
+    });
+    expect(summary.totalCents).toBe(10000);
+    expect(summary.byCategory.some((c) => c.category === "INCOME")).toBe(false);
+
+    const cashflow = mod.computeMonthlyCashflow(txs, [], "2026-05", "all");
+    expect(cashflow.recurringIncomeCents).toBe(0);
+    expect(cashflow.extraIncomeCents).toBe(65000);
+    expect(cashflow.totalIncomeCents).toBe(65000);
+    expect(cashflow.variableSpentCents).toBe(10000);
+    expect(cashflow.netCashflowCents).toBe(55000);
+
+    const yearly = mod.computeYearlyCashflow(txs, [], 2026, 5, "all");
+    expect(yearly.ytdExtraIncomeCents).toBe(65000);
+    expect(yearly.ytdTotalIncomeCents).toBe(65000);
+    expect(yearly.ytdNetSavingsCents).toBe(55000);
+    expect(yearly.hasIncomeConfigured).toBe(true);
+
+    const monthlyRows = mod.computeYearlyMonthlySavings(txs, [], 2026, 5, "all");
+    expect(monthlyRows[3]!.totalIncomeCents).toBe(0);
+    expect(monthlyRows[4]!.extraIncomeCents).toBe(65000);
+    expect(monthlyRows[4]!.netSavingsCents).toBe(55000);
+
+    const trend = mod.computeMonthlyTrend(txs, MEMBERS, ["2026-05", "2026-04"], {
+      scopeKey: "all",
+    });
+    expect(trend.at(-1)!.totalCents).toBe(10000);
+  });
 });

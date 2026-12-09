@@ -227,7 +227,8 @@ export default function SummaryScreen() {
   );
   const hasRecurringBaseline =
     monthlyCashflow.activeIncomeCount > 0 ||
-    monthlyCashflow.activeExpenseCount > 0;
+    monthlyCashflow.activeExpenseCount > 0 ||
+    monthlyCashflow.extraIncomeCount > 0;
 
   const momDelta = useMemo(
     () =>
@@ -264,17 +265,23 @@ export default function SummaryScreen() {
   );
 
   const positiveSpendCategories = useMemo(
-    () =>
-      summary.byCategory
-        .filter((r) => r.totalCents > 0)
-        .sort((a, b) => b.totalCents - a.totalCents),
+    () => summary.byCategory.filter((r) => r.totalCents > 0),
     [summary.byCategory],
   );
   const positiveSpendSum = useMemo(
     () => positiveSpendCategories.reduce((s, r) => s + r.totalCents, 0),
     [positiveSpendCategories],
   );
-  const topCategoryRow = positiveSpendCategories[0] ?? null;
+  const topCategoryRow = useMemo(
+    () =>
+      positiveSpendCategories.reduce<
+        (typeof positiveSpendCategories)[number] | null
+      >(
+        (best, row) => (!best || row.totalCents > best.totalCents ? row : best),
+        null,
+      ),
+    [positiveSpendCategories],
+  );
 
   const purchaseStats = useMemo(() => {
     let expenseCount = 0;
@@ -314,11 +321,11 @@ export default function SummaryScreen() {
   const memberSegmentOptions = useMemo<ReadonlyArray<SegmentedOption>>(
     () => [
       { key: "all", label: "All" },
-      { key: "together", label: "Together", dotColor: TOGETHER_ACCENT.vivid },
+      { key: "together", label: "Together", dotColor: TOGETHER_ACCENT.color },
       ...members.map((m) => ({
         key: m.id,
         label: uniqueMemberLabels.get(m.id) ?? m.displayName,
-        dotColor: getMemberSummaryColors(m).vivid,
+        dotColor: getMemberSummaryColors(m).color,
       })),
     ],
     [members, uniqueMemberLabels],
@@ -987,7 +994,12 @@ export default function SummaryScreen() {
         {/* RECURRING BASELINE CASHFLOW STRIP */}
         {hasRecurringBaseline ? (
           <Pressable
-            onPress={() => router.push("/(tabs)/settings")}
+            onPress={() =>
+              router.push({
+                pathname: "/(tabs)/settings",
+                params: { sheet: "recurring", tab: "income" },
+              } as never)
+            }
             style={({ pressed }) => [
               styles.cashflowStrip,
               pressed && { opacity: 0.78 },
@@ -995,11 +1007,11 @@ export default function SummaryScreen() {
             accessibilityRole="button"
             accessibilityLabel="Manage recurring monthly income and expenses in Settings"
           >
-            {monthlyCashflow.recurringIncomeCents > 0 ? (
+            {monthlyCashflow.totalIncomeCents > 0 ? (
               <View style={styles.cashflowCell}>
                 <Text style={styles.cashflowLabel}>Income</Text>
                 <Text style={[styles.cashflowVal, styles.cashflowPositive]}>
-                  +{formatCompactCents(monthlyCashflow.recurringIncomeCents)}
+                  +{formatCompactCents(monthlyCashflow.totalIncomeCents)}
                 </Text>
               </View>
             ) : null}
@@ -1016,7 +1028,7 @@ export default function SummaryScreen() {
                 {formatCompactCents(Math.abs(monthlyCashflow.totalOutflowCents))}
               </Text>
             </View>
-            {monthlyCashflow.recurringIncomeCents > 0 ? (
+            {monthlyCashflow.totalIncomeCents > 0 ? (
               <View style={styles.cashflowCellRight}>
                 <Text style={styles.cashflowLabel}>Net</Text>
                 <Text
@@ -1250,9 +1262,7 @@ export default function SummaryScreen() {
                 ? COLORS.dangerMark
                 : row.budgetPercent !== null && row.budgetPercent >= 85
                   ? COLORS.warning
-                  : scopedMemberPalette
-                    ? scopedMemberPalette.color
-                    : vis.color;
+                  : vis.color;
               const positiveCatMembers = isMultiMemberScope
                 ? row.byMember.filter((s) => s.totalCents > 0)
                 : [];

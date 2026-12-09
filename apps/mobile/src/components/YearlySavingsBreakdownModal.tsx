@@ -29,6 +29,7 @@ import {
   formatMonthLabel,
   formatMonthShortLabel,
   getMemberSummaryColors,
+  isIncomeTransaction,
 } from "../lib/summary";
 import {
   canEditTransaction,
@@ -136,8 +137,6 @@ export function YearlySavingsBreakdownModal({
     () => recurringItems.filter((i) => i.isActive && i.kind === "expense"),
     [recurringItems],
   );
-  const hasIncomeConfigured = activeIncomeItems.length > 0;
-
   const monthlyRowsAsc = useMemo(
     () =>
       computeYearlyMonthlySavings(
@@ -160,7 +159,7 @@ export function YearlySavingsBreakdownModal({
     let recurring = 0;
     let variable = 0;
     for (const r of monthlyRowsAsc) {
-      income += r.recurringIncomeCents;
+      income += r.totalIncomeCents;
       recurring += r.recurringExpenseCents;
       variable += r.variableSpentCents;
     }
@@ -171,6 +170,7 @@ export function YearlySavingsBreakdownModal({
       net: income - recurring - variable,
     };
   }, [monthlyRowsAsc]);
+  const hasIncomeConfigured = activeIncomeItems.length > 0 || yearTotals.income > 0;
 
   const goalProgress = useMemo(
     () =>
@@ -218,15 +218,23 @@ export function YearlySavingsBreakdownModal({
     ],
   );
 
+  const monthExtraIncomeTxs = useMemo(() => {
+    if (!activeMonthKey) return [];
+    return transactions
+      .filter(
+        (t) =>
+          t.status === "logged" &&
+          t.txDate.startsWith(activeMonthKey) &&
+          isIncomeTransaction(t),
+      )
+      .sort((a, b) => b.txDate.localeCompare(a.txDate));
+  }, [activeMonthKey, transactions]);
+
   const orderedMonthCategories = useMemo(() => {
     if (!monthSummary) return [];
-    const active = monthSummary.byCategory
-      .filter((r) => r.count > 0 || r.totalCents !== 0)
-      .sort((a, b) => b.totalCents - a.totalCents);
-    const inactiveWithCap = monthSummary.byCategory.filter(
-      (r) => r.count === 0 && r.totalCents === 0 && r.budgetCents > 0,
+    return monthSummary.byCategory.filter(
+      (r) => r.count > 0 || r.totalCents !== 0 || r.budgetCents > 0,
     );
-    return [...active, ...inactiveWithCap];
   }, [monthSummary]);
 
   const activeCategoryDetail = useMemo(
@@ -758,7 +766,7 @@ export function YearlySavingsBreakdownModal({
                               const outflowStr = `Out ${row.totalOutflowCents < 0 ? "+" : "−"}${formatCompactCents(Math.abs(row.totalOutflowCents))}`;
                               const countStr = `${row.transactionCount} ${row.transactionCount === 1 ? "entry" : "entries"}`;
                               return hasIncomeConfigured
-                                ? `In +${formatCompactCents(row.recurringIncomeCents)} · ${outflowStr} · ${countStr}`
+                                ? `In +${formatCompactCents(row.totalIncomeCents)} · ${outflowStr} · ${countStr}`
                                 : `${outflowStr} · ${countStr}`;
                             })()}
                           </Text>
@@ -832,7 +840,7 @@ export function YearlySavingsBreakdownModal({
                       adjustsFontSizeToFit
                       minimumFontScale={0.75}
                     >
-                      +{formatCents(activeMonthRow.recurringIncomeCents, currency)}
+                      +{formatCents(activeMonthRow.totalIncomeCents, currency)}
                     </Text>
                   </View>
                   <View style={styles.heroMetricDiv} />
@@ -872,6 +880,59 @@ export function YearlySavingsBreakdownModal({
                 "No recurring income set — tap to add",
                 "income",
               )}
+
+              {monthExtraIncomeTxs.length > 0 ? (
+                <View style={styles.section}>
+                  <View style={styles.sectionHeader}>
+                    <Text style={styles.sectionTitle}>Additional Income</Text>
+                    <Text style={[styles.sectionTotal, styles.positiveText]}>
+                      +{formatCents(activeMonthRow.extraIncomeCents, currency)}
+                    </Text>
+                  </View>
+                  <View style={styles.card}>
+                    {monthExtraIncomeTxs.map((tx, idx) => {
+                      const owner = memberLookup.get(tx.memberId);
+                      const isTogether = tx.budgetScope === "together";
+                      const accent = isTogether
+                        ? TOGETHER_ACCENT
+                        : owner
+                          ? getMemberSummaryColors(owner)
+                          : null;
+                      const isLast = idx === monthExtraIncomeTxs.length - 1;
+                      return (
+                        <View
+                          key={tx.id}
+                          style={[styles.recRow, !isLast && styles.rowDivider]}
+                        >
+                          <View
+                            style={[
+                              styles.dot,
+                              {
+                                backgroundColor:
+                                  accent?.color ?? COLORS.success,
+                              },
+                            ]}
+                          />
+                          <View style={styles.recMid}>
+                            <Text style={styles.recName} numberOfLines={1}>
+                              {formatMerchantDisplayName(tx.description)}
+                            </Text>
+                            <Text style={styles.recMeta} numberOfLines={1}>
+                              {isTogether
+                                ? "Together"
+                                : (owner?.displayName ?? "Personal")}{" "}
+                              · {tx.txDate}
+                            </Text>
+                          </View>
+                          <Text style={[styles.recAmt, styles.positiveText]}>
+                            +{formatCents(Math.abs(tx.amountCents), currency)}
+                          </Text>
+                        </View>
+                      );
+                    })}
+                  </View>
+                </View>
+              ) : null}
 
               {renderRecurringGroup(
                 "Fixed Monthly Bills",

@@ -1,5 +1,6 @@
 import {
   CATEGORY_ICON_KEYS,
+  INCOME_CATEGORY,
   type CategoryIconKey,
   type CategoryStyle,
 } from "@budget-app/shared";
@@ -9,9 +10,11 @@ export type CategoryIconName = CategoryIconKey;
 export interface CategoryColorSwatch {
   id: string;
   label: string;
+  /** Accessible primary category hue used consistently on swatches, icons, and light bars (>= 4.5:1 on white and bg). */
   color: string;
-  /** Vivid Apple HIG dark-mode graphic hue for bar segments on obsidian (#111214) cards only. */
+  /** Same-hue partner (<= 4° drift) lifted strictly for >= 5:1 legibility on obsidian (#111214) hero bars. */
   darkColor: string;
+  /** Soft light-surface tint derived from `color`. */
   bg: string;
 }
 
@@ -25,34 +28,64 @@ export interface CategoryVisual {
   shortLabel: string;
   icon: CategoryIconName;
   color: string;
-  /** Vivid Apple HIG dark-mode graphic hue for bar segments on obsidian (#111214) cards only. */
+  /** Same-hue tone for bar segments on obsidian (#111214) cards only. */
   darkColor: string;
   bg: string;
 }
 
 /**
- * Curated 16-swatch AA-accessible category colour palette.
- * Includes the exact 8 canonical default hues so every built-in category
- * highlights its matching swatch when edited.
+ * Curated 16-swatch spectrum palette spaced for clear visual separation.
+ * Every swatch meets WCAG AA (>= 4.5:1 on `#FFFFFF` and its paired `bg`),
+ * and pairs with a same-hue `darkColor` (>= 5:1 on `#111214`, <= 4° hue shift)
+ * so categories stay recognisable and identical in hue on every screen.
  */
 export const CATEGORY_COLOR_SWATCHES: ReadonlyArray<CategoryColorSwatch> = [
-  { id: "green", label: "Green", color: "#1B6E30", darkColor: "#30D158", bg: "#EAF7ED" },
-  { id: "emerald", label: "Emerald", color: "#0D6B4B", darkColor: "#34D399", bg: "#E7F7F1" },
-  { id: "teal", label: "Teal", color: "#0C6962", darkColor: "#2DD4BF", bg: "#E6F7F5" },
-  { id: "cyan", label: "Cyan", color: "#066788", darkColor: "#64D2FF", bg: "#E8F6FC" },
-  { id: "sky", label: "Sky", color: "#045E91", darkColor: "#38BDF8", bg: "#E8F5FD" },
-  { id: "blue", label: "Blue", color: "#005EC4", darkColor: "#0A84FF", bg: "#EBF3FF" },
-  { id: "indigo", label: "Indigo", color: "#423EB5", darkColor: "#5E5CE6", bg: "#EFEFFD" },
-  { id: "violet", label: "Violet", color: "#6D28D9", darkColor: "#A78BFA", bg: "#F2ECFE" },
-  { id: "purple", label: "Purple", color: "#7C369E", darkColor: "#BF5AF2", bg: "#F5ECFC" },
-  { id: "magenta", label: "Magenta", color: "#A21CAF", darkColor: "#E879F9", bg: "#FAEFFC" },
-  { id: "rose", label: "Rose", color: "#B81845", darkColor: "#FF375F", bg: "#FFEBF0" },
-  { id: "red", label: "Red", color: "#B91C1C", darkColor: "#FF453A", bg: "#FEECEC" },
-  { id: "orange", label: "Orange", color: "#B5390A", darkColor: "#FF6933", bg: "#FFF0E8" },
-  { id: "amber", label: "Amber", color: "#9E4F00", darkColor: "#FF9F0A", bg: "#FFF4E5" },
-  { id: "brown", label: "Brown", color: "#7C4A21", darkColor: "#C68B59", bg: "#F6EFE9" },
-  { id: "slate", label: "Slate", color: "#545458", darkColor: "#98989D", bg: "#EEEEF0" },
+  { id: "red", label: "Red", color: "#C81E1E", darkColor: "#F05252", bg: "#FDE8E8" },
+  { id: "coral", label: "Coral", color: "#C23B22", darkColor: "#F47158", bg: "#FDECE8" },
+  { id: "orange", label: "Orange", color: "#BD4B00", darkColor: "#FB8C3C", bg: "#FFF0E3" },
+  { id: "gold", label: "Gold", color: "#8F6200", darkColor: "#EAB308", bg: "#FCF5DC" },
+  { id: "olive", label: "Olive", color: "#4E6B0A", darkColor: "#A3C93A", bg: "#F1F7E1" },
+  { id: "green", label: "Green", color: "#157A36", darkColor: "#34C769", bg: "#E6F7EC" },
+  { id: "pine", label: "Pine", color: "#0F6248", darkColor: "#2EB88B", bg: "#E4F5EF" },
+  { id: "teal", label: "Teal", color: "#0B6E75", darkColor: "#2CC4CF", bg: "#E4F6F7" },
+  { id: "sky", label: "Sky", color: "#0369A1", darkColor: "#38BDF8", bg: "#E6F4FD" },
+  { id: "blue", label: "Blue", color: "#0B57D0", darkColor: "#4C8DF6", bg: "#E8F0FE" },
+  { id: "indigo", label: "Indigo", color: "#3F38C7", darkColor: "#7C75FA", bg: "#ECEBFE" },
+  { id: "purple", label: "Purple", color: "#7928CA", darkColor: "#B56CF5", bg: "#F4EAFC" },
+  { id: "magenta", label: "Magenta", color: "#AD1488", darkColor: "#EC5EC9", bg: "#FCE8F7" },
+  { id: "pink", label: "Pink", color: "#C2185B", darkColor: "#F4629B", bg: "#FDE8F1" },
+  { id: "brown", label: "Brown", color: "#6E4123", darkColor: "#B9815A", bg: "#F4ECE6" },
+  { id: "slate", label: "Slate", color: "#4B5563", darkColor: "#9CA3AF", bg: "#ECEFF2" },
 ];
+
+const SWATCH_BY_ID = new Map(CATEGORY_COLOR_SWATCHES.map((s) => [s.id, s]));
+const swatchOf = (id: string): CategoryColorSwatch => SWATCH_BY_ID.get(id)!;
+
+/** Maps earlier palette hex values cleanly onto the aligned 16-swatch tokens. */
+const LEGACY_SWATCH_ALIASES: Readonly<Record<string, string>> = {
+  "#1B6E30": "green",
+  "#15803D": "green",
+  "#0D6B4B": "pine",
+  "#0C6962": "teal",
+  "#0F766E": "teal",
+  "#066788": "teal",
+  "#045E91": "sky",
+  "#005EC4": "blue",
+  "#0066D6": "blue",
+  "#423EB5": "indigo",
+  "#6D28D9": "purple",
+  "#7C369E": "purple",
+  "#A21CAF": "magenta",
+  "#B81845": "pink",
+  "#BE123C": "pink",
+  "#B91C1C": "red",
+  "#B5390A": "coral",
+  "#C2410C": "orange",
+  "#9E4F00": "orange",
+  "#B45309": "gold",
+  "#7C4A21": "brown",
+  "#545458": "slate",
+};
 
 /**
  * Curated 41 verified Ionicons outline icons grouped across everyday
@@ -140,16 +173,17 @@ function relativeLuminance(r: number, g: number, b: number): number {
 
 /**
  * Resolves a stored `#RRGGBB` hex to matching light/dark/soft-background tones.
- * Exact curated swatches return their hand-tuned tokens; arbitrary valid hex
- * values derive luminance-clamped tones so badges stay legible on light and
- * dark surfaces. Returns `null` when `hex` is malformed.
+ * Exact and legacy curated swatches resolve to their canonical aligned tokens so
+ * pickers always highlight the active colour and all surfaces share one hue.
+ * Arbitrary valid hex values derive luminance-clamped tones preserving hue.
  */
 export function resolveCategorySwatch(
   hex: string | null | undefined,
 ): Pick<CategoryVisual, "color" | "darkColor" | "bg"> | null {
   const clean = (hex ?? "").trim().toUpperCase();
   if (!HEX_COLOR_RE.test(clean)) return null;
-  const preset = SWATCH_BY_HEX.get(clean);
+  const aliasId = LEGACY_SWATCH_ALIASES[clean];
+  const preset = SWATCH_BY_HEX.get(clean) ?? (aliasId ? SWATCH_BY_ID.get(aliasId) : undefined);
   if (preset) {
     return {
       color: preset.color,
@@ -174,7 +208,7 @@ export function resolveCategorySwatch(
   let dr = r;
   let dg = g;
   let db = b;
-  // Lift dark colours for visibility on obsidian summary bars.
+  // Lift dark colours proportionally toward white to keep the same hue angle on obsidian cards.
   for (let i = 0; i < 8 && relativeLuminance(dr, dg, db) < 0.28; i += 1) {
     dr = dr + (255 - dr) * 0.24;
     dg = dg + (255 - dg) * 0.24;
@@ -194,75 +228,44 @@ export function resolveCategorySwatch(
   };
 }
 
+function makeVisual(
+  label: string,
+  shortLabel: string,
+  icon: CategoryIconName,
+  swatchId: string,
+): CategoryVisual {
+  const s = swatchOf(swatchId);
+  return {
+    label,
+    shortLabel,
+    icon,
+    color: s.color,
+    darkColor: s.darkColor,
+    bg: s.bg,
+  };
+}
+
 /**
- * Semantic iOS category palette used solely for category badges, donut arcs,
- * and spending mix bars while preserving canonical uppercase storage keys.
+ * Canonical category visuals anchored directly to widely spaced swatches
+ * (`green` 140°, `orange` 24°, `pink` 336°, `blue` 217°, `indigo` 243°,
+ * `purple` 270°, `teal` 184°, `slate` neutral) so every default category
+ * matches its picker dot identically and stands apart in bars and rows.
  */
 const CATEGORY_VISUALS: Record<string, CategoryVisual> = {
-  GROCERIES: {
-    label: "Groceries",
-    shortLabel: "Groceries",
-    icon: "basket-outline",
-    color: "#1B6E30",
-    darkColor: "#30D158",
-    bg: "#EAF7ED",
-  },
-  "DINING OUT": {
-    label: "Dining Out",
-    shortLabel: "Dining",
-    icon: "restaurant-outline",
-    color: "#9E4F00",
-    darkColor: "#FF9F0A",
-    bg: "#FFF4E5",
-  },
-  SHOPPING: {
-    label: "Shopping",
-    shortLabel: "Shopping",
-    icon: "bag-handle-outline",
-    color: "#B81845",
-    darkColor: "#FF375F",
-    bg: "#FFEBF0",
-  },
-  TRAVEL: {
-    label: "Travel",
-    shortLabel: "Travel",
-    icon: "airplane-outline",
-    color: "#005EC4",
-    darkColor: "#0A84FF",
-    bg: "#EBF3FF",
-  },
-  AUTO: {
-    label: "Auto",
-    shortLabel: "Auto",
-    icon: "car-outline",
-    color: "#423EB5",
-    darkColor: "#5E5CE6",
-    bg: "#EFEFFD",
-  },
-  ENTERTAINMENT: {
-    label: "Entertainment",
-    shortLabel: "Fun",
-    icon: "film-outline",
-    color: "#7C369E",
-    darkColor: "#BF5AF2",
-    bg: "#F5ECFC",
-  },
-  "PERSONAL CARE": {
-    label: "Personal Care",
-    shortLabel: "Care",
-    icon: "sparkles-outline",
-    color: "#066788",
-    darkColor: "#64D2FF",
-    bg: "#E8F6FC",
-  },
-  UNCATEGORISED: {
-    label: "Uncategorised",
-    shortLabel: "Other",
-    icon: "ellipsis-horizontal-circle-outline",
-    color: "#545458",
-    darkColor: "#98989D",
-    bg: "#EEEEF0",
-  },
+  GROCERIES: makeVisual("Groceries", "Groceries", "basket-outline", "green"),
+  "DINING OUT": makeVisual("Dining Out", "Dining", "restaurant-outline", "orange"),
+  SHOPPING: makeVisual("Shopping", "Shopping", "bag-handle-outline", "pink"),
+  TRAVEL: makeVisual("Travel", "Travel", "airplane-outline", "sky"),
+  AUTO: makeVisual("Auto", "Auto", "car-outline", "indigo"),
+  ENTERTAINMENT: makeVisual("Entertainment", "Fun", "film-outline", "purple"),
+  "PERSONAL CARE": makeVisual("Personal Care", "Care", "sparkles-outline", "teal"),
+  UNCATEGORISED: makeVisual(
+    "Uncategorised",
+    "Other",
+    "ellipsis-horizontal-circle-outline",
+    "slate",
+  ),
+  [INCOME_CATEGORY]: makeVisual("Income", "Income", "cash-outline", "green"),
 };
 
 const SUGGESTION_RULES: ReadonlyArray<{
@@ -316,22 +319,24 @@ function toTitleCase(raw: string): string {
     );
 }
 
-const CUSTOM_CATEGORY_PALETTES: ReadonlyArray<{
-  color: string;
-  darkColor: string;
-  bg: string;
-}> = [
-  { color: "#0066D6", darkColor: "#0A84FF", bg: "#EBF3FF" },
-  { color: "#0F766E", darkColor: "#2DD4BF", bg: "#E6F7F5" },
-  { color: "#B45309", darkColor: "#FBBF24", bg: "#FEF6E4" },
-  { color: "#6D28D9", darkColor: "#A78BFA", bg: "#F2ECFE" },
-  { color: "#BE123C", darkColor: "#FB7185", bg: "#FDECEF" },
-  { color: "#0369A1", darkColor: "#38BDF8", bg: "#E8F5FD" },
-  { color: "#15803D", darkColor: "#4ADE80", bg: "#EAF8EE" },
-  { color: "#C2410C", darkColor: "#FB923C", bg: "#FFF1E8" },
+/**
+ * Fallback colours for custom categories without an explicit saved override.
+ * Drawn directly from the 8 non-default swatches in `CATEGORY_COLOR_SWATCHES`
+ * so custom categories stay distinct from built-ins and always highlight their
+ * matching dot inside `CategoryStylePicker`.
+ */
+const CUSTOM_CATEGORY_PALETTES: ReadonlyArray<CategoryColorSwatch> = [
+  swatchOf("olive"),
+  swatchOf("gold"),
+  swatchOf("magenta"),
+  swatchOf("brown"),
+  swatchOf("coral"),
+  swatchOf("pine"),
+  swatchOf("blue"),
+  swatchOf("red"),
 ];
 
-function pickCustomPalette(upperName: string) {
+function pickCustomPalette(upperName: string): CategoryColorSwatch {
   let hash = 0;
   for (let i = 0; i < upperName.length; i += 1) {
     hash = (hash * 31 + upperName.charCodeAt(i)) >>> 0;
@@ -354,7 +359,9 @@ function normalizeStyleMap(
     if (!upper || !value || typeof value !== "object") continue;
     const entry: CategoryStyle = {};
     if (typeof value.color === "string" && HEX_COLOR_RE.test(value.color.trim().toUpperCase())) {
-      entry.color = value.color.trim().toUpperCase();
+      const upperHex = value.color.trim().toUpperCase();
+      const aliasId = LEGACY_SWATCH_ALIASES[upperHex];
+      entry.color = aliasId ? swatchOf(aliasId).color : upperHex;
     }
     if (typeof value.icon === "string") {
       const trimmedIcon = value.icon.trim();
@@ -415,6 +422,7 @@ export function getCategoryVisual(
   const clean = (category ?? "").trim();
   const upper = clean.length === 0 ? "UNCATEGORISED" : clean.toUpperCase();
   const base = getDefaultCategoryVisual(clean);
+  if (upper === INCOME_CATEGORY) return base;
   const styleSource =
     overrides !== undefined ? normalizeStyleMap(overrides) : activeCategoryStyles;
   const override = styleSource[upper];

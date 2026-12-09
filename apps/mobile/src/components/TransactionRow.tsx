@@ -2,6 +2,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { formatCents, type BudgetTransaction } from "@budget-app/shared";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { getCategoryVisual } from "../lib/categories";
+import { isIncomeTransaction } from "../lib/summary";
 import { formatMerchantDisplayName } from "../lib/transactions";
 import { COLORS, RADIUS, SPACING } from "../theme";
 
@@ -83,11 +84,12 @@ export function TransactionRow({
     );
   }
 
+  const isIncome = isIncomeTransaction(item);
   const metaParts = [
     vis.label,
     payerName || null,
     showScopeBadge && item.budgetScope === "together" ? "Together" : null,
-    isRefund ? "Credit" : null,
+    isRefund && !isIncome ? "Credit" : null,
   ].filter(Boolean);
 
   return (

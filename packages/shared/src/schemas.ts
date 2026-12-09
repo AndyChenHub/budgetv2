@@ -22,12 +22,20 @@ const categoryNameSchema = z
     z
       .string()
       .min(1, "Category name is required")
-      .max(40, "Category name must be 40 characters or fewer"),
+      .max(40, "Category name must be 40 characters or fewer")
+      .refine(
+        (name) => name !== "INCOME",
+        "Income is reserved for logged income entries",
+      ),
   );
 
 export const MAX_AMOUNT_CENTS = 99_999_999_99;
 export const PROTECTED_CATEGORY = "UNCATEGORISED";
+export const INCOME_CATEGORY = "INCOME";
 export const MAX_HOUSEHOLD_CATEGORIES = 30;
+
+export const isIncomeCategory = (raw: string | null | undefined): boolean =>
+  (raw ?? "").trim().toUpperCase() === INCOME_CATEGORY;
 
 const signedAmountCentsSchema = z
   .number()
@@ -263,6 +271,16 @@ export const deleteCategorySchema = z.object({
 });
 
 export type DeleteCategoryInput = z.input<typeof deleteCategorySchema>;
+
+export const reorderCategoriesSchema = z.object({
+  householdId: z.guid(),
+  categories: z
+    .array(nonEmptyTrimmed("Category", 80))
+    .min(1, "At least one category is required")
+    .max(MAX_HOUSEHOLD_CATEGORIES),
+});
+
+export type ReorderCategoriesInput = z.input<typeof reorderCategoriesSchema>;
 
 export const setYearlySavingsGoalSchema = z.object({
   householdId: z.guid(),

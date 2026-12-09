@@ -15,6 +15,7 @@ import {
   importBankStatementSchema,
   normalizeMerchant,
   renameCategorySchema,
+  reorderCategoriesSchema,
   setCategoryBudgetSchema,
   setCategoryStyleSchema,
   setSharedCategoryBudgetSchema,
@@ -37,6 +38,7 @@ import {
   type Member,
   type RecurringItem,
   type RenameCategoryInput,
+  type ReorderCategoriesInput,
   type SetCategoryBudgetInput,
   type SetCategoryStyleInput,
   type SetSharedCategoryBudgetInput,
@@ -83,6 +85,7 @@ export interface BudgetRepository {
   setSharedCategoryBudget(input: SetSharedCategoryBudgetInput): Promise<Household>;
   addCategory(input: AddCategoryInput): Promise<Household>;
   renameCategory(input: RenameCategoryInput): Promise<Household>;
+  reorderCategories(input: ReorderCategoriesInput): Promise<Household>;
   setCategoryStyle(input: SetCategoryStyleInput): Promise<Household>;
   deleteCategory(input: DeleteCategoryInput): Promise<Household>;
   setYearlySavingsGoal(input: SetYearlySavingsGoalInput): Promise<Household>;
@@ -508,6 +511,21 @@ export class SupabaseBudgetRepository implements BudgetRepository {
     });
     if (error || !data) {
       throw new Error(error?.message ?? "Failed to rename category");
+    }
+    return mapHouseholdRow(data as Record<string, unknown>);
+  }
+
+  async reorderCategories(input: ReorderCategoriesInput): Promise<Household> {
+    const parsed = reorderCategoriesSchema.parse(input);
+    const { data, error } = await this.client.rpc(
+      "reorder_household_categories",
+      {
+        p_household_id: parsed.householdId,
+        p_categories: parsed.categories,
+      },
+    );
+    if (error || !data) {
+      throw new Error(error?.message ?? "Failed to reorder categories");
     }
     return mapHouseholdRow(data as Record<string, unknown>);
   }
@@ -1430,6 +1448,43 @@ export class DemoBudgetRepository implements BudgetRepository {
         ? { ...r, categoryType: parsed.newName }
         : r,
     );
+    return this.cloneHousehold();
+  }
+
+  async reorderCategories(input: ReorderCategoriesInput): Promise<Household> {
+    const parsed = reorderCategoriesSchema.parse(input);
+    if (parsed.categories.length !== this.household.categories.length) {
+      throw new Error(
+        "Category order must include every existing household category",
+      );
+    }
+    const byUpper = new Map(
+      this.household.categories.map((c) => [c.trim().toUpperCase(), c]),
+    );
+    const seen = new Set<string>();
+    const reordered: string[] = [];
+    let fallback: string | null = null;
+    for (const raw of parsed.categories) {
+      const key = raw.trim().toUpperCase();
+      const matched = byUpper.get(key);
+      if (!matched || seen.has(key)) {
+        throw new Error(
+          !matched
+            ? `Unknown category "${raw}" in reorder list`
+            : "Category order contains blank or duplicate entries",
+        );
+      }
+      seen.add(key);
+      if (key === PROTECTED_CATEGORY) {
+        fallback = matched;
+      } else {
+        reordered.push(matched);
+      }
+    }
+    this.household = {
+      ...this.household,
+      categories: fallback ? [...reordered, fallback] : reordered,
+    };
     return this.cloneHousehold();
   }
 

@@ -109,11 +109,27 @@ describe("UI & analytics helpers", () => {
     }
     expect(isValidCategoryIcon("nonexistent-icon-xyz")).toBe(false);
 
-    // Preset swatch resolves to exact tuned tokens (case-insensitive)
+    // Preset and legacy swatches resolve to aligned canonical tokens (case-insensitive)
+    expect(resolveCategorySwatch("#0f6248")).toEqual({
+      color: "#0F6248",
+      darkColor: "#2EB88B",
+      bg: "#E4F5EF",
+    });
     expect(resolveCategorySwatch("#0d6b4b")).toEqual({
-      color: "#0D6B4B",
-      darkColor: "#34D399",
-      bg: "#E7F7F1",
+      color: "#0F6248",
+      darkColor: "#2EB88B",
+      bg: "#E4F5EF",
+    });
+    // Every unstyled custom category picks directly from the curated 16-swatch list
+    const swatchHexSet = new Set(CATEGORY_COLOR_SWATCHES.map((s) => s.color));
+    for (const sample of ["PET SUPPLIES", "COFFEE CLUB", "GYM", "CHILDCARE", "GIFTS", "BOOKS"]) {
+      expect(swatchHexSet.has(getDefaultCategoryVisual(sample).color)).toBe(true);
+    }
+    // Reserved INCOME visual stays fixed green with cash icon
+    expect(getCategoryVisual("INCOME")).toMatchObject({
+      label: "Income",
+      icon: "cash-outline",
+      color: "#157A36",
     });
     // Arbitrary bright and dark hexes derive clamped valid hex triples; malformed returns null
     const pale = resolveCategorySwatch("#F9FAFB");
@@ -125,12 +141,12 @@ describe("UI & analytics helpers", () => {
     expect(deep?.darkColor).not.toBe("#050A14");
     expect(resolveCategorySwatch("not-a-hex")).toBeNull();
 
-    // Explicit overrides stay stateless and ignore invalid fields
+    // Explicit overrides stay stateless (mapping legacy hexes cleanly) and ignore invalid fields
     const overridden = getCategoryVisual("PETS", {
-      pets: { color: "#6d28d9", icon: "paw-outline" },
+      pets: { color: "#7928ca", icon: "paw-outline" },
     });
-    expect(overridden.color).toBe("#6D28D9");
-    expect(overridden.bg).toBe("#F2ECFE");
+    expect(overridden.color).toBe("#7928CA");
+    expect(overridden.bg).toBe("#F4EAFC");
     expect(overridden.icon).toBe("paw-outline");
     expect(getDefaultCategoryVisual("PETS").icon).toBe("pricetag-outline");
     expect(
@@ -145,15 +161,15 @@ describe("UI & analytics helpers", () => {
     // Module-level active styles update defaults (including empty/UNCATEGORISED) and clear cleanly
     try {
       setActiveCategoryStyles({
-        groceries: { color: "#0C6962", icon: "cart-outline" },
-        UNCATEGORISED: { color: "#7C4A21", icon: "receipt-outline" },
+        groceries: { color: "#0B6E75", icon: "cart-outline" },
+        UNCATEGORISED: { color: "#6E4123", icon: "receipt-outline" },
       });
       expect(getCategoryVisual("GROCERIES")).toMatchObject({
-        color: "#0C6962",
+        color: "#0B6E75",
         icon: "cart-outline",
       });
       expect(getCategoryVisual("")).toMatchObject({
-        color: "#7C4A21",
+        color: "#6E4123",
         icon: "receipt-outline",
       });
       // Explicit null override bypasses active styles

@@ -1,9 +1,17 @@
-import type {
-  BudgetScope,
-  BudgetTransaction,
-  Member,
-  RecurringItem,
+import {
+  isIncomeCategory,
+  type BudgetScope,
+  type BudgetTransaction,
+  type Member,
+  type RecurringItem,
 } from "@budget-app/shared";
+
+/** True when a logged/pending transaction represents additional income (not an expense refund). */
+export function isIncomeTransaction(
+  tx: Pick<BudgetTransaction, "categoryType" | "amountCents">,
+): boolean {
+  return tx.amountCents < 0 && isIncomeCategory(tx.categoryType);
+}
 
 /** Scope key used across Home, Summary, and Yearly Savings views: `"all"`, `"together"`, or a member UUID. */
 export type BudgetScopeKey = "all" | "together" | string;
@@ -84,10 +92,15 @@ export interface MonthlyCashflow {
   variableSpentCents: number;
   recurringExpenseCents: number;
   recurringIncomeCents: number;
+  /** One-off / additional income logged directly in this month (`categoryType = "INCOME"`). */
+  extraIncomeCents: number;
+  /** Combined recurring baseline income plus additional logged income for this month. */
+  totalIncomeCents: number;
   totalOutflowCents: number;
   netCashflowCents: number;
   activeExpenseCount: number;
   activeIncomeCount: number;
+  extraIncomeCount: number;
 }
 
 /** Integer-cent monthly cashflow combining active recurring baseline items with logged transactions. */
@@ -98,10 +111,17 @@ export function computeMonthlyCashflow(
   scopeKey: BudgetScopeKey,
 ): MonthlyCashflow {
   let variableSpentCents = 0;
+  let extraIncomeCents = 0;
+  let extraIncomeCount = 0;
   for (const tx of transactions) {
     if (tx.status !== "logged" || !tx.txDate.startsWith(monthKey)) continue;
     if (!matchesBudgetViewScope(tx, scopeKey)) continue;
-    variableSpentCents += tx.amountCents;
+    if (isIncomeTransaction(tx)) {
+      extraIncomeCents += Math.abs(tx.amountCents);
+      extraIncomeCount += 1;
+    } else {
+      variableSpentCents += tx.amountCents;
+    }
   }
 
   let recurringExpenseCents = 0;
@@ -120,6 +140,7 @@ export function computeMonthlyCashflow(
     }
   }
 
+  const totalIncomeCents = recurringIncomeCents + extraIncomeCents;
   const totalOutflowCents = variableSpentCents + recurringExpenseCents;
   return {
     monthKey,
@@ -127,10 +148,13 @@ export function computeMonthlyCashflow(
     variableSpentCents,
     recurringExpenseCents,
     recurringIncomeCents,
+    extraIncomeCents,
+    totalIncomeCents,
     totalOutflowCents,
-    netCashflowCents: recurringIncomeCents - totalOutflowCents,
+    netCashflowCents: totalIncomeCents - totalOutflowCents,
     activeExpenseCount,
     activeIncomeCount,
+    extraIncomeCount,
   };
 }
 
@@ -141,6 +165,8 @@ export interface YearlyCashflow {
   ytdVariableSpentCents: number;
   ytdRecurringExpenseCents: number;
   ytdRecurringIncomeCents: number;
+  ytdExtraIncomeCents: number;
+  ytdTotalIncomeCents: number;
   ytdTotalOutflowCents: number;
   ytdNetSavingsCents: number;
   hasIncomeConfigured: boolean;
@@ -162,12 +188,17 @@ export function computeYearlyCashflow(
   const endKey = `${String(year).padStart(4, "0")}-${String(safeMonth).padStart(2, "0")}`;
 
   let ytdVariableSpentCents = 0;
+  let ytdExtraIncomeCents = 0;
   for (const tx of transactions) {
     if (tx.status !== "logged" || tx.txDate.length < 7) continue;
     const mk = tx.txDate.slice(0, 7);
     if (mk < startKey || mk > endKey) continue;
     if (!matchesBudgetViewScope(tx, scopeKey)) continue;
-    ytdVariableSpentCents += tx.amountCents;
+    if (isIncomeTransaction(tx)) {
+      ytdExtraIncomeCents += Math.abs(tx.amountCents);
+    } else {
+      ytdVariableSpentCents += tx.amountCents;
+    }
   }
 
   let monthlyExpenseCents = 0;
@@ -184,6 +215,7 @@ export function computeYearlyCashflow(
 
   const ytdRecurringExpenseCents = monthlyExpenseCents * safeMonth;
   const ytdRecurringIncomeCents = monthlyIncomeCents * safeMonth;
+  const ytdTotalIncomeCents = ytdRecurringIncomeCents + ytdExtraIncomeCents;
   const ytdTotalOutflowCents = ytdVariableSpentCents + ytdRecurringExpenseCents;
 
   return {
@@ -193,9 +225,11 @@ export function computeYearlyCashflow(
     ytdVariableSpentCents,
     ytdRecurringExpenseCents,
     ytdRecurringIncomeCents,
+    ytdExtraIncomeCents,
+    ytdTotalIncomeCents,
     ytdTotalOutflowCents,
-    ytdNetSavingsCents: ytdRecurringIncomeCents - ytdTotalOutflowCents,
-    hasIncomeConfigured: monthlyIncomeCents > 0,
+    ytdNetSavingsCents: ytdTotalIncomeCents - ytdTotalOutflowCents,
+    hasIncomeConfigured: monthlyIncomeCents > 0 || ytdExtraIncomeCents > 0,
   };
 }
 
@@ -205,6 +239,8 @@ export interface YearlyMonthSavingsRow {
   label: string; // e.g. "January"
   shortLabel: string; // e.g. "Jan"
   recurringIncomeCents: number;
+  extraIncomeCents: number;
+  totalIncomeCents: number;
   recurringExpenseCents: number;
   variableSpentCents: number;
   totalOutflowCents: number;
@@ -254,25 +290,46 @@ export function computeYearlyMonthlySavings(
     }
   }
 
-  const spendByMonth = new Map<number, { spentCents: number; count: number }>();
+  const byMonth = new Map<
+    number,
+    { spentCents: number; extraIncomeCents: number; count: number }
+  >();
   for (const tx of transactions) {
     if (tx.status !== "logged" || !tx.txDate.startsWith(yearPrefix)) continue;
     const mNum = Number(tx.txDate.slice(5, 7));
     if (!Number.isInteger(mNum) || mNum < 1 || mNum > safeMonth) continue;
     if (!matchesBudgetViewScope(tx, scopeKey)) continue;
-    const prev = spendByMonth.get(mNum) ?? { spentCents: 0, count: 0 };
-    spendByMonth.set(mNum, {
-      spentCents: prev.spentCents + tx.amountCents,
-      count: prev.count + 1,
-    });
+    const prev = byMonth.get(mNum) ?? {
+      spentCents: 0,
+      extraIncomeCents: 0,
+      count: 0,
+    };
+    if (isIncomeTransaction(tx)) {
+      byMonth.set(mNum, {
+        spentCents: prev.spentCents,
+        extraIncomeCents: prev.extraIncomeCents + Math.abs(tx.amountCents),
+        count: prev.count + 1,
+      });
+    } else {
+      byMonth.set(mNum, {
+        spentCents: prev.spentCents + tx.amountCents,
+        extraIncomeCents: prev.extraIncomeCents,
+        count: prev.count + 1,
+      });
+    }
   }
 
   const rows: YearlyMonthSavingsRow[] = [];
   let runningCents = 0;
   for (let m = 1; m <= safeMonth; m += 1) {
-    const agg = spendByMonth.get(m) ?? { spentCents: 0, count: 0 };
+    const agg = byMonth.get(m) ?? {
+      spentCents: 0,
+      extraIncomeCents: 0,
+      count: 0,
+    };
+    const totalIncomeCents = monthlyIncomeCents + agg.extraIncomeCents;
     const totalOutflowCents = monthlyExpenseCents + agg.spentCents;
-    const netSavingsCents = monthlyIncomeCents - totalOutflowCents;
+    const netSavingsCents = totalIncomeCents - totalOutflowCents;
     runningCents += netSavingsCents;
     const fullName = FULL_MONTH_NAMES[m - 1]!;
     rows.push({
@@ -281,6 +338,8 @@ export function computeYearlyMonthlySavings(
       label: fullName,
       shortLabel: fullName.slice(0, 3),
       recurringIncomeCents: monthlyIncomeCents,
+      extraIncomeCents: agg.extraIncomeCents,
+      totalIncomeCents,
       recurringExpenseCents: monthlyExpenseCents,
       variableSpentCents: agg.spentCents,
       totalOutflowCents,
@@ -612,6 +671,7 @@ export function computeMonthlyTrend(
   >();
   for (const tx of transactions) {
     if (tx.status !== "logged" || tx.txDate.length < 7) continue;
+    if (isIncomeTransaction(tx)) continue;
     if (!matchesBudgetViewScope(tx, scopeKey)) continue;
     const mk = tx.txDate.slice(0, 7);
     const prev = totals.get(mk) ?? { totalCents: 0, count: 0 };
@@ -699,6 +759,7 @@ export function computeMonthlySummary(
   const logged = transactions.filter(
     (t) =>
       t.status === "logged" &&
+      !isIncomeTransaction(t) &&
       t.txDate.startsWith(monthKey) &&
       matchesBudgetViewScope(t, scopeKey),
   );
@@ -973,7 +1034,7 @@ export function computeCategoryDetailBreakdown(
   >();
 
   for (const tx of transactions) {
-    if (tx.status !== "logged") continue;
+    if (tx.status !== "logged" || isIncomeTransaction(tx)) continue;
     if (!matchesBudgetViewScope(tx, scopeKey)) continue;
 
     const txCat = tx.categoryType?.trim() || "UNCATEGORISED";

@@ -1,6 +1,8 @@
 import { Ionicons } from "@expo/vector-icons";
 import {
+  INCOME_CATEGORY,
   centsToDecimalNumber,
+  isIncomeCategory,
   isValidIsoDate,
   parseCurrencyToCents,
   type BudgetScope,
@@ -21,7 +23,7 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { getLocalTodayIso } from "../lib/id";
-import { TOGETHER_ACCENT } from "../lib/summary";
+import { TOGETHER_ACCENT, isIncomeTransaction } from "../lib/summary";
 import { COLORS, RADIUS, SHADOWS, SPACING, getCurrencySymbol } from "../theme";
 import { CategoryPicker } from "./CategoryPicker";
 
@@ -79,7 +81,9 @@ export function TransactionEditorModal({
   const [txDate, setTxDate] = useState(getLocalTodayIso());
   const [description, setDescription] = useState("");
   const [amountText, setAmountText] = useState("");
-  const [isRefund, setIsRefund] = useState(false);
+  const [entryKind, setEntryKind] = useState<"expense" | "refund" | "income">(
+    "expense",
+  );
   const [budgetScope, setBudgetScope] = useState<BudgetScope>("personal");
   const [categoryType, setCategoryType] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -114,9 +118,12 @@ export function TransactionEditorModal({
     setError(null);
     setSaving(false);
     if (transaction) {
+      const txIsIncome = isIncomeTransaction(transaction);
       setTxDate(transaction.txDate);
       setDescription(transaction.description);
-      setIsRefund(transaction.amountCents < 0);
+      setEntryKind(
+        txIsIncome ? "income" : transaction.amountCents < 0 ? "refund" : "expense",
+      );
       setBudgetScope(
         mode === "approve"
           ? defaultBudgetScope
@@ -125,22 +132,38 @@ export function TransactionEditorModal({
       setAmountText(
         centsToDecimalNumber(Math.abs(transaction.amountCents)).toFixed(2),
       );
-      setCategoryType(transaction.categoryType);
+      setCategoryType(
+        txIsIncome ? INCOME_CATEGORY : transaction.categoryType,
+      );
     } else {
       setTxDate(getLocalTodayIso());
       setDescription("");
-      setIsRefund(false);
+      setEntryKind("expense");
       setBudgetScope(defaultBudgetScope);
       setAmountText("");
       setCategoryType(categories[0] ?? "UNCATEGORISED");
     }
   }, [visible, transaction, mode, categories, defaultBudgetScope]);
 
-  // Preserve a removed custom category in the picker when viewing/editing an existing entry.
+  const isIncome = entryKind === "income";
+  const isInflow = entryKind === "refund" || entryKind === "income";
+
+  function handleSelectEntryKind(next: "expense" | "refund" | "income") {
+    setEntryKind(next);
+    setError(null);
+    if (next === "income") {
+      setCategoryType(INCOME_CATEGORY);
+    } else if (isIncomeCategory(categoryType)) {
+      setCategoryType(categories[0] ?? "UNCATEGORISED");
+    }
+  }
+
+  // Preserve a removed custom category in the picker when viewing/editing an existing expense/refund.
   const pickerCategories = useMemo(() => {
     if (
       categoryType &&
       categoryType.trim().length > 0 &&
+      !isIncomeCategory(categoryType) &&
       !categories.includes(categoryType)
     ) {
       return [...categories, categoryType];
@@ -154,27 +177,35 @@ export function TransactionEditorModal({
   );
 
   const title = readOnly
-    ? isRefund
-      ? "Credit Details"
-      : "Expense Details"
+    ? isIncome
+      ? "Income Details"
+      : entryKind === "refund"
+        ? "Credit Details"
+        : "Expense Details"
     : mode === "approve"
       ? "Classify Transaction"
       : mode === "edit"
-        ? isRefund
-          ? "Edit Credit"
-          : "Edit Expense"
-        : isRefund
-          ? "Add Credit"
-          : "Add Expense";
+        ? isIncome
+          ? "Edit Income"
+          : entryKind === "refund"
+            ? "Edit Credit"
+            : "Edit Expense"
+        : isIncome
+          ? "Add Income"
+          : entryKind === "refund"
+            ? "Add Credit"
+            : "Add Expense";
 
   const primaryLabel =
     mode === "approve"
       ? "Approve & Log"
       : mode === "edit"
         ? "Save Changes"
-        : isRefund
-          ? "Log Credit"
-          : "Log Expense";
+        : isIncome
+          ? "Log Income"
+          : entryKind === "refund"
+            ? "Log Credit"
+            : "Log Expense";
 
   function setSavingSafe(next: boolean) {
     savingRef.current = next;
@@ -191,14 +222,18 @@ export function TransactionEditorModal({
     setError(null);
     const cleanDate = txDate.trim();
     const cleanDesc = description.trim();
-    const cleanCat = categoryType?.trim() ?? "";
+    const cleanCat = isIncome ? INCOME_CATEGORY : (categoryType?.trim() ?? "");
 
     if (!isValidIsoDate(cleanDate)) {
       setError("Enter a valid date (YYYY-MM-DD).");
       return;
     }
     if (cleanDesc.length === 0) {
-      setError("Transaction description is required.");
+      setError(
+        isIncome
+          ? "Income source description is required."
+          : "Transaction description is required.",
+      );
       return;
     }
     if (cleanCat.length === 0) {
@@ -209,7 +244,7 @@ export function TransactionEditorModal({
     let absCents: number;
     try {
       const parsed = parseCurrencyToCents(amountText, {
-        allowNegative: isRefund,
+        allowNegative: isInflow,
       });
       absCents = Math.abs(parsed);
     } catch (err) {
@@ -219,7 +254,7 @@ export function TransactionEditorModal({
       return;
     }
 
-    const signedCents = isRefund ? -absCents : absCents;
+    const signedCents = isInflow ? -absCents : absCents;
 
     setSavingSafe(true);
     try {
@@ -347,6 +382,8 @@ export function TransactionEditorModal({
           contentContainerStyle={styles.scrollContent}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="interactive"
+          alwaysBounceHorizontal={false}
+          showsHorizontalScrollIndicator={false}
         >
           {readOnly && ownerName ? (
             <View style={styles.readonlyBanner}>
@@ -416,48 +453,84 @@ export function TransactionEditorModal({
                 accessibilityLabel="Transaction type"
               >
                 <Pressable
-                  onPress={() => setIsRefund(false)}
+                  onPress={() => handleSelectEntryKind("expense")}
                   disabled={readOnly}
                   hitSlop={{ top: 4, bottom: 4 }}
                   style={({ pressed }) => [
                     styles.segBtn,
-                    !isRefund && styles.segBtnActive,
+                    entryKind === "expense" && styles.segBtnActive,
                     pressed && !readOnly && styles.pressed,
                   ]}
                   accessibilityRole="radio"
                   accessibilityLabel="Expense"
-                  aria-checked={!isRefund}
-                  accessibilityState={{ checked: !isRefund, disabled: readOnly }}
-                >
-                  <Text
-                    numberOfLines={1}
-                    style={[styles.segText, !isRefund && styles.segTextActive]}
-                  >
-                    Expense
-                  </Text>
-                </Pressable>
-                <Pressable
-                  onPress={() => setIsRefund(true)}
-                  disabled={readOnly}
-                  hitSlop={{ top: 4, bottom: 4 }}
-                  style={({ pressed }) => [
-                    styles.segBtn,
-                    isRefund && styles.segBtnRefundActive,
-                    pressed && !readOnly && styles.pressed,
-                  ]}
-                  accessibilityRole="radio"
-                  accessibilityLabel="Credit or refund"
-                  aria-checked={isRefund}
-                  accessibilityState={{ checked: isRefund, disabled: readOnly }}
+                  aria-checked={entryKind === "expense"}
+                  accessibilityState={{
+                    checked: entryKind === "expense",
+                    disabled: readOnly,
+                  }}
                 >
                   <Text
                     numberOfLines={1}
                     style={[
                       styles.segText,
-                      isRefund && styles.segTextRefundActive,
+                      entryKind === "expense" && styles.segTextActive,
                     ]}
                   >
-                    Credit / Refund
+                    Expense
+                  </Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => handleSelectEntryKind("refund")}
+                  disabled={readOnly}
+                  hitSlop={{ top: 4, bottom: 4 }}
+                  style={({ pressed }) => [
+                    styles.segBtn,
+                    entryKind === "refund" && styles.segBtnRefundActive,
+                    pressed && !readOnly && styles.pressed,
+                  ]}
+                  accessibilityRole="radio"
+                  accessibilityLabel="Credit or refund"
+                  aria-checked={entryKind === "refund"}
+                  accessibilityState={{
+                    checked: entryKind === "refund",
+                    disabled: readOnly,
+                  }}
+                >
+                  <Text
+                    numberOfLines={1}
+                    style={[
+                      styles.segText,
+                      entryKind === "refund" && styles.segTextRefundActive,
+                    ]}
+                  >
+                    Refund
+                  </Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => handleSelectEntryKind("income")}
+                  disabled={readOnly}
+                  hitSlop={{ top: 4, bottom: 4 }}
+                  style={({ pressed }) => [
+                    styles.segBtn,
+                    entryKind === "income" && styles.segBtnRefundActive,
+                    pressed && !readOnly && styles.pressed,
+                  ]}
+                  accessibilityRole="radio"
+                  accessibilityLabel="Income"
+                  aria-checked={entryKind === "income"}
+                  accessibilityState={{
+                    checked: entryKind === "income",
+                    disabled: readOnly,
+                  }}
+                >
+                  <Text
+                    numberOfLines={1}
+                    style={[
+                      styles.segText,
+                      entryKind === "income" && styles.segTextRefundActive,
+                    ]}
+                  >
+                    Income
                   </Text>
                 </Pressable>
               </View>
@@ -537,18 +610,20 @@ export function TransactionEditorModal({
 
               <View style={styles.field}>
                 <Text style={styles.label}>
-                  {isRefund
-                    ? `Credit Amount (${currencyCode})`
-                    : `Amount (${currencyCode})`}
+                  {isIncome
+                    ? `Income Amount (${currencyCode})`
+                    : entryKind === "refund"
+                      ? `Credit Amount (${currencyCode})`
+                      : `Amount (${currencyCode})`}
                 </Text>
                 <View style={styles.amountRow}>
                   <Text
                     style={[
                       styles.currencyPrefix,
-                      isRefund && styles.amountFieldRefund,
+                      isInflow && styles.amountFieldRefund,
                     ]}
                   >
-                    {isRefund ? `+${currencySymbol}` : currencySymbol}
+                    {isInflow ? `+${currencySymbol}` : currencySymbol}
                   </Text>
                   <TextInput
                     value={amountText}
@@ -559,7 +634,7 @@ export function TransactionEditorModal({
                     keyboardType="decimal-pad"
                     style={[
                       styles.amountField,
-                      isRefund && styles.amountFieldRefund,
+                      isInflow && styles.amountFieldRefund,
                     ]}
                     autoFocus={!readOnly && mode === "create"}
                     accessibilityLabel="Amount"
@@ -568,12 +643,18 @@ export function TransactionEditorModal({
               </View>
 
               <View style={styles.field}>
-                <Text style={styles.label}>Merchant / Description</Text>
+                <Text style={styles.label}>
+                  {isIncome ? "Source / Description" : "Merchant / Description"}
+                </Text>
                 <TextInput
                   value={description}
                   onChangeText={setDescription}
                   editable={!readOnly}
-                  placeholder="e.g. Coles, Opal, Corner Cafe"
+                  placeholder={
+                    isIncome
+                      ? "e.g. Rental income, Bonus, Freelance"
+                      : "e.g. Coles, Opal, Corner Cafe"
+                  }
                   placeholderTextColor={COLORS.inkMuted}
                   style={styles.input}
                   maxLength={200}
@@ -598,16 +679,24 @@ export function TransactionEditorModal({
                 />
               </View>
 
-              <View style={styles.field}>
-                <Text style={styles.label}>Category</Text>
-                <CategoryPicker
-                  categories={pickerCategories}
-                  selected={categoryType}
-                  onSelect={setCategoryType}
-                  disabled={readOnly}
-                  accessibilityLabel="Transaction category"
-                />
-              </View>
+              {isIncome ? (
+                <Text style={styles.fieldHint}>
+                  Adds to this month&apos;s income and joint yearly savings
+                  without changing spending category budgets. For regular
+                  monthly rent, add it under Settings → Income &amp; bills.
+                </Text>
+              ) : (
+                <View style={styles.field}>
+                  <Text style={styles.label}>Category</Text>
+                  <CategoryPicker
+                    categories={pickerCategories}
+                    selected={categoryType}
+                    onSelect={setCategoryType}
+                    disabled={readOnly}
+                    accessibilityLabel="Transaction category"
+                  />
+                </View>
+              )}
             </ScrollView>
 
             {!readOnly ? (
@@ -617,7 +706,7 @@ export function TransactionEditorModal({
                 disabled={saving}
                 style={({ pressed }) => [
                   styles.primaryBtn,
-                  isRefund && styles.refundBtn,
+                  isInflow && styles.refundBtn,
                   pressed && !saving && styles.pressed,
                   saving && styles.btnDisabled,
                 ]}
@@ -699,8 +788,13 @@ const styles = StyleSheet.create({
     letterSpacing: -0.2,
   },
   headerSpacer: { minWidth: 64 },
-  scroll: { flex: 1 },
-  scrollContent: { padding: SPACING.lg, gap: SPACING.lg, paddingBottom: 32 },
+  scroll: { flex: 1, width: "100%" },
+  scrollContent: {
+    width: "100%",
+    padding: SPACING.lg,
+    gap: SPACING.lg,
+    paddingBottom: 32,
+  },
   metaPill: {
     flexDirection: "row",
     alignItems: "center",
@@ -760,7 +854,7 @@ const styles = StyleSheet.create({
     fontWeight: "600",
     color: COLORS.inkSecondary,
   },
-  field: { gap: SPACING.xs + 2 },
+  field: { gap: SPACING.xs + 2, width: "100%", minWidth: 0 },
   label: {
     fontSize: 13,
     fontWeight: "600",
@@ -769,21 +863,26 @@ const styles = StyleSheet.create({
   amountRow: {
     flexDirection: "row",
     alignItems: "center",
+    width: "100%",
+    minWidth: 0,
     backgroundColor: COLORS.surface,
     borderWidth: 1,
     borderColor: COLORS.border,
     borderRadius: RADIUS.md,
     paddingHorizontal: 16,
     minHeight: 62,
+    overflow: "hidden",
   },
   currencyPrefix: {
     fontSize: 28,
     fontWeight: "700",
     color: COLORS.inkMuted,
     marginRight: 4,
+    flexShrink: 0,
   },
   amountField: {
     flex: 1,
+    minWidth: 0,
     fontSize: 32,
     fontWeight: "700",
     color: COLORS.ink,
@@ -793,6 +892,8 @@ const styles = StyleSheet.create({
   },
   amountFieldRefund: { color: COLORS.success },
   input: {
+    width: "100%",
+    minWidth: 0,
     backgroundColor: COLORS.surface,
     borderWidth: 1,
     borderColor: COLORS.border,
