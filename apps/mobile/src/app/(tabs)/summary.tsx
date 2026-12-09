@@ -7,6 +7,7 @@ import * as Haptics from "expo-haptics";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  ActivityIndicator,
   Animated,
   Modal,
   Platform,
@@ -61,6 +62,8 @@ import {
   RADIUS,
   SHADOWS,
   SPACING,
+  buildUniqueMemberLabels,
+  getCurrencySymbol,
   splitFormattedCurrency,
 } from "../../theme";
 
@@ -69,18 +72,30 @@ export default function SummaryScreen() {
   const params = useLocalSearchParams<{ month?: string }>();
   const {
     mode,
+    loading,
+    error,
+    conflictNotice,
+    clearConflictNotice,
     household,
     members,
     activeMember,
     transactions,
     recurringItems,
     myUnsortedCount,
+    queuedMutations,
+    syncingQueue,
+    flushOfflineQueue,
     refreshing,
     refresh,
     reopenTriageDeck,
     editLogged,
     deleteTransaction,
   } = useBudget();
+
+  const currencySymbol = useMemo(
+    () => getCurrencySymbol(household.currencyCode),
+    [household.currencyCode],
+  );
 
   const reducedMotion = useReducedMotion();
   const scrollY = useRef(new Animated.Value(0)).current;
@@ -101,6 +116,8 @@ export default function SummaryScreen() {
   const [detailQuery, setDetailQuery] = useState("");
   const [editingTx, setEditingTx] = useState<BudgetTransaction | null>(null);
   const pendingEditTxRef = useRef<BudgetTransaction | null>(null);
+  const pendingReturnCatRef = useRef<string | null>(null);
+  const pendingOpenSettingsRef = useRef(false);
   const returnCategoryRef = useRef<string | null>(null);
   const modalTransitionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
     null,
@@ -122,6 +139,8 @@ export default function SummaryScreen() {
     setDetailQuery("");
     setEditingTx(null);
     pendingEditTxRef.current = null;
+    pendingReturnCatRef.current = null;
+    pendingOpenSettingsRef.current = false;
     returnCategoryRef.current = null;
   }, [activeMember?.id]);
 
@@ -150,17 +169,21 @@ export default function SummaryScreen() {
     () => new Map(members.map((m) => [m.id, m])),
     [members],
   );
-  const isTogetherScope = memberScope === "together";
-  const isMultiMemberScope = memberScope === "all" || isTogetherScope;
+  const effectiveMemberScope = useMemo(() => {
+    if (memberScope === "all" || memberScope === "together") return memberScope;
+    return memberLookup.has(memberScope) ? memberScope : "all";
+  }, [memberScope, memberLookup]);
+  const isTogetherScope = effectiveMemberScope === "together";
+  const isMultiMemberScope = effectiveMemberScope === "all" || isTogetherScope;
   const scopedMember = isMultiMemberScope
     ? null
-    : (memberLookup.get(memberScope) ?? null);
+    : (memberLookup.get(effectiveMemberScope) ?? null);
 
   const summary = useMemo(
     () =>
       computeMonthlySummary(transactions, members, effectiveMonth, {
         categories: household.categories,
-        scopeKey: memberScope,
+        scopeKey: effectiveMemberScope,
         sharedCategoryBudgets: household.sharedCategoryBudgets,
       }),
     [
@@ -169,7 +192,7 @@ export default function SummaryScreen() {
       effectiveMonth,
       household.categories,
       household.sharedCategoryBudgets,
-      memberScope,
+      effectiveMemberScope,
     ],
   );
 
@@ -178,7 +201,7 @@ export default function SummaryScreen() {
       prevMonthKey
         ? computeMonthlySummary(transactions, members, prevMonthKey, {
             categories: household.categories,
-            scopeKey: memberScope,
+            scopeKey: effectiveMemberScope,
             sharedCategoryBudgets: household.sharedCategoryBudgets,
           })
         : null,
@@ -188,7 +211,7 @@ export default function SummaryScreen() {
       prevMonthKey,
       household.categories,
       household.sharedCategoryBudgets,
-      memberScope,
+      effectiveMemberScope,
     ],
   );
 
@@ -198,9 +221,9 @@ export default function SummaryScreen() {
         transactions,
         recurringItems,
         effectiveMonth,
-        memberScope,
+        effectiveMemberScope,
       ),
-    [transactions, recurringItems, effectiveMonth, memberScope],
+    [transactions, recurringItems, effectiveMonth, effectiveMemberScope],
   );
   const hasRecurringBaseline =
     monthlyCashflow.activeIncomeCount > 0 ||
@@ -217,7 +240,7 @@ export default function SummaryScreen() {
   const trendPoints = useMemo(
     () =>
       computeMonthlyTrend(transactions, members, dataMonths, {
-        scopeKey: memberScope,
+        scopeKey: effectiveMemberScope,
         sharedCategoryBudgets: household.sharedCategoryBudgets,
         maxMonths: 12,
       }),
@@ -225,17 +248,19 @@ export default function SummaryScreen() {
       transactions,
       members,
       dataMonths,
-      memberScope,
+      effectiveMemberScope,
       household.sharedCategoryBudgets,
     ],
   );
 
   const scopedUnsortedCount = useMemo(
     () =>
-      activeMember && (memberScope === "all" || memberScope === activeMember.id)
+      activeMember &&
+      (effectiveMemberScope === "all" ||
+        effectiveMemberScope === activeMember.id)
         ? countUnsortedForMember(transactions, activeMember.id)
         : 0,
-    [transactions, activeMember, memberScope],
+    [transactions, activeMember, effectiveMemberScope],
   );
 
   const positiveSpendCategories = useMemo(
@@ -258,7 +283,7 @@ export default function SummaryScreen() {
       if (tx.status !== "logged" || !tx.txDate.startsWith(effectiveMonth)) {
         continue;
       }
-      if (!matchesBudgetViewScope(tx, memberScope)) continue;
+      if (!matchesBudgetViewScope(tx, effectiveMemberScope)) continue;
       if (tx.amountCents > 0) {
         expenseCount += 1;
         grossExpenseCents += tx.amountCents;
@@ -269,7 +294,7 @@ export default function SummaryScreen() {
       avgExpenseCents:
         expenseCount > 0 ? Math.round(grossExpenseCents / expenseCount) : 0,
     };
-  }, [transactions, effectiveMonth, memberScope]);
+  }, [transactions, effectiveMonth, effectiveMemberScope]);
 
   const scopedMemberPalette = useMemo(
     () =>
@@ -281,17 +306,22 @@ export default function SummaryScreen() {
     [isTogetherScope, scopedMember],
   );
 
+  const uniqueMemberLabels = useMemo(
+    () => buildUniqueMemberLabels(members),
+    [members],
+  );
+
   const memberSegmentOptions = useMemo<ReadonlyArray<SegmentedOption>>(
     () => [
       { key: "all", label: "All" },
       { key: "together", label: "Together", dotColor: TOGETHER_ACCENT.vivid },
       ...members.map((m) => ({
         key: m.id,
-        label: m.displayName.split(/\s+/)[0] || m.displayName,
+        label: uniqueMemberLabels.get(m.id) ?? m.displayName,
         dotColor: getMemberSummaryColors(m).vivid,
       })),
     ],
-    [members],
+    [members, uniqueMemberLabels],
   );
 
   const trendLegendMembers = useMemo(
@@ -304,7 +334,7 @@ export default function SummaryScreen() {
     [members],
   );
 
-  /** Member summary rows in stable household order (so Annie stays left/blue, Andrew stays right/green). */
+  /** Member summary rows in stable household order. */
   const orderedMemberTotals = useMemo(() => {
     const byId = new Map(summary.byMember.map((r) => [r.memberId, r]));
     return members
@@ -330,7 +360,7 @@ export default function SummaryScreen() {
             effectiveMonth,
             detailCategory,
             {
-              scopeKey: memberScope,
+              scopeKey: effectiveMemberScope,
               sharedCategoryBudgets: household.sharedCategoryBudgets,
               activeMemberId: activeMember?.id ?? null,
               previousMonthKey: prevMonthKey,
@@ -342,7 +372,7 @@ export default function SummaryScreen() {
       transactions,
       members,
       effectiveMonth,
-      memberScope,
+      effectiveMemberScope,
       household.sharedCategoryBudgets,
       activeMember?.id,
       prevMonthKey,
@@ -374,10 +404,27 @@ export default function SummaryScreen() {
       clearTimeout(modalTransitionTimerRef.current);
       modalTransitionTimerRef.current = null;
     }
+    if (pendingOpenSettingsRef.current) {
+      pendingOpenSettingsRef.current = false;
+      router.push("/(tabs)/settings");
+      return;
+    }
     const next = pendingEditTxRef.current;
     if (next) {
       pendingEditTxRef.current = null;
       setEditingTx(next);
+    }
+  }
+
+  function flushPendingEditorReturn() {
+    if (modalTransitionTimerRef.current) {
+      clearTimeout(modalTransitionTimerRef.current);
+      modalTransitionTimerRef.current = null;
+    }
+    const prevCat = pendingReturnCatRef.current;
+    if (prevCat) {
+      pendingReturnCatRef.current = null;
+      setDetailCategory(prevCat);
     }
   }
 
@@ -403,12 +450,14 @@ export default function SummaryScreen() {
     returnCategoryRef.current = null;
     if (prevCat) {
       if (Platform.OS === "ios") {
+        pendingReturnCatRef.current = prevCat;
         if (modalTransitionTimerRef.current) {
           clearTimeout(modalTransitionTimerRef.current);
         }
-        modalTransitionTimerRef.current = setTimeout(() => {
-          setDetailCategory(prevCat);
-        }, 280);
+        modalTransitionTimerRef.current = setTimeout(
+          flushPendingEditorReturn,
+          320,
+        );
       } else {
         setDetailCategory(prevCat);
       }
@@ -416,8 +465,17 @@ export default function SummaryScreen() {
   }
 
   function openBudgetsInSettings() {
-    setDetailCategory(null);
     returnCategoryRef.current = null;
+    if (Platform.OS === "ios" && detailCategory !== null) {
+      pendingOpenSettingsRef.current = true;
+      setDetailCategory(null);
+      if (modalTransitionTimerRef.current) {
+        clearTimeout(modalTransitionTimerRef.current);
+      }
+      modalTransitionTimerRef.current = setTimeout(flushPendingEdit, 320);
+      return;
+    }
+    setDetailCategory(null);
     router.push("/(tabs)/settings");
   }
 
@@ -512,6 +570,36 @@ export default function SummaryScreen() {
         </View>
       </View>
 
+      {toast ? (
+        <View
+          style={[
+            styles.toast,
+            styles.toastPinned,
+            toast.tone === "err" ? styles.toastErr : styles.toastOk,
+          ]}
+          accessibilityRole="alert"
+        >
+          <Ionicons
+            name={toast.tone === "err" ? "alert-circle" : "checkmark-circle"}
+            size={15}
+            color={toast.tone === "err" ? COLORS.danger : COLORS.primary}
+          />
+          <Text
+            style={[
+              styles.toastText,
+              toast.tone === "err" ? styles.toastTextErr : styles.toastTextOk,
+            ]}
+          >
+            {toast.text}
+          </Text>
+        </View>
+      ) : null}
+
+      {loading && transactions.length === 0 ? (
+        <View style={styles.loadingCenter}>
+          <ActivityIndicator size="large" color={COLORS.primary} />
+        </View>
+      ) : (
       <Animated.ScrollView
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}
@@ -525,29 +613,75 @@ export default function SummaryScreen() {
           />
         }
       >
-
-        {toast ? (
-          <View
-            style={[
-              styles.toast,
-              toast.tone === "err" ? styles.toastErr : styles.toastOk,
+        {conflictNotice ? (
+          <Pressable
+            onPress={clearConflictNotice}
+            style={({ pressed }) => [
+              styles.statusWarnBanner,
+              pressed && styles.pressedFade,
             ]}
-            accessibilityRole="alert"
+            accessibilityRole="button"
+            accessibilityLabel={`${conflictNotice}. Tap to dismiss.`}
+          >
+            <Ionicons name="alert-circle" size={15} color={COLORS.warning} />
+            <Text style={styles.statusWarnText}>{conflictNotice}</Text>
+            <Ionicons name="close" size={14} color={COLORS.warning} />
+          </Pressable>
+        ) : null}
+
+        {queuedMutations.length > 0 ? (
+          <Pressable
+            onPress={() => {
+              if (!syncingQueue) void flushOfflineQueue();
+            }}
+            disabled={syncingQueue}
+            style={({ pressed }) => [
+              styles.statusInfoBanner,
+              pressed && !syncingQueue && styles.pressedFade,
+            ]}
+            accessibilityRole="button"
+            accessibilityLabel={
+              syncingQueue
+                ? `Syncing ${queuedMutations.length} updates`
+                : `Retry syncing ${queuedMutations.length} queued updates`
+            }
           >
             <Ionicons
-              name={toast.tone === "err" ? "alert-circle" : "checkmark-circle"}
-              size={15}
-              color={toast.tone === "err" ? COLORS.danger : COLORS.primary}
+              name={syncingQueue ? "sync-outline" : "cloud-offline-outline"}
+              size={14}
+              color={COLORS.info}
             />
-            <Text
-              style={[
-                styles.toastText,
-                toast.tone === "err" ? styles.toastTextErr : styles.toastTextOk,
-              ]}
-            >
-              {toast.text}
+            <Text style={styles.statusInfoText}>
+              {syncingQueue
+                ? `Syncing ${queuedMutations.length} update${queuedMutations.length === 1 ? "" : "s"}…`
+                : `${queuedMutations.length} update${queuedMutations.length === 1 ? "" : "s"} waiting — tap to retry`}
             </Text>
-          </View>
+          </Pressable>
+        ) : null}
+
+        {error ? (
+          <Pressable
+            onPress={() => void refresh()}
+            disabled={refreshing}
+            style={({ pressed }) => [
+              styles.statusErrBanner,
+              pressed && styles.pressedFade,
+            ]}
+            accessibilityRole="button"
+            accessibilityLabel="Could not load summary data. Tap to retry."
+          >
+            <Ionicons
+              name="alert-circle-outline"
+              size={15}
+              color={COLORS.danger}
+            />
+            <Text style={styles.statusErrText}>
+              Couldn&apos;t refresh summary right now.
+            </Text>
+            <Text style={styles.statusRetryText}>
+              {refreshing ? "Retrying…" : "Retry"}
+            </Text>
+          </Pressable>
         ) : null}
 
         <MonthStrip
@@ -561,7 +695,7 @@ export default function SummaryScreen() {
 
         <SlidingSegmentedControl
           options={memberSegmentOptions}
-          selectedKey={memberScope}
+          selectedKey={effectiveMemberScope}
           onSelect={setMemberScope}
           variant="light"
         />
@@ -576,6 +710,7 @@ export default function SummaryScreen() {
             haptic="selection"
             contentStyle={styles.pendingBanner}
             accessibilityRole="button"
+            accessibilityLabel={`Sort your ${myUnsortedCount} pending transaction${myUnsortedCount === 1 ? "" : "s"}`}
           >
             <View style={styles.pendingLeft}>
               <PulsingDot color={COLORS.tint} size={8} />
@@ -606,6 +741,7 @@ export default function SummaryScreen() {
             style={[
               styles.obsidianHeroCard,
               scopedMemberPalette && {
+                borderTopWidth: 2,
                 borderTopColor: scopedMemberPalette.vivid,
               },
             ]}
@@ -1111,11 +1247,11 @@ export default function SummaryScreen() {
                   : row.percent;
               const showBar = barWidth > 0;
               const barColor = row.isOverBudget
-                ? COLORS.danger
-                : scopedMemberPalette
-                  ? scopedMemberPalette.color
-                  : row.budgetPercent !== null && row.budgetPercent >= 85
-                    ? COLORS.warning
+                ? COLORS.dangerMark
+                : row.budgetPercent !== null && row.budgetPercent >= 85
+                  ? COLORS.warning
+                  : scopedMemberPalette
+                    ? scopedMemberPalette.color
                     : vis.color;
               const positiveCatMembers = isMultiMemberScope
                 ? row.byMember.filter((s) => s.totalCents > 0)
@@ -1149,12 +1285,16 @@ export default function SummaryScreen() {
                         ) : null}
                       </Text>
                       <Text
+                        numberOfLines={1}
                         style={[
                           styles.barAmount,
                           row.isOverBudget && styles.cashflowNegative,
+                          row.totalCents < 0 && styles.cashflowPositive,
                         ]}
                       >
-                        {formatCents(row.totalCents, household.currencyCode)}
+                        {row.totalCents < 0
+                          ? `+${formatCents(Math.abs(row.totalCents), household.currencyCode)}`
+                          : formatCents(row.totalCents, household.currencyCode)}
                         {row.budgetCents > 0 ? (
                           <Text style={styles.barBudgetCap}>
                             {" "}
@@ -1165,7 +1305,10 @@ export default function SummaryScreen() {
                             )}
                           </Text>
                         ) : row.isOverBudget ? (
-                          <Text style={styles.barBudgetCap}> / $0</Text>
+                          <Text style={styles.barBudgetCap}>
+                            {" "}
+                            / {currencySymbol}0
+                          </Text>
                         ) : null}
                       </Text>
                     </View>
@@ -1369,15 +1512,20 @@ export default function SummaryScreen() {
                     </View>
                     <View style={styles.catMain}>
                       <View style={styles.barTop}>
-                        <Text style={styles.barName}>
+                        <Text style={styles.barName} numberOfLines={1}>
                           {row.displayName}{" "}
                           <Text style={styles.barCount}>
                             {row.memberCode ? `${row.memberCode} · ` : ""}
                             {row.count}
                           </Text>
                         </Text>
-                        <Text style={[styles.barAmount, { color: pal.color }]}>
-                          {formatCents(row.totalCents, household.currencyCode)}
+                        <Text
+                          numberOfLines={1}
+                          style={[styles.barAmount, { color: pal.color }]}
+                        >
+                          {row.totalCents < 0
+                            ? `+${formatCents(Math.abs(row.totalCents), household.currencyCode)}`
+                            : formatCents(row.totalCents, household.currencyCode)}
                           {row.budgetCents > 0 ? (
                             <Text style={styles.barBudgetCap}>
                               {" "}
@@ -1405,7 +1553,7 @@ export default function SummaryScreen() {
                         height={7}
                         borderRadius={3.5}
                         trackColor={COLORS.surfaceSubtle}
-                        fillColor={over ? COLORS.danger : pal.color}
+                        fillColor={over ? COLORS.dangerMark : pal.color}
                       />
                     </View>
                     <Ionicons
@@ -1421,6 +1569,7 @@ export default function SummaryScreen() {
           </View>
         ) : null}
       </Animated.ScrollView>
+      )}
 
       {/* Category Breakdown Drill-Down Sheet */}
       <Modal
@@ -1559,6 +1708,9 @@ export default function SummaryScreen() {
                     </View>
 
                     <Text
+                      numberOfLines={1}
+                      adjustsFontSizeToFit
+                      minimumFontScale={0.7}
                       style={[
                         styles.heroValue,
                         categoryDetail.isOverBudget && styles.heroOver,
@@ -1614,7 +1766,7 @@ export default function SummaryScreen() {
                         <View style={styles.heroStatsRow}>
                           <View style={styles.heroStat}>
                             <Text style={styles.heroStatLabel}>Budget</Text>
-                            <Text style={styles.heroStatValue}>
+                            <Text style={styles.heroStatValue} numberOfLines={1}>
                               {formatCents(
                                 categoryDetail.budgetCents,
                                 household.currencyCode,
@@ -1622,23 +1774,25 @@ export default function SummaryScreen() {
                             </Text>
                           </View>
                           <View style={styles.heroStatDivider} />
-                          <View style={styles.heroStat}>
+                          <View style={[styles.heroStat, styles.heroStatCenter]}>
                             <Text style={styles.heroStatLabel}>Used</Text>
                             <Text
+                              numberOfLines={1}
                               style={[
                                 styles.heroStatValue,
                                 categoryDetail.isOverBudget && styles.heroOver,
                               ]}
                             >
-                              {hasCap ? `${pct}%` : "Over"}
+                              {hasCap ? `${pct}%` : "No cap"}
                             </Text>
                           </View>
                           <View style={styles.heroStatDivider} />
-                          <View style={styles.heroStat}>
+                          <View style={[styles.heroStat, styles.heroStatRight]}>
                             <Text style={styles.heroStatLabel}>
                               {categoryDetail.isOverBudget ? "Over" : "Left"}
                             </Text>
                             <Text
+                              numberOfLines={1}
                               style={[
                                 styles.heroStatValue,
                                 categoryDetail.isOverBudget
@@ -1659,11 +1813,15 @@ export default function SummaryScreen() {
                     {!hasCap ? (
                       <Pressable
                         onPress={openBudgetsInSettings}
-                        style={styles.setCapLinkRow}
+                        style={({ pressed }) => [
+                          styles.setCapLinkRow,
+                          pressed && styles.pressedFade,
+                        ]}
                         accessibilityRole="button"
+                        accessibilityLabel="Update zero monthly budget cap in Settings"
                       >
                         <Text style={styles.setCapLinkText}>
-                          $0 monthly cap — update in Settings
+                          {currencySymbol}0 monthly cap — update in Settings
                         </Text>
                         <Ionicons
                           name="chevron-forward"
@@ -1766,12 +1924,15 @@ export default function SummaryScreen() {
                               </Text>
                             </Text>
                             <Text
+                              numberOfLines={1}
                               style={[styles.barAmount, { color: pal.color }]}
                             >
-                              {formatCents(
-                                mRow.totalCents,
-                                household.currencyCode,
-                              )}
+                              {mRow.totalCents < 0
+                                ? `+${formatCents(Math.abs(mRow.totalCents), household.currencyCode)}`
+                                : formatCents(
+                                    mRow.totalCents,
+                                    household.currencyCode,
+                                  )}
                               {mRow.budgetCents > 0 ? (
                                 <Text style={styles.barBudgetCap}>
                                   {" "}
@@ -1797,7 +1958,7 @@ export default function SummaryScreen() {
                             borderRadius={3.5}
                             trackColor={COLORS.surfaceSubtle}
                             fillColor={
-                              mRow.isOverBudget ? COLORS.danger : pal.color
+                              mRow.isOverBudget ? COLORS.dangerMark : pal.color
                             }
                           />
                           <View style={styles.catFoot}>
@@ -1840,7 +2001,9 @@ export default function SummaryScreen() {
                       <Text style={styles.sectionHint}>
                         {scopedMember && scopedMember.id !== activeMember?.id
                           ? "Tap row to inspect"
-                          : "Tap row to edit"}
+                          : effectiveMemberScope === "all"
+                            ? "Tap your entries to edit"
+                            : "Tap row to edit"}
                       </Text>
                     ) : null}
                   </View>
@@ -1863,7 +2026,7 @@ export default function SummaryScreen() {
                       {detailQuery.length > 0 ? (
                         <Pressable
                           onPress={() => setDetailQuery("")}
-                          hitSlop={8}
+                          hitSlop={14}
                           accessibilityRole="button"
                           accessibilityLabel="Clear search"
                         >
@@ -1917,7 +2080,7 @@ export default function SummaryScreen() {
                               payerColor={
                                 payer ? getMemberSummaryColors(payer).color : null
                               }
-                              showScopeBadge={memberScope === "all"}
+                              showScopeBadge={effectiveMemberScope === "all"}
                               onSort={startEditFromBreakdown}
                               onEdit={startEditFromBreakdown}
                               grouped
@@ -1963,6 +2126,7 @@ export default function SummaryScreen() {
             : true
         }
         onClose={handleCloseEditor}
+        onDismiss={flushPendingEditorReturn}
         onSubmit={async (values) => {
           if (!editingTx) return;
           await editLogged(editingTx, values);
@@ -2039,12 +2203,6 @@ const styles = StyleSheet.create({
     fontWeight: "600",
     color: COLORS.inkSecondary,
   },
-  headerRight: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    flexShrink: 0,
-  },
   headerChip: {
     backgroundColor: COLORS.obsidian,
     paddingHorizontal: 10,
@@ -2069,21 +2227,6 @@ const styles = StyleSheet.create({
     fontVariant: ["tabular-nums"],
     letterSpacing: -0.2,
   },
-  syncPill: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    backgroundColor: COLORS.surface,
-    paddingHorizontal: 13,
-    minHeight: 36,
-    borderRadius: RADIUS.pill,
-    ...SHADOWS.pill,
-  },
-  syncPillText: {
-    fontSize: 13,
-    fontWeight: "600",
-    color: COLORS.primaryText,
-  },
   toast: {
     flexDirection: "row",
     alignItems: "center",
@@ -2092,12 +2235,87 @@ const styles = StyleSheet.create({
     paddingVertical: 9,
     borderRadius: RADIUS.md,
   },
+  toastPinned: {
+    marginHorizontal: SPACING.lg,
+    marginBottom: 8,
+    maxWidth: 648,
+    width: "92%",
+    alignSelf: "center",
+  },
+  loadingCenter: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  statusWarnBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    backgroundColor: COLORS.warningSoft,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    minHeight: 44,
+    borderRadius: RADIUS.md,
+  },
+  statusWarnText: {
+    flex: 1,
+    fontSize: 12.5,
+    color: COLORS.warning,
+    fontWeight: "600",
+  },
+  statusInfoBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    backgroundColor: COLORS.infoSoft,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    minHeight: 44,
+    borderRadius: RADIUS.md,
+  },
+  statusInfoText: {
+    flex: 1,
+    fontSize: 12,
+    color: COLORS.info,
+    fontWeight: "600",
+    fontVariant: ["tabular-nums"],
+  },
+  statusErrBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    backgroundColor: COLORS.dangerSoft,
+    borderWidth: 1,
+    borderColor: COLORS.dangerBorder,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    minHeight: 44,
+    borderRadius: RADIUS.md,
+  },
+  statusErrText: {
+    flex: 1,
+    fontSize: 12.5,
+    color: COLORS.danger,
+    fontWeight: "600",
+  },
+  statusRetryText: {
+    fontSize: 12.5,
+    color: COLORS.primaryText,
+    fontWeight: "700",
+  },
+  pressedFade: {
+    opacity: 0.68,
+  },
   toastOk: {
     backgroundColor: COLORS.primarySoft,
     borderWidth: 1,
     borderColor: COLORS.primaryBorder,
   },
-  toastErr: { backgroundColor: COLORS.dangerSoft },
+  toastErr: {
+    backgroundColor: COLORS.dangerSoft,
+    borderWidth: 1,
+    borderColor: COLORS.dangerBorder,
+  },
   toastText: { flex: 1, fontSize: 12, fontWeight: "700" },
   toastTextOk: { color: COLORS.primaryText },
   toastTextErr: { color: COLORS.danger },
@@ -2124,6 +2342,7 @@ const styles = StyleSheet.create({
     fontWeight: "500",
     color: COLORS.inkPrimary,
     flex: 1,
+    fontVariant: ["tabular-nums"],
   },
   // Obsidian Flagship Spend Card (matte anodized surface)
   obsidianShadowWrap: {
@@ -2504,7 +2723,7 @@ const styles = StyleSheet.create({
   memberAvatarText: {
     color: COLORS.white,
     fontSize: 14,
-    fontWeight: "800",
+    fontWeight: "700",
   },
   sheetRoot: { flex: 1, backgroundColor: COLORS.bg },
   sheetHeader: {
@@ -2515,7 +2734,7 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     backgroundColor: COLORS.surface,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: COLORS.divider,
+    borderBottomColor: COLORS.separator,
     gap: SPACING.sm,
   },
   sheetHeaderBtn: {
@@ -2551,6 +2770,7 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: COLORS.inkMuted,
     fontWeight: "500",
+    fontVariant: ["tabular-nums"],
   },
   sheetContent: {
     padding: SPACING.lg,
@@ -2581,7 +2801,7 @@ const styles = StyleSheet.create({
     paddingTop: SPACING.md,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: COLORS.divider,
-    minHeight: 40,
+    minHeight: 44,
   },
   setCapLinkText: {
     fontSize: 13,
@@ -2617,21 +2837,6 @@ const styles = StyleSheet.create({
     gap: SPACING.md,
     paddingVertical: 10,
   },
-  privacyCard: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    gap: SPACING.sm,
-    backgroundColor: COLORS.surface,
-    borderRadius: RADIUS.lg,
-    padding: SPACING.lg,
-    ...SHADOWS.card,
-  },
-  privacyCardText: {
-    flex: 1,
-    fontSize: 13,
-    color: COLORS.inkSecondary,
-    lineHeight: 19,
-  },
   detailTxSection: {
     gap: SPACING.sm,
     marginTop: 2,
@@ -2642,26 +2847,18 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     paddingHorizontal: 4,
   },
-  privacyNote: {
-    fontSize: 12,
-    color: COLORS.inkMuted,
-    lineHeight: 17,
-    paddingHorizontal: 4,
-  },
   searchWrap: {
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
-    backgroundColor: COLORS.surface,
+    backgroundColor: COLORS.surfaceSubtle,
     borderRadius: RADIUS.md,
     paddingHorizontal: 12,
     minHeight: 42,
-    borderWidth: 1,
-    borderColor: COLORS.border,
   },
   searchInput: {
     flex: 1,
-    fontSize: 15,
+    fontSize: 16,
     color: COLORS.ink,
     paddingVertical: 8,
   },
@@ -2695,6 +2892,7 @@ const styles = StyleSheet.create({
     fontSize: 12.5,
     fontWeight: "600",
     color: COLORS.inkMuted,
+    fontVariant: ["tabular-nums"],
   },
   dayTotal: {
     fontSize: 12.5,

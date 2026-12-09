@@ -73,8 +73,8 @@ function getStatusPillProps(params: {
   if (params.downloading) {
     return {
       label: "Updating",
-      bg: "rgba(10, 132, 255, 0.22)",
-      fg: "#66B2FF",
+      bg: COLORS.obsidianInfoSoft,
+      fg: COLORS.obsidianInfo,
       dot: COLORS.obsidianTint,
     };
   }
@@ -97,22 +97,22 @@ function getStatusPillProps(params: {
   if (params.status === "update_available") {
     return {
       label: "Update available",
-      bg: "rgba(10, 132, 255, 0.24)",
-      fg: "#70B8FF",
+      bg: COLORS.obsidianInfoSoft,
+      fg: COLORS.obsidianInfo,
       dot: COLORS.obsidianTint,
     };
   }
   if (params.status === "native_update_required") {
     return {
-      label: "New .ipa required",
-      bg: "rgba(255, 214, 10, 0.2)",
-      fg: "#FFD60A",
-      dot: "#FFD60A",
+      label: "Reinstall needed",
+      bg: COLORS.obsidianWarningSoft,
+      fg: COLORS.obsidianWarning,
+      dot: COLORS.obsidianWarning,
     };
   }
   if (params.status === "up_to_date") {
     return {
-      label: params.hasRunningOta ? "OTA up to date" : "Up to date",
+      label: "Up to date",
       bg: COLORS.obsidianSuccessSoft,
       fg: COLORS.obsidianSuccess,
       dot: COLORS.obsidianSuccess,
@@ -120,14 +120,14 @@ function getStatusPillProps(params: {
   }
   if (params.status === "not_published") {
     return {
-      label: "Awaiting first OTA",
+      label: "Awaiting first release",
       bg: COLORS.obsidianPillTrack,
       fg: COLORS.obsidianInkSecondary,
       dot: COLORS.obsidianInkMuted,
     };
   }
   return {
-    label: params.hasRunningOta ? "OTA active" : "Bundled IPA",
+    label: params.hasRunningOta ? "Updated in-app" : "Original install",
     bg: COLORS.obsidianPillTrack,
     fg: COLORS.obsidianInkSecondary,
     dot: params.hasRunningOta ? COLORS.obsidianSuccess : COLORS.obsidianInkMuted,
@@ -143,27 +143,29 @@ function getHeroHeadline(params: {
   status: string | null;
   manifestVersion?: string;
 }): string {
+  const pendingVer = params.pendingVersion?.trim() ?? "";
+  const manifestVer = params.manifestVersion?.trim() ?? "";
   if (params.reloading) return "Applying update…";
-  if (params.downloading) return "Installing from GitHub…";
+  if (params.downloading) return "Downloading update…";
   if (params.hasPendingReload) {
-    return `v${params.pendingVersion ?? ""} ready to launch`;
+    return pendingVer ? `v${pendingVer} ready to apply` : "Update ready to apply";
   }
-  if (params.checking) return "Checking GitHub…";
+  if (params.checking) return "Checking for updates…";
   switch (params.status) {
     case "update_available":
-      return `v${params.manifestVersion ?? ""} ready to install`;
+      return manifestVer ? `v${manifestVer} available` : "Update available";
     case "ready_to_reload":
-      return `v${params.manifestVersion ?? ""} ready to launch`;
+      return manifestVer ? `v${manifestVer} ready to apply` : "Update ready to apply";
     case "native_update_required":
-      return "Full .ipa install required";
+      return "Full reinstall required";
     case "up_to_date":
-      return "You’re on the latest build";
+      return "You’re up to date";
     case "not_published":
-      return "OTA channel initializing";
+      return "First update publishing";
     case "error":
-      return "Could not reach GitHub";
+      return "Couldn’t check for updates";
     default:
-      return "Instant GitHub Updates";
+      return "App Updates";
   }
 }
 
@@ -236,10 +238,10 @@ export function GithubUpdaterModal() {
     ? `v${runningOta.version}`
     : `v${nativeState.bundledVersion}`;
   const installedSub = runningOta
-    ? `OTA #${formatShortSha(runningOta.sha)}`
+    ? `Update ${formatShortSha(runningOta.sha)}`
     : nativeState.bundledCommitSha
-      ? `IPA b${nativeState.bundledBuild} · #${formatShortSha(nativeState.bundledCommitSha)}`
-      : `Bundled IPA · build ${nativeState.bundledBuild}`;
+      ? `Build ${nativeState.bundledBuild} · ${formatShortSha(nativeState.bundledCommitSha)}`
+      : `Build ${nativeState.bundledBuild}`;
 
   const latestHeadline = manifest
     ? `v${manifest.version}`
@@ -249,10 +251,10 @@ export function GithubUpdaterModal() {
         ? "Not yet live"
         : "—";
   const latestSub = manifest
-    ? `#${manifest.shortSha}${manifest.bundleSize > 0 ? ` · ${formatByteSize(manifest.bundleSize)}` : ""}`
+    ? `${manifest.shortSha}${manifest.bundleSize > 0 ? ` · ${formatByteSize(manifest.bundleSize)}` : ""}`
     : checkResult?.status === "error"
       ? "Offline or unreachable"
-      : "Rolling ota-latest";
+      : "Latest release";
 
   const pill = getStatusPillProps({
     checking,
@@ -274,16 +276,27 @@ export function GithubUpdaterModal() {
   });
 
   async function handleCopy(key: string, value: string) {
-    await Clipboard.setStringAsync(value);
-    void Haptics.selectionAsync().catch(() => undefined);
-    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
-    setCopiedKey(key);
-    copyTimerRef.current = setTimeout(() => setCopiedKey(null), 2200);
+    try {
+      await Clipboard.setStringAsync(value);
+      void Haptics.selectionAsync().catch(() => undefined);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      setCopiedKey(key);
+      copyTimerRef.current = setTimeout(() => setCopiedKey(null), 2200);
+    } catch {
+      setStoreNotice("Could not copy to clipboard on this device.");
+    }
   }
 
   async function openExternalHttps(url: string) {
-    if (!isAllowedGithubDownloadUrl(url)) return;
-    await Linking.openURL(url).catch(() => undefined);
+    if (!isAllowedGithubDownloadUrl(url)) {
+      setStoreNotice("Blocked an unrecognized download link.");
+      return;
+    }
+    try {
+      await Linking.openURL(url);
+    } catch {
+      setStoreNotice("Could not open link on this device.");
+    }
   }
 
   async function handleOpenStore(store: SideloadStore) {
@@ -331,9 +344,9 @@ export function GithubUpdaterModal() {
       nativeState.bundledBuild,
     );
     confirmDialog(
-      "Revert to original bundled IPA?",
-      `This deletes the cached GitHub OTA bundle and immediately reloads ${targetVer}. Your transactions, budgets, and Apple Wallet settings stay untouched.`,
-      "Revert & Reload",
+      "Revert to original version?",
+      `This removes the downloaded in-app update and immediately restarts ${targetVer}. Your transactions, budgets, and Apple Pay settings stay untouched.`,
+      "Revert & Restart",
       () => {
         void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(
           () => undefined,
@@ -344,7 +357,7 @@ export function GithubUpdaterModal() {
   }
 
   function handlePrimaryAction() {
-    if (busy) return;
+    if (busy || checking) return;
     if (pendingReload || checkResult?.status === "ready_to_reload") {
       void Haptics.notificationAsync(
         Haptics.NotificationFeedbackType.Success,
@@ -369,8 +382,8 @@ export function GithubUpdaterModal() {
         void reloadNow();
         return;
       }
-      // Debug iOS build: re-check instead of failing silently.
-      void installNow({ reloadImmediately: true });
+      // Debug iOS build: re-check instead of attempting native replacement.
+      void checkNow({ silent: false, allowAutoDownload: false });
       return;
     }
     void Haptics.selectionAsync().catch(() => undefined);
@@ -380,52 +393,49 @@ export function GithubUpdaterModal() {
   const showProgressCard = downloading || reloading || progress !== null;
   const progressPhaseText =
     progress?.phase === "reloading" || reloading
-      ? "Verified! Reloading into new build…"
+      ? "Verified. Restarting with update…"
       : progress?.phase === "installed"
-        ? "Verified and saved — ready to launch"
+        ? "Verified and saved — ready to apply"
         : progress?.phase === "verifying"
-          ? "Verifying SHA-256 & Hermes header…"
+          ? "Verifying update integrity…"
           : progress && progress.totalBytes > 0
-            ? `Downloading bundle (${formatByteSize(progress.bytesWritten)} / ${formatByteSize(progress.totalBytes)})…`
-            : "Downloading Hermes bundle from GitHub…";
+            ? `Downloading (${formatByteSize(progress.bytesWritten)} / ${formatByteSize(progress.totalBytes)})…`
+            : "Downloading update…";
   const progressPct = Math.round(progress?.percent ?? (reloading ? 100 : 0));
 
-  let primaryLabel = "Check GitHub Now";
+  let primaryLabel = "Check for Updates";
   let primaryIcon: keyof typeof Ionicons.glyphMap = "sync-outline";
-  let primaryStyle: "obsidian" | "blue" | "green" = "obsidian";
-  if (reloading) {
-    primaryLabel = "Reloading App…";
+  let primaryStyle: "blue" | "green" = "blue";
+  if (reverting) {
+    primaryLabel = "Reverting…";
+  } else if (reloading) {
+    primaryLabel = "Restarting App…";
     primaryStyle = "green";
   } else if (downloading) {
     primaryLabel =
       progress?.phase === "verifying"
-        ? "Verifying Checksum…"
+        ? "Verifying Update…"
         : `Downloading… ${progressPct}%`;
-    primaryStyle = "blue";
   } else if (pendingReload || checkResult?.status === "ready_to_reload") {
-    const ver = pendingReload?.version ?? manifest?.version ?? "";
-    primaryLabel = ver ? `Reload Into v${ver}` : "Reload Into Update";
+    const ver = (pendingReload?.version ?? manifest?.version ?? "").trim();
+    primaryLabel = ver ? `Restart to Apply v${ver}` : "Restart to Apply Update";
     primaryIcon = "refresh";
     primaryStyle = "green";
   } else if (checkResult?.status === "native_update_required") {
     primaryLabel = latestIpa
-      ? `Download .ipa v${latestIpa.version}`
-      : "Open GitHub Releases (.ipa)";
+      ? `Download v${latestIpa.version}`
+      : "Open GitHub Releases";
     primaryIcon = "download-outline";
-    primaryStyle = "blue";
   } else if (checkResult?.status === "update_available") {
     if (Platform.OS === "web") {
       primaryLabel = "Refresh Web Preview";
       primaryIcon = "refresh";
-      primaryStyle = "blue";
     } else {
-      primaryLabel = "Instant In-App Update";
+      primaryLabel = "Install Update";
       primaryIcon = "flash";
-      primaryStyle = "blue";
     }
   } else if (checking) {
-    primaryLabel = "Checking GitHub…";
-    primaryStyle = "obsidian";
+    primaryLabel = "Checking…";
   }
 
   return (
@@ -463,7 +473,7 @@ export function GithubUpdaterModal() {
           </Pressable>
 
           <View style={styles.headerCenter}>
-            <Text style={styles.headerTitle}>Update from GitHub</Text>
+            <Text style={styles.headerTitle}>App Updates</Text>
             {prefs.lastCheckedAt ? (
               <Text style={styles.headerSub}>
                 Checked{" "}
@@ -510,7 +520,11 @@ export function GithubUpdaterModal() {
 
               <Pressable
                 onPress={() => void openExternalHttps(repoUrl)}
-                style={styles.repoChip}
+                hitSlop={10}
+                style={({ pressed }) => [
+                  styles.repoChip,
+                  pressed && styles.pressed,
+                ]}
                 accessibilityRole="link"
                 accessibilityLabel={`Open ${nativeState.githubRepo} on GitHub`}
               >
@@ -528,16 +542,16 @@ export function GithubUpdaterModal() {
             <Text style={styles.heroTitle}>{heroTitle}</Text>
             <Text style={styles.heroDesc}>
               {pendingReload
-                ? "Verified with CryptoKit SHA-256. Tap Reload below or simply reopen the app next time."
+                ? "Verified and ready. Tap Restart below, or reopen the app later to apply it."
                 : checkResult?.status === "native_update_required"
-                  ? checkResult.reason
-                  : "Pure JS & UI updates install right inside the app — zero .ipa download or re-signing."}
+                  ? "This release includes deeper iOS changes and needs a reinstall using the options below."
+                  : "Updates download right inside the app without needing to reinstall."}
             </Text>
 
-            {/* Side-by-side Installed vs Latest telemetry deck (doggydaycare parity) */}
+            {/* Side-by-side Installed vs Latest readout deck */}
             <View style={styles.telemetryDeck}>
               <View style={styles.telemetryCol}>
-                <Text style={styles.telemetryEyebrow}>INSTALLED</Text>
+                <Text style={styles.telemetryEyebrow}>Installed</Text>
                 <Text style={styles.telemetryValue} numberOfLines={1}>
                   {installedHeadline}
                 </Text>
@@ -555,7 +569,7 @@ export function GithubUpdaterModal() {
               <View style={styles.telemetryDivider} />
 
               <View style={styles.telemetryCol}>
-                <Text style={styles.telemetryEyebrow}>LATEST ON GITHUB</Text>
+                <Text style={styles.telemetryEyebrow}>Latest</Text>
                 <Text style={styles.telemetryValue} numberOfLines={1}>
                   {latestHeadline}
                 </Text>
@@ -625,7 +639,7 @@ export function GithubUpdaterModal() {
           {/* Previously Rolled Back Warning on Manual Retry */}
           {checkResult?.status === "update_available" &&
           checkResult.previouslyRolledBack ? (
-            <View style={styles.amberBanner}>
+            <View style={styles.amberBanner} accessibilityRole="alert">
               <Ionicons
                 name="warning-outline"
                 size={18}
@@ -633,17 +647,18 @@ export function GithubUpdaterModal() {
                 style={styles.bannerIcon}
               />
               <Text style={styles.amberBody}>
-                Commit #{checkResult.manifest.shortSha} was previously rolled
-                back on this device. You can still retry it manually below.
+                Update {checkResult.manifest.shortSha} was previously rolled
+                back on this phone after a startup error. You can still retry it
+                manually below.
               </Text>
             </View>
           ) : null}
 
-          {/* Latest Commit / Bundle Details Card */}
+          {/* Latest Release Details Card */}
           {manifest ? (
             <View style={styles.card}>
               <View style={styles.rowBetween}>
-                <Text style={styles.cardTitle}>Latest Commit</Text>
+                <Text style={styles.cardTitle}>What&apos;s New</Text>
                 {manifest.publishedAt ? (
                   <Text style={styles.mutedMeta}>
                     {formatOtaTimestamp(manifest.publishedAt)}
@@ -660,7 +675,7 @@ export function GithubUpdaterModal() {
                     size={12}
                     color={COLORS.success}
                   />
-                  <Text style={styles.metaChipText}>SHA-256 verified</Text>
+                  <Text style={styles.metaChipText}>Verified</Text>
                 </View>
                 <View style={styles.metaChip}>
                   <Ionicons
@@ -669,7 +684,6 @@ export function GithubUpdaterModal() {
                     color={COLORS.inkSecondary}
                   />
                   <Text style={styles.metaChipText}>
-                    {manifest.format === "hbc" ? "Hermes .hbc" : "JS bundle"} ·{" "}
                     {formatByteSize(manifest.bundleSize)}
                   </Text>
                 </View>
@@ -687,7 +701,11 @@ export function GithubUpdaterModal() {
                         : COLORS.primaryText
                     }
                   />
-                  <Text style={styles.metaChipText}>{manifest.runtimeKey}</Text>
+                  <Text style={styles.metaChipText}>
+                    {checkResult?.status === "native_update_required"
+                      ? "Reinstall needed"
+                      : "Compatible"}
+                  </Text>
                 </View>
               </View>
             </View>
@@ -700,11 +718,8 @@ export function GithubUpdaterModal() {
                 style={styles.bannerIcon}
               />
               <Text style={styles.infoText}>
-                The rolling <Text style={styles.bold}>ota-latest</Text> bundle
-                hasn&apos;t finished publishing yet. Once the fast Linux GitHub
-                Action finishes (~45s after pushing to{" "}
-                <Text style={styles.bold}>main</Text>), instant updates appear
-                here automatically.
+                The latest update is still publishing. Check back in about a
+                minute.
               </Text>
             </View>
           ) : null}
@@ -720,10 +735,10 @@ export function GithubUpdaterModal() {
               />
               <Text style={styles.infoText}>
                 {Platform.OS === "web"
-                  ? "Web preview shows live GitHub OTA status. Native .hbc hot-swapping runs automatically inside the installed iOS Release .ipa (v1.4.0+)."
+                  ? "Web preview shows live update status. In-app updates run automatically inside the installed iPhone app."
                   : nativeState.isDebug
-                    ? "Running a Debug build (Metro packager). Native OTA hot-swapping activates automatically in signed Release .ipa builds."
-                    : "Install the v1.4.0+ .ipa once so the native BudgetGithubOta loader is built into the binary. All future JS & UI updates then install in-app."}
+                    ? "In-app updates are disabled in debug builds and activate automatically in release installs."
+                    : "Reinstall the latest iPhone build once to enable automatic in-app updates."}
               </Text>
             </View>
           ) : null}
@@ -732,10 +747,10 @@ export function GithubUpdaterModal() {
           <View style={styles.card}>
             <View style={styles.switchRow}>
               <View style={styles.switchCopy}>
-                <Text style={styles.cardTitle}>Auto-update automatically</Text>
+                <Text style={styles.cardTitle}>Automatic updates</Text>
                 <Text style={styles.cardSub}>
-                  Silently downloads &amp; verifies updates on launch. Applies
-                  on next restart or via the floating Reload pill.
+                  Downloads updates in the background and applies them the next
+                  time you reopen the app.
                 </Text>
               </View>
               <Switch
@@ -746,15 +761,15 @@ export function GithubUpdaterModal() {
                 }}
                 trackColor={{
                   false: COLORS.separator,
-                  true: COLORS.primaryBright,
+                  true: COLORS.success,
                 }}
                 thumbColor={COLORS.white}
-                accessibilityLabel="Auto-update automatically in background"
+                accessibilityLabel="Download and verify app updates automatically"
               />
             </View>
           </View>
 
-          {/* Revert to Original Bundled IPA (when an OTA bundle is cached/running) */}
+          {/* Revert to Original Install */}
           {hasAnyCachedOta ? (
             <Pressable
               onPress={handleRevertPress}
@@ -764,7 +779,7 @@ export function GithubUpdaterModal() {
                 (pressed || busy) && styles.pressed,
               ]}
               accessibilityRole="button"
-              accessibilityLabel="Revert to original bundled IPA"
+              accessibilityLabel="Revert to originally installed version"
             >
               {reverting ? (
                 <ActivityIndicator size="small" color={COLORS.danger} />
@@ -777,20 +792,23 @@ export function GithubUpdaterModal() {
               )}
               <Text style={styles.revertBtnText}>
                 {reverting
-                  ? "Reverting to bundled IPA…"
-                  : `Revert to Original Bundled IPA (v${nativeState.bundledVersion})`}
+                  ? "Reverting to original version…"
+                  : `Revert to Original Version (v${nativeState.bundledVersion})`}
               </Text>
             </Pressable>
           ) : null}
 
-          {/* Collapsible Sideload .ipa Fallback (always expanded if native runtime changed) */}
+          {/* Collapsible Manual Install Fallback */}
           <View style={styles.card}>
             <Pressable
               onPress={handleToggleSideload}
-              style={styles.accordionHeader}
+              style={({ pressed }) => [
+                styles.accordionHeader,
+                pressed && styles.pressed,
+              ]}
               accessibilityRole="button"
               accessibilityState={{ expanded: sideloadExpanded }}
-              accessibilityLabel="Or sideload latest IPA options"
+              accessibilityLabel="Manual reinstall options"
             >
               <View style={styles.accordionLeft}>
                 <View style={styles.accordionIcon}>
@@ -801,9 +819,9 @@ export function GithubUpdaterModal() {
                   />
                 </View>
                 <View style={styles.flexOne}>
-                  <Text style={styles.cardTitle}>Or Sideload Latest .ipa</Text>
+                  <Text style={styles.cardTitle}>Manual Reinstall Options</Text>
                   <Text style={styles.mutedMeta}>
-                    Only needed when native iOS packages change
+                    Only needed when deeper iOS features change
                   </Text>
                 </View>
               </View>
@@ -844,6 +862,20 @@ export function GithubUpdaterModal() {
                       </Text>
                     ) : null}
                   </View>
+                ) : ipaResult?.status === "error" ? (
+                  <View style={styles.rowBetween}>
+                    <Text style={styles.cardSub}>
+                      Couldn&apos;t load installer release info.
+                    </Text>
+                    <Pressable
+                      onPress={() => void checkIpaFallback()}
+                      hitSlop={8}
+                      accessibilityRole="button"
+                      accessibilityLabel="Retry loading installer info"
+                    >
+                      <Text style={styles.copyLabel}>Retry</Text>
+                    </Pressable>
+                  </View>
                 ) : null}
 
                 <View style={styles.dualBtnRow}>
@@ -858,6 +890,7 @@ export function GithubUpdaterModal() {
                       pressed && styles.pressed,
                     ]}
                     accessibilityRole="button"
+                    accessibilityLabel="Download iOS installer file"
                   >
                     <Ionicons
                       name="download-outline"
@@ -879,6 +912,7 @@ export function GithubUpdaterModal() {
                       pressed && styles.pressed,
                     ]}
                     accessibilityRole="button"
+                    accessibilityLabel="Copy iOS installer download URL"
                   >
                     <Ionicons
                       name={
@@ -933,7 +967,7 @@ export function GithubUpdaterModal() {
                     pressed && styles.pressed,
                   ]}
                   accessibilityRole="button"
-                  accessibilityLabel="Copy FlareStore and AltStore source JSON URL"
+                  accessibilityLabel="Copy FlareStore, SideStore, and AltStore source JSON URL"
                 >
                   <Text style={styles.copyLabel}>
                     {copiedKey === "source"
@@ -962,7 +996,6 @@ export function GithubUpdaterModal() {
               styles.primaryBtn,
               primaryStyle === "blue" && styles.primaryBtnBlue,
               primaryStyle === "green" && styles.primaryBtnGreen,
-              primaryStyle === "obsidian" && styles.primaryBtnObsidian,
               (busy || checking) && styles.primaryBtnDisabled,
             ]}
           >
@@ -974,8 +1007,8 @@ export function GithubUpdaterModal() {
             <Text style={styles.primaryBtnText}>{primaryLabel}</Text>
           </SpringPressable>
           <Text style={styles.footerCaption}>
-            Verified by SHA-256 · Automatic 2-strike rollback if a build fails
-            to start
+            Automatically reverts to the last working version if an update fails
+            to open
           </Text>
         </View>
       </SafeAreaView>
@@ -998,8 +1031,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: SPACING.md,
     paddingVertical: 10,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: COLORS.divider,
-    backgroundColor: COLORS.bg,
+    borderBottomColor: COLORS.separator,
+    backgroundColor: COLORS.surface,
     gap: SPACING.sm,
   },
   headerCenter: {
@@ -1120,9 +1153,8 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.obsidianDivider,
   },
   telemetryEyebrow: {
-    fontSize: 10,
-    fontWeight: "700",
-    letterSpacing: 0.7,
+    fontSize: 11.5,
+    fontWeight: "600",
     color: COLORS.obsidianInkMuted,
   },
   telemetryValue: {
@@ -1177,6 +1209,7 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: "600",
     color: COLORS.inkPrimary,
+    fontVariant: ["tabular-nums"],
   },
   progressPct: {
     fontSize: 13,
@@ -1224,12 +1257,14 @@ const styles = StyleSheet.create({
     fontWeight: "700",
     color: COLORS.warning,
     marginBottom: 2,
+    fontVariant: ["tabular-nums"],
   },
   amberBody: {
     flex: 1,
     fontSize: 12.5,
     lineHeight: 17.5,
     color: COLORS.warning,
+    fontVariant: ["tabular-nums"],
   },
   errorBanner: {
     flexDirection: "row",
@@ -1265,9 +1300,6 @@ const styles = StyleSheet.create({
   bannerIcon: {
     marginTop: 1,
   },
-  bold: {
-    fontWeight: "700",
-  },
   switchRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -1294,13 +1326,14 @@ const styles = StyleSheet.create({
     fontSize: 13.5,
     fontWeight: "700",
     color: COLORS.danger,
+    fontVariant: ["tabular-nums"],
   },
   accordionHeader: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
     gap: SPACING.sm,
-    minHeight: 40,
+    minHeight: 44,
   },
   accordionLeft: {
     flex: 1,
@@ -1397,7 +1430,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: COLORS.border,
     borderRadius: RADIUS.md,
-    minHeight: 40,
+    minHeight: 44,
     paddingHorizontal: 6,
   },
   storeChipText: {
@@ -1448,9 +1481,6 @@ const styles = StyleSheet.create({
     width: "100%",
     alignSelf: "center",
   },
-  primaryBtnObsidian: {
-    backgroundColor: COLORS.obsidian,
-  },
   primaryBtnBlue: {
     backgroundColor: COLORS.primary,
   },
@@ -1465,11 +1495,13 @@ const styles = StyleSheet.create({
     fontWeight: "700",
     color: COLORS.white,
     letterSpacing: -0.2,
+    fontVariant: ["tabular-nums"],
   },
   footerCaption: {
     fontSize: 11,
     color: COLORS.inkMuted,
     textAlign: "center",
+    fontVariant: ["tabular-nums"],
   },
   pressed: {
     opacity: 0.72,

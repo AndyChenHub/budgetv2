@@ -1,6 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Animated,
@@ -48,11 +48,16 @@ export function OtaUpdateBanner({ suppressed = false }: OtaUpdateBannerProps) {
     !bannerDismissed &&
     (pendingReload !== null || isNativeRequired);
 
+  const [rendered, setRendered] = useState(visible);
   const anim = useRef(new Animated.Value(visible ? 1 : 0)).current;
 
   useEffect(() => {
+    if (visible) {
+      setRendered(true);
+    }
     if (reducedMotion) {
       anim.setValue(visible ? 1 : 0);
+      if (!visible) setRendered(false);
       return;
     }
     Animated.spring(anim, {
@@ -60,27 +65,39 @@ export function OtaUpdateBanner({ suppressed = false }: OtaUpdateBannerProps) {
       tension: MOTION.pillTension,
       friction: MOTION.pillFriction,
       useNativeDriver: true,
-    }).start();
+    }).start(({ finished }) => {
+      if (finished && !visible) setRendered(false);
+    });
   }, [visible, reducedMotion, anim]);
 
-  if (!visible) return null;
+  if (!rendered) return null;
 
   const translateY = anim.interpolate({
     inputRange: [0, 1],
-    outputRange: [-24, 0],
+    outputRange: [20, 0],
   });
 
-  const topOffset = Math.max(insets.top, 8) + 6;
+  // Sit gently above the bottom tab bar so top header controls (like + Quick Add) stay unobstructed.
+  const bottomOffset = (Platform.OS === "ios" ? 96 : 78) + (insets.bottom > 34 ? insets.bottom - 24 : 0);
+  const pendingVer = pendingReload?.version?.trim() ?? "";
+  const nativeVer =
+    checkResult?.status === "native_update_required"
+      ? checkResult.manifest.version.trim()
+      : "";
   const label = pendingReload
-    ? `Update v${pendingReload.version} ready`
-    : `New .ipa v${checkResult?.status === "native_update_required" ? checkResult.manifest.version : ""} required`;
+    ? pendingVer
+      ? `Update v${pendingVer} ready`
+      : "Update ready"
+    : nativeVer
+      ? `Reinstall v${nativeVer} required`
+      : "App reinstall required";
   const sub = pendingReload
-    ? `#${formatShortSha(pendingReload.sha)} · Auto-applies next launch`
-    : "Tap for quick sideload";
+    ? `${formatShortSha(pendingReload.sha)} · Applies next launch`
+    : "Tap for install options";
 
   return (
     <View
-      style={[styles.host, { top: topOffset }]}
+      style={[styles.host, { bottom: bottomOffset }]}
       pointerEvents="box-none"
       accessibilityLiveRegion="polite"
     >
@@ -98,7 +115,11 @@ export function OtaUpdateBanner({ suppressed = false }: OtaUpdateBannerProps) {
             void Haptics.selectionAsync().catch(() => undefined);
             openModal(false);
           }}
-          style={styles.infoArea}
+          hitSlop={{ top: 4, bottom: 4 }}
+          style={({ pressed }) => [
+            styles.infoArea,
+            pressed && styles.btnPressed,
+          ]}
           accessibilityRole="button"
           accessibilityLabel={`${label}. View update details.`}
         >
@@ -127,32 +148,34 @@ export function OtaUpdateBanner({ suppressed = false }: OtaUpdateBannerProps) {
               void reloadNow();
             }}
             disabled={reloading}
+            hitSlop={{ top: 4, bottom: 4 }}
             style={({ pressed }) => [
               styles.reloadBtn,
               pressed && styles.btnPressed,
               reloading && styles.btnDisabled,
             ]}
             accessibilityRole="button"
-            accessibilityLabel="Reload app to apply update now"
+            accessibilityLabel="Restart app to apply update now"
           >
             {reloading ? (
               <ActivityIndicator size="small" color={COLORS.white} />
             ) : (
               <>
                 <Ionicons name="refresh" size={13} color={COLORS.white} />
-                <Text style={styles.reloadText}>Reload</Text>
+                <Text style={styles.reloadText}>Restart</Text>
               </>
             )}
           </Pressable>
         ) : (
           <Pressable
             onPress={() => openModal(false)}
+            hitSlop={{ top: 4, bottom: 4 }}
             style={({ pressed }) => [
               styles.ipaBtn,
               pressed && styles.btnPressed,
             ]}
             accessibilityRole="button"
-            accessibilityLabel="Open GitHub Updater"
+            accessibilityLabel="View app update options"
           >
             <Text style={styles.reloadText}>View</Text>
           </Pressable>
@@ -164,6 +187,7 @@ export function OtaUpdateBanner({ suppressed = false }: OtaUpdateBannerProps) {
           style={({ pressed }) => [
             styles.closeBtn,
             pressed && styles.btnPressed,
+            reloading && styles.btnDisabled,
           ]}
           hitSlop={6}
           accessibilityRole="button"
@@ -220,7 +244,7 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.obsidianSuccess,
   },
   dotAmber: {
-    backgroundColor: "#FFD60A",
+    backgroundColor: COLORS.obsidianWarning,
   },
   textCol: {
     flex: 1,
@@ -244,7 +268,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     gap: 5,
-    backgroundColor: COLORS.obsidianTint,
+    backgroundColor: COLORS.primary,
     borderRadius: RADIUS.pill,
     paddingHorizontal: 13,
     minHeight: 36,
@@ -253,7 +277,7 @@ const styles = StyleSheet.create({
   ipaBtn: {
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "#C87A00",
+    backgroundColor: COLORS.warning,
     borderRadius: RADIUS.pill,
     paddingHorizontal: 13,
     minHeight: 36,

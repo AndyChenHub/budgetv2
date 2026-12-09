@@ -34,18 +34,9 @@ export function TransactionRow({
   const isRefund = item.amountCents < 0;
   const formattedAmount = isRefund
     ? `+${formatCents(Math.abs(item.amountCents), currencyCode)}`
-    : `-${formatCents(item.amountCents, currencyCode)}`;
+    : `−${formatCents(item.amountCents, currencyCode)}`;
   const displayMerchant = formatMerchantDisplayName(item.description);
   const vis = getCategoryVisual(item.categoryType);
-
-  const groupedShape = grouped
-    ? [
-        styles.groupedRow,
-        isFirst && styles.groupedFirst,
-        isLast && styles.groupedLast,
-        !isLast && styles.groupedDivider,
-      ]
-    : [styles.standaloneRow];
 
   if (item.status === "inbox") {
     return (
@@ -69,11 +60,14 @@ export function TransactionRow({
           <Text style={styles.meta} numberOfLines={1}>
             {item.txDate}
             {item.cardLabel ? ` · ${item.cardLabel}` : ""}
-            {isRefund ? " · Refund" : ""}
+            {isRefund ? " · Credit" : ""}
           </Text>
         </View>
         <View style={styles.right}>
-          <Text style={[styles.amount, isRefund && styles.amountRefund]}>
+          <Text
+            style={[styles.amount, isRefund && styles.amountRefund]}
+            numberOfLines={1}
+          >
             {formattedAmount}
           </Text>
           <View style={styles.sortPill}>
@@ -97,36 +91,55 @@ export function TransactionRow({
   ].filter(Boolean);
 
   return (
-    <Pressable
-      onPress={() => onEdit(item)}
-      style={({ pressed }) => [...groupedShape, pressed && styles.pressed]}
-      accessibilityRole="button"
-      accessibilityLabel={`Inspect ${displayMerchant} ${formattedAmount}`}
-    >
-      <View style={styles.rowInner}>
-        <View style={[styles.iconCircle, { backgroundColor: vis.bg }]}>
-          <Ionicons name={vis.icon} size={18} color={vis.color} />
-        </View>
-        <View style={styles.mid}>
-          <Text style={styles.desc} numberOfLines={1}>
-            {displayMerchant}
-          </Text>
-          <View style={styles.metaLine}>
-            {payerName && payerColor ? (
-              <View style={[styles.payerDot, { backgroundColor: payerColor }]} />
-            ) : null}
-            <Text style={styles.meta} numberOfLines={1}>
-              {metaParts.join(" · ")}
+    <View style={[grouped && isFirst && styles.groupedFirstWrap, grouped && isLast && styles.groupedLastWrap]}>
+      <Pressable
+        onPress={() => onEdit(item)}
+        style={({ pressed }) => [
+          grouped
+            ? [
+                styles.groupedRow,
+                isFirst && styles.groupedFirst,
+                isLast && styles.groupedLast,
+              ]
+            : styles.standaloneRow,
+          pressed && styles.pressed,
+        ]}
+        accessibilityRole="button"
+        accessibilityLabel={`Inspect ${displayMerchant} ${formattedAmount}`}
+      >
+        <View style={styles.rowInner}>
+          <View style={[styles.iconCircle, { backgroundColor: vis.bg }]}>
+            <Ionicons name={vis.icon} size={18} color={vis.color} />
+          </View>
+          <View style={styles.mid}>
+            <Text style={styles.desc} numberOfLines={1}>
+              {displayMerchant}
+            </Text>
+            <View style={styles.metaLine}>
+              {payerName && payerColor ? (
+                <View style={[styles.payerDot, { backgroundColor: payerColor }]} />
+              ) : null}
+              <Text style={styles.meta} numberOfLines={1}>
+                {metaParts.join(" · ")}
+              </Text>
+            </View>
+          </View>
+          <View style={styles.right}>
+            <Text
+              style={[styles.amount, isRefund && styles.amountRefund]}
+              numberOfLines={1}
+            >
+              {formattedAmount}
             </Text>
           </View>
         </View>
-        <View style={styles.right}>
-          <Text style={[styles.amount, isRefund && styles.amountRefund]}>
-            {formattedAmount}
-          </Text>
+      </Pressable>
+      {grouped && !isLast ? (
+        <View style={styles.insetDividerBg}>
+          <View style={styles.insetDivider} />
         </View>
-      </View>
-    </Pressable>
+      ) : null}
+    </View>
   );
 }
 
@@ -152,14 +165,24 @@ const styles = StyleSheet.create({
     borderTopLeftRadius: RADIUS.lg,
     borderTopRightRadius: RADIUS.lg,
   },
+  groupedFirstWrap: {
+    borderTopLeftRadius: RADIUS.lg,
+    borderTopRightRadius: RADIUS.lg,
+  },
+  groupedLastWrap: {
+    marginBottom: SPACING.xs,
+  },
   groupedLast: {
     borderBottomLeftRadius: RADIUS.lg,
     borderBottomRightRadius: RADIUS.lg,
-    marginBottom: SPACING.xs,
   },
-  groupedDivider: {
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: COLORS.divider,
+  insetDividerBg: {
+    backgroundColor: COLORS.surface,
+  },
+  insetDivider: {
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: COLORS.divider,
+    marginLeft: 64,
   },
   pressed: {
     backgroundColor: COLORS.surfaceMuted,
@@ -183,10 +206,13 @@ const styles = StyleSheet.create({
     flexShrink: 0,
   },
   inboxIcon: {
-    backgroundColor: COLORS.primarySoft,
+    backgroundColor: COLORS.surface,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: COLORS.primaryBorder,
   },
   mid: {
     flex: 1,
+    minWidth: 0,
     gap: 2,
   },
   desc: {
@@ -231,7 +257,9 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 3,
-    backgroundColor: COLORS.primarySoft,
+    backgroundColor: COLORS.surface,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: COLORS.primaryBorder,
     paddingHorizontal: 9,
     paddingVertical: 3,
     borderRadius: RADIUS.pill,

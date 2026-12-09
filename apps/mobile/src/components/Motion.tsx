@@ -7,6 +7,7 @@ import {
   Easing,
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   View,
@@ -410,6 +411,72 @@ export function SlidingSegmentedControl({
 
   const isObsidian = variant === "obsidian";
   const pad = compact ? 2 : 3;
+  const scrollable = !compact && segCount > 4;
+
+  if (scrollable) {
+    return (
+      <View
+        style={[
+          styles.segTrack,
+          isObsidian ? styles.segTrackObsidian : styles.segTrackLight,
+          { padding: pad },
+          style,
+        ]}
+        accessibilityRole="tablist"
+      >
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.segScrollContent}
+        >
+          {options.map((opt) => {
+            const active = opt.key === selectedKey;
+            return (
+              <Pressable
+                key={opt.key}
+                onPress={() => {
+                  if (opt.key === selectedKey) return;
+                  void Haptics.selectionAsync().catch(() => undefined);
+                  onSelect(opt.key);
+                }}
+                hitSlop={{ top: 4, bottom: 4 }}
+                style={[
+                  styles.segOptionScrollable,
+                  active &&
+                    (isObsidian
+                      ? styles.segThumbFallbackObsidian
+                      : styles.segThumbFallbackLight),
+                ]}
+                accessibilityRole="tab"
+                accessibilityLabel={opt.label}
+                aria-selected={active}
+                accessibilityState={{ selected: active }}
+              >
+                {opt.dotColor ? (
+                  <View
+                    style={[styles.segDot, { backgroundColor: opt.dotColor }]}
+                  />
+                ) : null}
+                <Text
+                  numberOfLines={1}
+                  style={[
+                    styles.segLabel,
+                    isObsidian ? styles.segLabelObsidian : styles.segLabelLight,
+                    active &&
+                      (isObsidian
+                        ? styles.segLabelObsidianActive
+                        : styles.segLabelLightActive),
+                  ]}
+                >
+                  {opt.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+      </View>
+    );
+  }
 
   return (
     <View
@@ -459,7 +526,7 @@ export function SlidingSegmentedControl({
                 void Haptics.selectionAsync().catch(() => undefined);
                 onSelect(opt.key);
               }}
-              hitSlop={compact ? { top: 8, bottom: 8 } : { top: 3, bottom: 3 }}
+              hitSlop={compact ? { top: 8, bottom: 8 } : { top: 4, bottom: 4 }}
               style={[
                 styles.segOption,
                 compact && styles.segOptionCompact,
@@ -470,6 +537,7 @@ export function SlidingSegmentedControl({
                     : styles.segThumbFallbackLight),
               ]}
               accessibilityRole="tab"
+              accessibilityLabel={opt.label}
               aria-selected={active}
               accessibilityState={{ selected: active }}
             >
@@ -607,6 +675,19 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     position: "relative",
+  },
+  segScrollContent: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 2,
+  },
+  segOptionScrollable: {
+    minHeight: 36,
+    paddingHorizontal: 13,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
   },
   segThumb: {
     position: "absolute",

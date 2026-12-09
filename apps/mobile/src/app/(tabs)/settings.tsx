@@ -1394,7 +1394,7 @@ export default function SettingsScreen() {
                   </View>
                   <Text style={styles.footnote}>
                     iPhone Shortcuts only runs on physical contactless taps. Use
-                    + on Transactions for online purchases.
+                    + on Home for online purchases.
                   </Text>
                 </View>
 
@@ -1681,7 +1681,7 @@ const styles = StyleSheet.create({
     marginBottom: -SPACING.sm,
   },
   title: {
-    fontSize: 32,
+    fontSize: 30,
     fontWeight: "700",
     color: COLORS.ink,
     letterSpacing: -0.7,

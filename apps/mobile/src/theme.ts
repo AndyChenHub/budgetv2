@@ -69,6 +69,19 @@ export const COLORS = {
   obsidianDanger: "#FF8A82",
   obsidianDangerSoft: "rgba(255, 69, 58, 0.22)",
   obsidianTint: "#0A84FF",
+  obsidianInfo: "#70B8FF",
+  obsidianInfoSoft: "rgba(10, 132, 255, 0.22)",
+  obsidianWarning: "#FFD60A",
+  obsidianWarningSoft: "rgba(255, 214, 10, 0.2)",
+
+  // Stacked triage card deck edges & inactive trend chart bars
+  cardDeckMidBg: "#F9F9FB",
+  cardDeckMidBorder: "#DCDCE2",
+  cardDeckBackBg: "#EAEAEF",
+  cardDeckBackBorder: "#DADAE0",
+  cardHairline: "rgba(0, 0, 0, 0.06)",
+  chartBarMuted: "#D8D8DF",
+  chartBarOverMuted: "#F5B8BC",
 } as const;
 
 /** Shared crisp iOS spring & timing calibration (150–400ms). */
@@ -88,6 +101,7 @@ export const SPACING = {
   xs: 4,
   sm: 8,
   md: 12,
+  chip: 14,
   lg: 16,
   xl: 20,
   xxl: 24,
@@ -98,6 +112,7 @@ export const RADIUS = {
   xs: 6,
   sm: 9,
   md: 12,
+  chip: 14,
   lg: 16,
   xl: 20,
   card: 22,
@@ -205,4 +220,53 @@ export function splitFormattedCurrency(formatted: string): {
     whole: formatted.slice(0, dotIdx),
     cents: formatted.slice(dotIdx),
   };
+}
+
+/** Extracts the display currency prefix (e.g. `"$"`, `"£"`, `"€"`) via Intl formatting. */
+export function getCurrencySymbol(currencyCode = "AUD", locale = "en-AU"): string {
+  try {
+    const parts = new Intl.NumberFormat(locale, {
+      style: "currency",
+      currency: currencyCode,
+    }).formatToParts(0);
+    return parts.find((p) => p.type === "currency")?.value ?? "$";
+  } catch {
+    return "$";
+  }
+}
+
+/**
+ * Returns crisp, unique pill labels for household members (uses first name when
+ * unique, appending the last initial or member code if two members share one).
+ */
+export function buildUniqueMemberLabels(
+  members: ReadonlyArray<{ id: string; displayName: string; memberCode?: string | null }>,
+): Map<string, string> {
+  const firstCounts = new Map<string, number>();
+  const firstNames = new Map<string, string>();
+  for (const m of members) {
+    const trimmed = m.displayName.trim();
+    const first = trimmed.split(/\s+/)[0] || trimmed;
+    firstNames.set(m.id, first);
+    const key = first.toLowerCase();
+    firstCounts.set(key, (firstCounts.get(key) ?? 0) + 1);
+  }
+  const labels = new Map<string, string>();
+  for (const m of members) {
+    const first = firstNames.get(m.id) ?? m.displayName;
+    if ((firstCounts.get(first.toLowerCase()) ?? 0) <= 1) {
+      labels.set(m.id, first);
+      continue;
+    }
+    const parts = m.displayName.trim().split(/\s+/);
+    const secondInitial = parts.length > 1 ? parts[1]?.slice(0, 1).toUpperCase() : "";
+    if (secondInitial) {
+      labels.set(m.id, `${first} ${secondInitial}.`);
+    } else if (m.memberCode) {
+      labels.set(m.id, `${first} (${m.memberCode})`);
+    } else {
+      labels.set(m.id, m.displayName.trim());
+    }
+  }
+  return labels;
 }

@@ -6,7 +6,7 @@ import {
   type BudgetScope,
   type BudgetTransaction,
 } from "@budget-app/shared";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
   KeyboardAvoidingView,
@@ -19,9 +19,10 @@ import {
   TextInput,
   View,
 } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
 import { getLocalTodayIso } from "../lib/id";
 import { TOGETHER_ACCENT } from "../lib/summary";
-import { COLORS, RADIUS, SHADOWS, SPACING } from "../theme";
+import { COLORS, RADIUS, SHADOWS, SPACING, getCurrencySymbol } from "../theme";
 import { CategoryPicker } from "./CategoryPicker";
 
 export type EditorMode = "create" | "approve" | "edit";
@@ -51,6 +52,8 @@ interface TransactionEditorModalProps {
   /** Only the payer who logged an entry may switch between Personal and Together. */
   canChangeScope?: boolean;
   onClose: () => void;
+  /** Called once the native iOS sheet dismissal transition finishes. */
+  onDismiss?: () => void;
   onSubmit: (values: EditorSubmitValues) => Promise<void>;
   onDismissInbox?: (tx: BudgetTransaction) => Promise<void>;
   onDelete?: (tx: BudgetTransaction) => Promise<void>;
@@ -68,6 +71,7 @@ export function TransactionEditorModal({
   readOnly = false,
   canChangeScope = true,
   onClose,
+  onDismiss,
   onSubmit,
   onDismissInbox,
   onDelete,
@@ -80,16 +84,44 @@ export function TransactionEditorModal({
   const [categoryType, setCategoryType] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
+  const mountedRef = useRef(true);
+  const wasVisibleRef = useRef(false);
+  const loadedTxIdRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!visible) return;
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  // Initialize form strictly on open or switching to a different transaction ID so
+  // background Realtime updates never wipe unsaved edits mid-typing.
+  useEffect(() => {
+    if (!visible) {
+      wasVisibleRef.current = false;
+      loadedTxIdRef.current = null;
+      return;
+    }
+    const nextTxId = transaction?.id ?? null;
+    if (wasVisibleRef.current && loadedTxIdRef.current === nextTxId) {
+      return;
+    }
+    wasVisibleRef.current = true;
+    loadedTxIdRef.current = nextTxId;
+    savingRef.current = false;
     setError(null);
     setSaving(false);
     if (transaction) {
       setTxDate(transaction.txDate);
       setDescription(transaction.description);
       setIsRefund(transaction.amountCents < 0);
-      setBudgetScope(transaction.budgetScope ?? "personal");
+      setBudgetScope(
+        mode === "approve"
+          ? defaultBudgetScope
+          : (transaction.budgetScope ?? "personal"),
+      );
       setAmountText(
         centsToDecimalNumber(Math.abs(transaction.amountCents)).toFixed(2),
       );
@@ -102,7 +134,24 @@ export function TransactionEditorModal({
       setAmountText("");
       setCategoryType(categories[0] ?? "UNCATEGORISED");
     }
-  }, [visible, transaction, categories, defaultBudgetScope]);
+  }, [visible, transaction, mode, categories, defaultBudgetScope]);
+
+  // Preserve a removed custom category in the picker when viewing/editing an existing entry.
+  const pickerCategories = useMemo(() => {
+    if (
+      categoryType &&
+      categoryType.trim().length > 0 &&
+      !categories.includes(categoryType)
+    ) {
+      return [...categories, categoryType];
+    }
+    return categories;
+  }, [categories, categoryType]);
+
+  const currencySymbol = useMemo(
+    () => getCurrencySymbol(currencyCode),
+    [currencyCode],
+  );
 
   const title = readOnly
     ? isRefund
@@ -127,7 +176,18 @@ export function TransactionEditorModal({
           ? "Log Credit"
           : "Log Expense";
 
+  function setSavingSafe(next: boolean) {
+    savingRef.current = next;
+    if (mountedRef.current) setSaving(next);
+  }
+
+  function handleSafeClose() {
+    if (savingRef.current) return;
+    onClose();
+  }
+
   async function handleSave() {
+    if (savingRef.current || readOnly) return;
     setError(null);
     const cleanDate = txDate.trim();
     const cleanDesc = description.trim();
@@ -142,7 +202,7 @@ export function TransactionEditorModal({
       return;
     }
     if (cleanCat.length === 0) {
-      setError("Pick a Category before logging.");
+      setError("Pick a category before logging.");
       return;
     }
 
@@ -161,7 +221,7 @@ export function TransactionEditorModal({
 
     const signedCents = isRefund ? -absCents : absCents;
 
-    setSaving(true);
+    setSavingSafe(true);
     try {
       await onSubmit({
         txDate: cleanDate,
@@ -170,33 +230,37 @@ export function TransactionEditorModal({
         amountCents: signedCents,
         budgetScope,
       });
-      onClose();
+      if (mountedRef.current) onClose();
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Could not save transaction.",
-      );
+      if (mountedRef.current) {
+        setError(
+          err instanceof Error ? err.message : "Could not save transaction.",
+        );
+      }
     } finally {
-      setSaving(false);
+      setSavingSafe(false);
     }
   }
 
   async function executeDelete() {
-    if (!transaction || !onDelete) return;
-    setSaving(true);
+    if (savingRef.current || readOnly || !transaction || !onDelete) return;
+    setSavingSafe(true);
     try {
       await onDelete(transaction);
-      onClose();
+      if (mountedRef.current) onClose();
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Failed to delete transaction.",
-      );
+      if (mountedRef.current) {
+        setError(
+          err instanceof Error ? err.message : "Could not delete transaction.",
+        );
+      }
     } finally {
-      setSaving(false);
+      setSavingSafe(false);
     }
   }
 
   function confirmDelete() {
-    if (!transaction || !onDelete) return;
+    if (savingRef.current || readOnly || !transaction || !onDelete) return;
     const msg = "This removes the entry from your household budget.";
     if (Platform.OS === "web") {
       const ok =
@@ -221,41 +285,60 @@ export function TransactionEditorModal({
   }
 
   async function handleDismiss() {
-    if (!transaction || !onDismissInbox) return;
-    setSaving(true);
+    if (savingRef.current || readOnly || !transaction || !onDismissInbox) return;
+    setSavingSafe(true);
     try {
       await onDismissInbox(transaction);
-      onClose();
+      if (mountedRef.current) onClose();
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Failed to dismiss transaction.",
-      );
+      if (mountedRef.current) {
+        setError(
+          err instanceof Error ? err.message : "Could not dismiss transaction.",
+        );
+      }
     } finally {
-      setSaving(false);
+      setSavingSafe(false);
     }
   }
+
+  const personalOptionLabel = personalLabel
+    ? `${personalLabel} (Personal)`
+    : "Personal";
+  const personalDisabled =
+    readOnly || (!canChangeScope && budgetScope === "together");
+  const togetherDisabled =
+    readOnly || (!canChangeScope && budgetScope === "personal");
 
   return (
     <Modal
       visible={visible}
       animationType="slide"
       presentationStyle="pageSheet"
-      onRequestClose={onClose}
+      onRequestClose={handleSafeClose}
+      onDismiss={onDismiss}
     >
+      <SafeAreaView style={styles.root} edges={["top", "bottom"]}>
       <KeyboardAvoidingView
         style={styles.root}
         behavior={Platform.OS === "ios" ? "padding" : undefined}
       >
         <View style={styles.header}>
           <Pressable
-            onPress={onClose}
-            hitSlop={10}
+            onPress={handleSafeClose}
+            disabled={saving}
+            style={({ pressed }) => [
+              styles.headerBtn,
+              pressed && !saving && styles.pressed,
+              saving && styles.btnDisabled,
+            ]}
             accessibilityRole="button"
             accessibilityLabel={readOnly ? "Close" : "Cancel"}
           >
             <Text style={styles.cancelText}>{readOnly ? "Close" : "Cancel"}</Text>
           </Pressable>
-          <Text style={styles.headerTitle}>{title}</Text>
+          <Text style={styles.headerTitle} numberOfLines={1}>
+            {title}
+          </Text>
           <View style={styles.headerSpacer} />
         </View>
 
@@ -263,6 +346,7 @@ export function TransactionEditorModal({
           style={styles.scroll}
           contentContainerStyle={styles.scrollContent}
           keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="interactive"
         >
           {readOnly && ownerName ? (
             <View style={styles.readonlyBanner}>
@@ -316,16 +400,24 @@ export function TransactionEditorModal({
               <View
                 style={styles.segmented}
                 accessibilityRole="radiogroup"
-                pointerEvents={readOnly ? "none" : "auto"}
+                accessibilityLabel="Transaction type"
               >
                 <Pressable
                   onPress={() => setIsRefund(false)}
-                  style={[styles.segBtn, !isRefund && styles.segBtnActive]}
+                  disabled={readOnly}
+                  hitSlop={{ top: 4, bottom: 4 }}
+                  style={({ pressed }) => [
+                    styles.segBtn,
+                    !isRefund && styles.segBtnActive,
+                    pressed && !readOnly && styles.pressed,
+                  ]}
                   accessibilityRole="radio"
+                  accessibilityLabel="Expense"
                   aria-checked={!isRefund}
-                  accessibilityState={{ checked: !isRefund }}
+                  accessibilityState={{ checked: !isRefund, disabled: readOnly }}
                 >
                   <Text
+                    numberOfLines={1}
                     style={[styles.segText, !isRefund && styles.segTextActive]}
                   >
                     Expense
@@ -333,15 +425,20 @@ export function TransactionEditorModal({
                 </Pressable>
                 <Pressable
                   onPress={() => setIsRefund(true)}
-                  style={[
+                  disabled={readOnly}
+                  hitSlop={{ top: 4, bottom: 4 }}
+                  style={({ pressed }) => [
                     styles.segBtn,
                     isRefund && styles.segBtnRefundActive,
+                    pressed && !readOnly && styles.pressed,
                   ]}
                   accessibilityRole="radio"
+                  accessibilityLabel="Credit or refund"
                   aria-checked={isRefund}
-                  accessibilityState={{ checked: isRefund }}
+                  accessibilityState={{ checked: isRefund, disabled: readOnly }}
                 >
                   <Text
+                    numberOfLines={1}
                     style={[
                       styles.segText,
                       isRefund && styles.segTextRefundActive,
@@ -352,47 +449,61 @@ export function TransactionEditorModal({
                 </Pressable>
               </View>
 
-              <View
-                style={styles.field}
-                pointerEvents={readOnly ? "none" : "auto"}
-              >
+              <View style={styles.field}>
                 <Text style={styles.label}>Budget</Text>
-                <View style={styles.segmented} accessibilityRole="radiogroup">
+                <View
+                  style={styles.segmented}
+                  accessibilityRole="radiogroup"
+                  accessibilityLabel="Budget bucket"
+                >
                   <Pressable
                     onPress={() => setBudgetScope("personal")}
-                    disabled={!canChangeScope && budgetScope === "together"}
-                    style={[
+                    disabled={personalDisabled}
+                    hitSlop={{ top: 4, bottom: 4 }}
+                    style={({ pressed }) => [
                       styles.segBtn,
                       budgetScope === "personal" && styles.segBtnActive,
-                      !canChangeScope &&
-                        budgetScope === "together" &&
-                        styles.btnDisabled,
+                      !readOnly && personalDisabled && styles.btnDisabled,
+                      pressed && !personalDisabled && styles.pressed,
                     ]}
                     accessibilityRole="radio"
+                    accessibilityLabel={personalOptionLabel}
                     aria-checked={budgetScope === "personal"}
-                    accessibilityState={{ checked: budgetScope === "personal" }}
+                    accessibilityState={{
+                      checked: budgetScope === "personal",
+                      disabled: personalDisabled,
+                    }}
                   >
                     <Text
+                      numberOfLines={1}
                       style={[
                         styles.segText,
                         budgetScope === "personal" && styles.segTextActive,
                       ]}
                     >
-                      {personalLabel ? `${personalLabel} (Personal)` : "Personal"}
+                      {personalOptionLabel}
                     </Text>
                   </Pressable>
                   <Pressable
                     onPress={() => setBudgetScope("together")}
-                    disabled={!canChangeScope && budgetScope === "personal"}
-                    style={[
+                    disabled={togetherDisabled}
+                    hitSlop={{ top: 4, bottom: 4 }}
+                    style={({ pressed }) => [
                       styles.segBtn,
                       budgetScope === "together" && styles.segBtnTogetherActive,
+                      !readOnly && togetherDisabled && styles.btnDisabled,
+                      pressed && !togetherDisabled && styles.pressed,
                     ]}
                     accessibilityRole="radio"
+                    accessibilityLabel="Together shared budget"
                     aria-checked={budgetScope === "together"}
-                    accessibilityState={{ checked: budgetScope === "together" }}
+                    accessibilityState={{
+                      checked: budgetScope === "together",
+                      disabled: togetherDisabled,
+                    }}
                   >
                     <Text
+                      numberOfLines={1}
                       style={[
                         styles.segText,
                         budgetScope === "together" &&
@@ -424,7 +535,7 @@ export function TransactionEditorModal({
                       isRefund && styles.amountFieldRefund,
                     ]}
                   >
-                    {isRefund ? "+$" : "$"}
+                    {isRefund ? `+${currencySymbol}` : currencySymbol}
                   </Text>
                   <TextInput
                     value={amountText}
@@ -463,7 +574,7 @@ export function TransactionEditorModal({
                   value={txDate}
                   onChangeText={setTxDate}
                   editable={!readOnly}
-                  placeholder="2026-12-08"
+                  placeholder="YYYY-MM-DD"
                   placeholderTextColor={COLORS.inkMuted}
                   keyboardType={Platform.OS === "ios" ? "numbers-and-punctuation" : "default"}
                   style={[styles.input, styles.monoInput]}
@@ -474,15 +585,14 @@ export function TransactionEditorModal({
                 />
               </View>
 
-              <View
-                style={styles.field}
-                pointerEvents={readOnly ? "none" : "auto"}
-              >
+              <View style={styles.field}>
                 <Text style={styles.label}>Category</Text>
                 <CategoryPicker
-                  categories={categories}
+                  categories={pickerCategories}
                   selected={categoryType}
                   onSelect={setCategoryType}
+                  disabled={readOnly}
+                  accessibilityLabel="Transaction category"
                 />
               </View>
             </ScrollView>
@@ -492,12 +602,14 @@ export function TransactionEditorModal({
               <Pressable
                 onPress={() => void handleSave()}
                 disabled={saving}
-                style={[
+                style={({ pressed }) => [
                   styles.primaryBtn,
                   isRefund && styles.refundBtn,
+                  pressed && !saving && styles.pressed,
                   saving && styles.btnDisabled,
                 ]}
                 accessibilityRole="button"
+                accessibilityLabel={primaryLabel}
               >
                 <Text style={styles.primaryBtnText}>
                   {saving ? "Saving…" : primaryLabel}
@@ -508,8 +620,12 @@ export function TransactionEditorModal({
                 <Pressable
                   onPress={() => void handleDismiss()}
                   disabled={saving}
-                  style={styles.secondaryBtn}
+                  style={({ pressed }) => [
+                    styles.secondaryBtn,
+                    pressed && !saving && styles.pressed,
+                  ]}
                   accessibilityRole="button"
+                  accessibilityLabel="Ignore tap and dismiss from inbox"
                 >
                   <Text style={styles.secondaryBtnText}>
                     Ignore Tap (Dismiss)
@@ -521,8 +637,12 @@ export function TransactionEditorModal({
                 <Pressable
                   onPress={confirmDelete}
                   disabled={saving}
-                  style={styles.secondaryBtn}
+                  style={({ pressed }) => [
+                    styles.secondaryBtn,
+                    pressed && !saving && styles.pressed,
+                  ]}
                   accessibilityRole="button"
+                  accessibilityLabel="Delete entry"
                 >
                   <Text style={styles.dangerBtnText}>Delete Entry</Text>
                 </Pressable>
@@ -530,6 +650,7 @@ export function TransactionEditorModal({
               </View>
             ) : null}
       </KeyboardAvoidingView>
+      </SafeAreaView>
     </Modal>
   );
 }
@@ -541,24 +662,30 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
     paddingHorizontal: SPACING.lg,
-    paddingVertical: 14,
+    minHeight: 52,
     backgroundColor: COLORS.surface,
-    borderBottomWidth: 1,
-    borderBottomColor: COLORS.border,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: COLORS.separator,
+  },
+  headerBtn: {
+    minHeight: 44,
+    minWidth: 64,
+    justifyContent: "center",
   },
   cancelText: {
-    fontSize: 15,
+    fontSize: 16,
     fontWeight: "600",
     color: COLORS.primary,
-    minWidth: 56,
   },
   headerTitle: {
-    fontSize: 16,
+    flex: 1,
+    textAlign: "center",
+    fontSize: 16.5,
     fontWeight: "700",
     color: COLORS.ink,
     letterSpacing: -0.2,
   },
-  headerSpacer: { minWidth: 56 },
+  headerSpacer: { minWidth: 64 },
   scroll: { flex: 1 },
   scrollContent: { padding: SPACING.lg, gap: SPACING.lg, paddingBottom: 32 },
   metaPill: {
@@ -577,6 +704,8 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: SPACING.sm,
     backgroundColor: COLORS.dangerSoft,
+    borderWidth: 1,
+    borderColor: COLORS.dangerBorder,
     padding: SPACING.md,
     borderRadius: RADIUS.md,
   },
@@ -589,8 +718,11 @@ const styles = StyleSheet.create({
   },
   segBtn: {
     flex: 1,
-    paddingVertical: 9,
+    minHeight: 36,
+    paddingVertical: 8,
+    paddingHorizontal: 8,
     alignItems: "center",
+    justifyContent: "center",
     borderRadius: RADIUS.sm,
   },
   segBtnActive: { backgroundColor: COLORS.surface, ...SHADOWS.pill },
@@ -610,6 +742,7 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
   },
   readonlyBannerText: {
+    flex: 1,
     fontSize: 13,
     fontWeight: "600",
     color: COLORS.inkSecondary,
@@ -639,7 +772,7 @@ const styles = StyleSheet.create({
   amountField: {
     flex: 1,
     fontSize: 32,
-    fontWeight: "800",
+    fontWeight: "700",
     color: COLORS.ink,
     paddingVertical: 10,
     fontVariant: ["tabular-nums"],
@@ -660,12 +793,13 @@ const styles = StyleSheet.create({
   monoInput: { fontVariant: ["tabular-nums"] },
   footer: {
     padding: SPACING.lg,
-    paddingBottom: Platform.OS === "ios" ? 32 : SPACING.lg,
+    paddingBottom: SPACING.md,
     backgroundColor: COLORS.surface,
-    borderTopWidth: 1,
-    borderTopColor: COLORS.border,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: COLORS.separator,
     gap: SPACING.sm,
   },
+  pressed: { opacity: 0.7 },
   primaryBtn: {
     backgroundColor: COLORS.primary,
     borderRadius: RADIUS.md,

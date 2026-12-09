@@ -14,7 +14,7 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useBudget } from "../context/BudgetContext";
-import { formatHouseholdLoadError } from "../lib/auth";
+import { formatHouseholdLoadError, validateSignInCredentials } from "../lib/auth";
 import { COLORS, RADIUS, SHADOWS, SPACING } from "../theme";
 
 interface AuthScreenProps {
@@ -30,38 +30,60 @@ export function AuthScreen({ variant }: AuthScreenProps) {
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
-  const [copiedId, setCopiedId] = useState(false);
+  const [copiedField, setCopiedField] = useState<"uid" | "sql" | null>(null);
+  const [showAdminSteps, setShowAdminSteps] = useState(false);
   const passwordRef = useRef<ComponentRef<typeof TextInput> | null>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const submittingRef = useRef(false);
+  const mountedRef = useRef(true);
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
     };
   }, []);
 
   async function handleSignIn() {
-    if (submitting) return;
+    if (submittingRef.current) return;
+    const validation = validateSignInCredentials(email, password);
+    if (!validation.ok) {
+      setFormError(validation.message);
+      return;
+    }
+    submittingRef.current = true;
     setFormError(null);
     setSubmitting(true);
     try {
-      await signInWithPassword(email, password);
-      setPassword("");
+      await signInWithPassword(validation.email, validation.password);
+      if (mountedRef.current) setPassword("");
     } catch (err) {
-      setFormError(
-        err instanceof Error ? err.message : "Could not sign in. Try again.",
-      );
+      if (mountedRef.current) {
+        setFormError(
+          err instanceof Error ? err.message : "Could not sign in. Try again.",
+        );
+      }
     } finally {
-      setSubmitting(false);
+      submittingRef.current = false;
+      if (mountedRef.current) setSubmitting(false);
     }
   }
 
-  async function handleCopyUid() {
-    if (!authUser?.id) return;
-    await Clipboard.setStringAsync(authUser.id);
-    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
-    setCopiedId(true);
-    copyTimerRef.current = setTimeout(() => setCopiedId(false), 2000);
+  async function handleCopyValue(field: "uid" | "sql", value: string) {
+    try {
+      await Clipboard.setStringAsync(value);
+      if (!mountedRef.current) return;
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      setCopiedField(field);
+      copyTimerRef.current = setTimeout(() => {
+        if (mountedRef.current) setCopiedField(null);
+      }, 2000);
+    } catch {
+      if (mountedRef.current) {
+        setFormError("Could not copy to clipboard on this device.");
+      }
+    }
   }
 
   if (variant === "loading") {
@@ -101,17 +123,26 @@ export function AuthScreen({ variant }: AuthScreenProps) {
             <Pressable
               onPress={() => void refresh()}
               disabled={refreshing}
-              style={[styles.primaryBtn, refreshing && styles.btnDisabled]}
+              style={({ pressed }) => [
+                styles.primaryBtn,
+                pressed && styles.pressed,
+                refreshing && styles.btnDisabled,
+              ]}
               accessibilityRole="button"
+              accessibilityLabel="Retry loading household"
             >
               <Text style={styles.primaryBtnText}>
-                {refreshing ? "Retrying…" : "Retry"}
+                {refreshing ? "Retrying…" : "Try Again"}
               </Text>
             </Pressable>
             <Pressable
               onPress={() => void signOut()}
-              style={styles.secondaryBtn}
+              style={({ pressed }) => [
+                styles.secondaryBtn,
+                pressed && styles.pressed,
+              ]}
               accessibilityRole="button"
+              accessibilityLabel="Sign out"
             >
               <Text style={styles.secondaryBtnText}>Sign Out</Text>
             </Pressable>
@@ -123,6 +154,7 @@ export function AuthScreen({ variant }: AuthScreenProps) {
 
   if (variant === "unlinked") {
     const uid = authUser?.id ?? "<YOUR_AUTH_USER_ID>";
+    const linkSql = `update public.members set auth_user_id = '${uid}' where sheet_code = '<MEMBER_CODE>';`;
     return (
       <SafeAreaView style={styles.safe}>
         <ScrollView contentContainerStyle={styles.scrollContent}>
@@ -130,44 +162,85 @@ export function AuthScreen({ variant }: AuthScreenProps) {
             <View style={[styles.badgeIcon, styles.badgeIconInfo]}>
               <Ionicons name="link-outline" size={26} color={COLORS.primary} />
             </View>
-            <Text style={styles.cardTitle}>Link Your Household Profile</Text>
+            <Text style={styles.cardTitle}>Almost there</Text>
             <Text style={styles.cardBody}>
-              Signed in as{" "}
+              You&apos;re signed in as{" "}
               <Text style={styles.bold}>{authUser?.email ?? "your account"}</Text>
-              , but this login is not linked to an active member row (
-              <Text style={styles.bold}>Annie</Text> or{" "}
-              <Text style={styles.bold}>Andrew</Text>) yet.
+              , but your login hasn&apos;t been linked to a household profile yet.
+              Share your Account ID below with your household admin, then tap{" "}
+              <Text style={styles.bold}>Check Again</Text>.
             </Text>
 
             <Pressable
-              onPress={() => void handleCopyUid()}
-              style={styles.copyBox}
+              onPress={() => {
+                if (authUser?.id) void handleCopyValue("uid", authUser.id);
+              }}
+              style={({ pressed }) => [
+                styles.copyBox,
+                pressed && styles.pressed,
+              ]}
               accessibilityRole="button"
-              accessibilityLabel="Copy Supabase auth user ID"
+              accessibilityLabel="Copy your account ID"
             >
               <Text style={styles.copyLabel}>
-                {copiedId
-                  ? "Copied User ID"
-                  : "Your Supabase Auth User ID (tap to copy)"}
+                {copiedField === "uid"
+                  ? "Copied Account ID"
+                  : "Account ID (tap to copy)"}
               </Text>
               <Text style={styles.mono} selectable>
                 {uid}
               </Text>
             </Pressable>
 
-            <Text style={styles.hintText}>
-              Run once in Supabase SQL Editor (use <Text style={styles.monoInline}>&apos;AQ&apos;</Text> for Annie or{" "}
-              <Text style={styles.monoInline}>&apos;AC&apos;</Text> for Andrew):{"\n"}
-              <Text style={styles.monoInline}>
-                update public.members set auth_user_id = &apos;{uid}&apos; where sheet_code = &apos;AC&apos;;
-              </Text>
-            </Text>
+            <Pressable
+              onPress={() => setShowAdminSteps((prev) => !prev)}
+              style={({ pressed }) => [
+                styles.disclosureBtn,
+                pressed && styles.pressed,
+              ]}
+              accessibilityRole="button"
+              accessibilityState={{ expanded: showAdminSteps }}
+              accessibilityLabel="Toggle admin linking steps"
+            >
+              <Text style={styles.disclosureText}>Admin linking steps</Text>
+              <Ionicons
+                name={showAdminSteps ? "chevron-up" : "chevron-down"}
+                size={16}
+                color={COLORS.inkSubtle}
+              />
+            </Pressable>
+
+            {showAdminSteps ? (
+              <Pressable
+                onPress={() => void handleCopyValue("sql", linkSql)}
+                style={({ pressed }) => [
+                  styles.copyBox,
+                  pressed && styles.pressed,
+                ]}
+                accessibilityRole="button"
+                accessibilityLabel="Copy SQL command to link household member"
+              >
+                <Text style={styles.copyLabel}>
+                  {copiedField === "sql"
+                    ? "Copied SQL snippet"
+                    : "Run once in Supabase SQL Editor (tap to copy)"}
+                </Text>
+                <Text style={styles.mono} selectable>
+                  {linkSql}
+                </Text>
+              </Pressable>
+            ) : null}
 
             <Pressable
               onPress={() => void refresh()}
               disabled={refreshing}
-              style={[styles.primaryBtn, refreshing && styles.btnDisabled]}
+              style={({ pressed }) => [
+                styles.primaryBtn,
+                pressed && styles.pressed,
+                refreshing && styles.btnDisabled,
+              ]}
               accessibilityRole="button"
+              accessibilityLabel="Check if profile is linked"
             >
               <Text style={styles.primaryBtnText}>
                 {refreshing ? "Checking…" : "Check Again"}
@@ -176,8 +249,12 @@ export function AuthScreen({ variant }: AuthScreenProps) {
 
             <Pressable
               onPress={() => void signOut()}
-              style={styles.secondaryBtn}
+              style={({ pressed }) => [
+                styles.secondaryBtn,
+                pressed && styles.pressed,
+              ]}
               accessibilityRole="button"
+              accessibilityLabel="Sign out"
             >
               <Text style={styles.secondaryBtnText}>Sign Out</Text>
             </Pressable>
@@ -223,7 +300,10 @@ export function AuthScreen({ variant }: AuthScreenProps) {
               <Text style={styles.label}>Email</Text>
               <TextInput
                 value={email}
-                onChangeText={setEmail}
+                onChangeText={(t) => {
+                  setEmail(t);
+                  if (formError) setFormError(null);
+                }}
                 placeholder="you@example.com"
                 placeholderTextColor={COLORS.inkMuted}
                 keyboardType="email-address"
@@ -245,7 +325,10 @@ export function AuthScreen({ variant }: AuthScreenProps) {
                 <TextInput
                   ref={passwordRef}
                   value={password}
-                  onChangeText={setPassword}
+                  onChangeText={(t) => {
+                    setPassword(t);
+                    if (formError) setFormError(null);
+                  }}
                   placeholder="Enter your password"
                   placeholderTextColor={COLORS.inkMuted}
                   secureTextEntry={!showPassword}
@@ -279,7 +362,11 @@ export function AuthScreen({ variant }: AuthScreenProps) {
             <Pressable
               onPress={() => void handleSignIn()}
               disabled={submitting}
-              style={[styles.primaryBtn, submitting && styles.btnDisabled]}
+              style={({ pressed }) => [
+                styles.primaryBtn,
+                pressed && styles.pressed,
+                submitting && styles.btnDisabled,
+              ]}
               accessibilityRole="button"
               accessibilityLabel="Sign in"
             >
@@ -294,8 +381,8 @@ export function AuthScreen({ variant }: AuthScreenProps) {
             </Pressable>
 
             <Text style={styles.footnote}>
-              Private household app. Accounts are created inside Supabase
-              Authentication by your household admin.
+              Private household app. Need an account? Ask your household admin
+              to add your email.
             </Text>
           </View>
         </ScrollView>
@@ -392,6 +479,8 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: SPACING.sm,
     backgroundColor: COLORS.dangerSoft,
+    borderWidth: 1,
+    borderColor: COLORS.dangerBorder,
     padding: SPACING.md,
     borderRadius: RADIUS.md,
   },
@@ -453,7 +542,20 @@ const styles = StyleSheet.create({
   primaryBtnText: {
     color: COLORS.white,
     fontSize: 16,
-    fontWeight: "700",
+    fontWeight: "600",
+  },
+  pressed: { opacity: 0.72 },
+  disclosureBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    minHeight: 44,
+    paddingHorizontal: SPACING.xs,
+  },
+  disclosureText: {
+    fontSize: 14,
+    fontWeight: "500",
+    color: COLORS.primaryText,
   },
   secondaryBtn: {
     minHeight: 44,
@@ -477,16 +579,6 @@ const styles = StyleSheet.create({
     color: COLORS.primaryText,
   },
   mono: { fontSize: 12, color: COLORS.ink, fontVariant: ["tabular-nums"] },
-  monoInline: {
-    fontSize: 11,
-    color: COLORS.ink,
-    fontWeight: "600",
-  },
-  hintText: {
-    fontSize: 12,
-    color: COLORS.inkSecondary,
-    lineHeight: 18,
-  },
   footnote: {
     fontSize: 12,
     color: COLORS.inkMuted,

@@ -224,14 +224,25 @@ export function MonthStrip({
             accessibilityLabel="Dismiss month picker"
           />
           <View style={styles.modalCard}>
+            <ScrollView
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={styles.modalScroll}
+            >
             <View style={styles.modalHeader}>
-              <View>
-                <Text style={styles.modalTitle}>Select month</Text>
-                <Text style={styles.modalSub}>{rangeCaption}</Text>
+              <View style={styles.modalHeaderCopy}>
+                <Text style={styles.modalTitle} numberOfLines={1}>
+                  Select month
+                </Text>
+                <Text style={styles.modalSub} numberOfLines={1}>
+                  {rangeCaption}
+                </Text>
               </View>
               <Pressable
                 onPress={() => setPickerOpen(false)}
-                style={styles.closeBtn}
+                style={({ pressed }) => [
+                  styles.closeBtn,
+                  pressed && styles.pressed,
+                ]}
                 hitSlop={8}
                 accessibilityRole="button"
                 accessibilityLabel="Close month picker"
@@ -339,7 +350,9 @@ export function MonthStrip({
               {hasExplicitDataDots ? (
                 <View style={styles.legendWrap}>
                   <View style={[styles.dataDot, styles.dataDotTint]} />
-                  <Text style={styles.legendText}>Has transactions</Text>
+                  <Text style={styles.legendText} numberOfLines={1}>
+                    Has transactions
+                  </Text>
                 </View>
               ) : (
                 <View />
@@ -349,16 +362,22 @@ export function MonthStrip({
                 {!isAtCurrentMonth ? (
                   <Pressable
                     onPress={() => chooseMonth(range.maxMonth)}
-                    style={styles.jumpBtn}
+                    style={({ pressed }) => [
+                      styles.jumpBtn,
+                      pressed && styles.pressed,
+                    ]}
                     accessibilityRole="button"
                     accessibilityLabel="Jump to current month"
                   >
-                    <Text style={styles.jumpBtnText}>This Month</Text>
+                    <Text style={styles.jumpBtnText}>This month</Text>
                   </Pressable>
                 ) : null}
                 <Pressable
                   onPress={() => setPickerOpen(false)}
-                  style={styles.doneBtn}
+                  style={({ pressed }) => [
+                    styles.doneBtn,
+                    pressed && styles.pressed,
+                  ]}
                   accessibilityRole="button"
                   accessibilityLabel="Done selecting month"
                 >
@@ -366,6 +385,7 @@ export function MonthStrip({
                 </Pressable>
               </View>
             </View>
+            </ScrollView>
           </View>
         </View>
       </Modal>
@@ -450,19 +470,29 @@ const styles = StyleSheet.create({
   modalCard: {
     width: "100%",
     maxWidth: 360,
+    maxHeight: "88%",
     backgroundColor: COLORS.surface,
     borderRadius: RADIUS.xl,
     padding: SPACING.lg,
-    gap: SPACING.md,
     borderWidth: 1,
     borderColor: COLORS.border,
     ...SHADOWS.elevated,
+  },
+  modalScroll: {
+    gap: SPACING.md,
   },
   modalHeader: {
     flexDirection: "row",
     alignItems: "flex-start",
     justifyContent: "space-between",
     gap: SPACING.sm,
+  },
+  modalHeaderCopy: {
+    flex: 1,
+    minWidth: 0,
+  },
+  pressed: {
+    opacity: 0.65,
   },
   modalTitle: {
     fontSize: 17,
@@ -486,7 +516,7 @@ const styles = StyleSheet.create({
   },
   yearRow: {
     gap: 8,
-    paddingVertical: 2,
+    paddingVertical: 4,
   },
   yearPill: {
     paddingHorizontal: 15,
@@ -538,10 +568,9 @@ const styles = StyleSheet.create({
   monthTileActive: {
     backgroundColor: COLORS.primary,
     borderColor: COLORS.primary,
-    ...SHADOWS.pill,
   },
   monthTileDisabled: {
-    opacity: 0.32,
+    opacity: 0.38,
   },
   monthTileText: {
     fontSize: 13,
@@ -553,7 +582,7 @@ const styles = StyleSheet.create({
     fontWeight: "700",
   },
   monthTileTextDisabled: {
-    color: COLORS.inkSubtle,
+    color: COLORS.inkMuted,
   },
   dataDot: {
     width: 5,
@@ -571,16 +600,19 @@ const styles = StyleSheet.create({
   },
   modalFooter: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
     justifyContent: "space-between",
-    paddingTop: 4,
-    borderTopWidth: 1,
+    gap: SPACING.sm,
+    paddingTop: 8,
+    borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: COLORS.divider,
   },
   legendWrap: {
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
+    flexShrink: 1,
   },
   legendText: {
     fontSize: 11,

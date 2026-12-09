@@ -8,7 +8,7 @@ import {
   type YearlySavingsGoal,
 } from "@budget-app/shared";
 import * as Haptics from "expo-haptics";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ComponentRef } from "react";
 import {
   Modal,
   Pressable,
@@ -36,7 +36,8 @@ import {
   formatRecentTransactionTimestamp,
   groupTransactionsByDate,
 } from "../lib/transactions";
-import { COLORS, RADIUS, SHADOWS, SPACING } from "../theme";
+import { COLORS, RADIUS, SHADOWS, SPACING, getCurrencySymbol } from "../theme";
+import { AnimatedBar, useReducedMotion } from "./Motion";
 import { TransactionRow } from "./TransactionRow";
 
 interface YearlySavingsBreakdownModalProps {
@@ -268,6 +269,14 @@ export function YearlySavingsBreakdownModal({
     [route, transactions],
   );
 
+  const scrollRef = useRef<ComponentRef<typeof ScrollView> | null>(null);
+  const reducedMotion = useReducedMotion();
+  const currencySymbol = useMemo(() => getCurrencySymbol(currency), [currency]);
+
+  function scrollTop() {
+    scrollRef.current?.scrollTo({ y: 0, animated: !reducedMotion });
+  }
+
   function goBack() {
     void Haptics.selectionAsync().catch(() => undefined);
     if (route.level === "transaction") {
@@ -276,10 +285,13 @@ export function YearlySavingsBreakdownModal({
         monthKey: route.monthKey,
         category: route.category,
       });
+      scrollTop();
     } else if (route.level === "category") {
       setRoute({ level: "month", monthKey: route.monthKey });
+      scrollTop();
     } else if (route.level === "month") {
       setRoute({ level: "year" });
+      scrollTop();
     } else {
       onClose();
     }
@@ -288,16 +300,19 @@ export function YearlySavingsBreakdownModal({
   function openMonth(monthKey: string) {
     void Haptics.selectionAsync().catch(() => undefined);
     setRoute({ level: "month", monthKey });
+    scrollTop();
   }
 
   function openCategory(monthKey: string, category: string) {
     void Haptics.selectionAsync().catch(() => undefined);
     setRoute({ level: "category", monthKey, category });
+    scrollTop();
   }
 
   function openTransaction(monthKey: string, category: string, tx: BudgetTransaction) {
     void Haptics.selectionAsync().catch(() => undefined);
     setRoute({ level: "transaction", monthKey, category, txId: tx.id });
+    scrollTop();
   }
 
   const headerTitle =
@@ -343,8 +358,12 @@ export function YearlySavingsBreakdownModal({
           {items.length === 0 ? (
             <Pressable
               onPress={kind === "income" ? onOpenSetupWizard : onOpenSettings}
-              style={styles.emptyActionRow}
+              style={({ pressed }) => [
+                styles.emptyActionRow,
+                pressed && styles.pressedRow,
+              ]}
               accessibilityRole="button"
+              accessibilityLabel={emptyText}
             >
               <Text style={styles.emptyActionText}>{emptyText}</Text>
               <Ionicons
@@ -415,8 +434,10 @@ export function YearlySavingsBreakdownModal({
         <View style={styles.header}>
           <Pressable
             onPress={goBack}
-            hitSlop={10}
-            style={styles.headerSideLeft}
+            style={({ pressed }) => [
+              styles.headerSideLeft,
+              pressed && styles.pressedFade,
+            ]}
             accessibilityRole="button"
             accessibilityLabel={route.level === "year" ? "Close" : `Back to ${backLabel}`}
           >
@@ -436,7 +457,10 @@ export function YearlySavingsBreakdownModal({
             {route.level === "year" ? (
               <Pressable
                 onPress={onOpenSettings}
-                hitSlop={10}
+                style={({ pressed }) => [
+                  styles.headerRightBtn,
+                  pressed && styles.pressedFade,
+                ]}
                 accessibilityRole="button"
                 accessibilityLabel="Edit yearly savings goal in Settings"
               >
@@ -445,7 +469,10 @@ export function YearlySavingsBreakdownModal({
             ) : route.level === "month" ? (
               <Pressable
                 onPress={() => onOpenMonthInSummary(route.monthKey)}
-                hitSlop={10}
+                style={({ pressed }) => [
+                  styles.headerRightBtn,
+                  pressed && styles.pressedFade,
+                ]}
                 accessibilityRole="button"
                 accessibilityLabel={`Open ${formatMonthLabel(route.monthKey)} in Summary`}
               >
@@ -456,7 +483,10 @@ export function YearlySavingsBreakdownModal({
               canEditTransaction(activeTx, activeMember?.id) ? (
               <Pressable
                 onPress={() => onEditTransaction(activeTx)}
-                hitSlop={10}
+                style={({ pressed }) => [
+                  styles.headerRightBtn,
+                  pressed && styles.pressedFade,
+                ]}
                 accessibilityRole="button"
                 accessibilityLabel="Edit transaction"
               >
@@ -467,6 +497,7 @@ export function YearlySavingsBreakdownModal({
         </View>
 
         <ScrollView
+          ref={scrollRef}
           contentContainerStyle={styles.scroll}
           showsVerticalScrollIndicator={false}
         >
@@ -478,10 +509,11 @@ export function YearlySavingsBreakdownModal({
                   <Pressable
                     onPress={() => olderYear !== null && setYear(olderYear)}
                     disabled={olderYear === null}
-                    hitSlop={10}
-                    style={[
+                    hitSlop={5}
+                    style={({ pressed }) => [
                       styles.yearNavBtn,
                       olderYear === null && styles.disabled,
+                      pressed && olderYear !== null && styles.pressedFade,
                     ]}
                     accessibilityRole="button"
                     accessibilityLabel="Previous year"
@@ -492,10 +524,11 @@ export function YearlySavingsBreakdownModal({
                   <Pressable
                     onPress={() => newerYear !== null && setYear(newerYear)}
                     disabled={newerYear === null}
-                    hitSlop={10}
-                    style={[
+                    hitSlop={5}
+                    style={({ pressed }) => [
                       styles.yearNavBtn,
                       newerYear === null && styles.disabled,
+                      pressed && newerYear !== null && styles.pressedFade,
                     ]}
                     accessibilityRole="button"
                     accessibilityLabel="Next year"
@@ -547,17 +580,17 @@ export function YearlySavingsBreakdownModal({
                       : `${formatCents(goalProgress.remainingCents, currency)} remaining of ${formatCents(goalProgress.targetCents, currency)} goal`}
                 </Text>
 
-                <View style={styles.heroTrack}>
-                  <View
-                    style={[
-                      styles.heroFill,
-                      {
-                        width: `${goalProgress.barPercent}%`,
-                        backgroundColor: goalProgress.isComplete
-                          ? COLORS.obsidianSuccess
-                          : COLORS.tint,
-                      },
-                    ]}
+                <View style={styles.heroBarWrap}>
+                  <AnimatedBar
+                    progress={goalProgress.barPercent / 100}
+                    height={8}
+                    borderRadius={4}
+                    trackColor={COLORS.obsidianTrack}
+                    fillColor={
+                      goalProgress.isComplete
+                        ? COLORS.obsidianSuccess
+                        : COLORS.obsidianTint
+                    }
                   />
                 </View>
 
@@ -592,8 +625,12 @@ export function YearlySavingsBreakdownModal({
               {goalProgress.needsIncomeSetup ? (
                 <Pressable
                   onPress={onOpenSetupWizard}
-                  style={styles.setupPrompt}
+                  style={({ pressed }) => [
+                    styles.setupPrompt,
+                    pressed && styles.pressedFade,
+                  ]}
                   accessibilityRole="button"
+                  accessibilityLabel="Add monthly income in guided setup"
                 >
                   <Ionicons
                     name="sparkles-outline"
@@ -635,40 +672,52 @@ export function YearlySavingsBreakdownModal({
                     <Text style={styles.chartHint}>Tap a bar</Text>
                   </View>
                   <View style={styles.barChartRow}>
+                    <View pointerEvents="none" style={styles.zeroBaseline} />
                     {monthlyRowsAsc.map((row) => {
                       const heightPct =
-                        maxBarAbs > 0
+                        maxBarAbs > 0 && row.netSavingsCents !== 0
                           ? Math.max(
-                              row.netSavingsCents === 0 ? 4 : 12,
+                              14,
                               Math.round(
                                 (Math.abs(row.netSavingsCents) / maxBarAbs) * 100,
                               ),
                             )
-                          : 4;
-                      const isPos = row.netSavingsCents >= 0;
+                          : 0;
+                      const isPos = row.netSavingsCents > 0;
+                      const isNeg = row.netSavingsCents < 0;
                       return (
                         <Pressable
                           key={row.monthKey}
                           onPress={() => openMonth(row.monthKey)}
-                          style={styles.barCol}
+                          hitSlop={{ left: 6, right: 6, top: 4, bottom: 4 }}
+                          style={({ pressed }) => [
+                            styles.barCol,
+                            pressed && styles.pressedFade,
+                          ]}
                           accessibilityRole="button"
                           accessibilityLabel={`${row.label} ${year}: ${formatSignedCents(row.netSavingsCents, currency)}`}
                         >
-                          <View style={styles.barTrack}>
-                            <View
-                              style={[
-                                styles.barFill,
-                                {
-                                  height: `${heightPct}%`,
-                                  backgroundColor:
-                                    row.netSavingsCents === 0
-                                      ? COLORS.border
-                                      : isPos
-                                        ? COLORS.successMark
-                                        : COLORS.dangerMark,
-                                },
-                              ]}
-                            />
+                          <View style={styles.barSplitTrack}>
+                            <View style={styles.barHalfPos}>
+                              {isPos ? (
+                                <View
+                                  style={[
+                                    styles.barFillPos,
+                                    { height: `${heightPct}%` },
+                                  ]}
+                                />
+                              ) : null}
+                            </View>
+                            <View style={styles.barHalfNeg}>
+                              {isNeg ? (
+                                <View
+                                  style={[
+                                    styles.barFillNeg,
+                                    { height: `${heightPct}%` },
+                                  ]}
+                                />
+                              ) : null}
+                            </View>
                           </View>
                           <Text style={styles.barLabel}>
                             {row.shortLabel.slice(0, 1)}
@@ -705,10 +754,13 @@ export function YearlySavingsBreakdownModal({
                         <View style={styles.monthMid}>
                           <Text style={styles.monthName}>{row.label}</Text>
                           <Text style={styles.monthSub} numberOfLines={1}>
-                            {hasIncomeConfigured
-                              ? `In +${formatCompactCents(row.recurringIncomeCents)} · Out −${formatCompactCents(Math.max(0, row.totalOutflowCents))}`
-                              : `Out ${row.totalOutflowCents < 0 ? "+" : "−"}${formatCompactCents(Math.abs(row.totalOutflowCents))}`}
-                            {` · ${row.transactionCount} tx`}
+                            {(() => {
+                              const outflowStr = `Out ${row.totalOutflowCents < 0 ? "+" : "−"}${formatCompactCents(Math.abs(row.totalOutflowCents))}`;
+                              const countStr = `${row.transactionCount} ${row.transactionCount === 1 ? "entry" : "entries"}`;
+                              return hasIncomeConfigured
+                                ? `In +${formatCompactCents(row.recurringIncomeCents)} · ${outflowStr} · ${countStr}`
+                                : `${outflowStr} · ${countStr}`;
+                            })()}
                           </Text>
                         </View>
                         <View style={styles.monthRight}>
@@ -745,10 +797,11 @@ export function YearlySavingsBreakdownModal({
           ) : null}
 
           {/* LEVEL 2: SINGLE MONTH BREAKDOWN */}
-          {route.level === "month" && activeMonthRow && monthSummary ? (
+          {route.level === "month" ? (
+            activeMonthRow && monthSummary ? (
             <>
               <View style={styles.heroCard}>
-                <Text style={styles.heroEyebrow}>Joint Net Saved</Text>
+                <Text style={styles.heroEyebrow}>Joint net saved</Text>
                 <Text
                   style={[
                     styles.heroBigValue,
@@ -776,6 +829,8 @@ export function YearlySavingsBreakdownModal({
                     <Text
                       style={[styles.heroMetricVal, styles.obsidianPos]}
                       numberOfLines={1}
+                      adjustsFontSizeToFit
+                      minimumFontScale={0.75}
                     >
                       +{formatCents(activeMonthRow.recurringIncomeCents, currency)}
                     </Text>
@@ -783,14 +838,24 @@ export function YearlySavingsBreakdownModal({
                   <View style={styles.heroMetricDiv} />
                   <View style={styles.heroMetricCell}>
                     <Text style={styles.heroMetricLabel}>Fixed</Text>
-                    <Text style={styles.heroMetricVal} numberOfLines={1}>
+                    <Text
+                      style={styles.heroMetricVal}
+                      numberOfLines={1}
+                      adjustsFontSizeToFit
+                      minimumFontScale={0.75}
+                    >
                       −{formatCents(activeMonthRow.recurringExpenseCents, currency)}
                     </Text>
                   </View>
                   <View style={styles.heroMetricDiv} />
                   <View style={styles.heroMetricCell}>
                     <Text style={styles.heroMetricLabel}>Spending</Text>
-                    <Text style={styles.heroMetricVal} numberOfLines={1}>
+                    <Text
+                      style={styles.heroMetricVal}
+                      numberOfLines={1}
+                      adjustsFontSizeToFit
+                      minimumFontScale={0.75}
+                    >
                       {activeMonthRow.variableSpentCents < 0 ? "+" : "−"}
                       {formatCents(
                         Math.abs(activeMonthRow.variableSpentCents),
@@ -891,26 +956,22 @@ export function YearlySavingsBreakdownModal({
                                   : formatCents(row.totalCents, currency)}
                               </Text>
                             </View>
-                            <View style={styles.catBarTrack}>
-                              <View
-                                style={[
-                                  styles.catBarFill,
-                                  {
-                                    width: `${barPct > 0 ? Math.max(barPct, 3) : 0}%`,
-                                    backgroundColor: row.isOverBudget
-                                      ? COLORS.danger
-                                      : vis.color,
-                                  },
-                                ]}
-                              />
-                            </View>
+                            <AnimatedBar
+                              progress={barPct > 0 ? Math.max(barPct, 3) / 100 : 0}
+                              height={6}
+                              borderRadius={3}
+                              trackColor={COLORS.surfaceSubtle}
+                              fillColor={
+                                row.isOverBudget ? COLORS.dangerMark : vis.color
+                              }
+                            />
                             <View style={styles.catFootLine}>
                               <Text style={styles.catFootMuted} numberOfLines={1}>
                                 {row.byMember
                                   .filter((m) => m.totalCents !== 0)
                                   .map(
                                     (m) =>
-                                      `${m.displayName.split(/\s+/)[0]} ${formatCompactCents(m.totalCents)}`,
+                                      `${m.displayName.split(/\s+/)[0]} ${m.totalCents < 0 ? `+${formatCompactCents(Math.abs(m.totalCents))}` : formatCompactCents(m.totalCents)}`,
                                   )
                                   .join(" · ") || "No spend"}
                               </Text>
@@ -940,11 +1001,28 @@ export function YearlySavingsBreakdownModal({
                   )}
                 </View>
               </View>
+              {route.monthKey !==
+              `${String(currentYear).padStart(4, "0")}-${String(currentMonthNum).padStart(2, "0")}` ? (
+                <Text style={styles.infoNote}>
+                  Income and fixed bills reflect your current monthly recurring
+                  settings.
+                </Text>
+              ) : null}
             </>
+            ) : (
+              <View style={styles.card}>
+                <View style={styles.emptyBox}>
+                  <Text style={styles.emptyBoxText}>
+                    This month breakdown is no longer available.
+                  </Text>
+                </View>
+              </View>
+            )
           ) : null}
 
           {/* LEVEL 3: CATEGORY TRANSACTIONS FOR SELECTED MONTH */}
-          {route.level === "category" && activeCategoryDetail ? (
+          {route.level === "category" ? (
+            activeCategoryDetail ? (
             <>
               {(() => {
                 const vis = getCategoryVisual(activeCategoryDetail.category);
@@ -979,7 +1057,7 @@ export function YearlySavingsBreakdownModal({
                         ? ` · Over ${formatCents(Math.abs(activeCategoryDetail.leftToSpendCents), currency)} (budget ${formatCents(activeCategoryDetail.budgetCents, currency)})`
                         : activeCategoryDetail.budgetCents > 0
                           ? ` · ${formatCents(activeCategoryDetail.leftToSpendCents, currency)} left of ${formatCents(activeCategoryDetail.budgetCents, currency)}`
-                          : " · $0 budget"}
+                          : ` · ${currencySymbol}0 budget`}
                     </Text>
                     {activeCategoryDetail.byMember.length > 0 ? (
                       <View style={styles.splitPillRow}>
@@ -1008,7 +1086,9 @@ export function YearlySavingsBreakdownModal({
                                   ]}
                                 >
                                   {m.displayName}{" "}
-                                  {formatCents(m.totalCents, currency)}
+                                  {m.totalCents < 0
+                                    ? `+${formatCents(Math.abs(m.totalCents), currency)}`
+                                    : formatCents(m.totalCents, currency)}
                                 </Text>
                               </View>
                             );
@@ -1067,6 +1147,15 @@ export function YearlySavingsBreakdownModal({
                 ))
               )}
             </>
+            ) : (
+              <View style={styles.card}>
+                <View style={styles.emptyBox}>
+                  <Text style={styles.emptyBoxText}>
+                    This category breakdown is no longer available.
+                  </Text>
+                </View>
+              </View>
+            )
           ) : null}
 
           {/* LEVEL 4: TRANSACTION DETAIL READOUT */}
@@ -1096,7 +1185,7 @@ export function YearlySavingsBreakdownModal({
                   },
                   {
                     label: "Date",
-                    value: `${activeTx.txDate} · ${formatRecentTransactionTimestamp(activeTx, todayIso)}`,
+                    value: formatRecentTransactionTimestamp(activeTx, todayIso),
                   },
                   {
                     label: "Source",
@@ -1149,8 +1238,12 @@ export function YearlySavingsBreakdownModal({
                     {editable ? (
                       <Pressable
                         onPress={() => onEditTransaction(activeTx)}
-                        style={styles.editFullBtn}
+                        style={({ pressed }) => [
+                          styles.editFullBtn,
+                          pressed && styles.pressedFade,
+                        ]}
                         accessibilityRole="button"
+                        accessibilityLabel="Edit or delete transaction"
                       >
                         <Ionicons
                           name="create-outline"
@@ -1203,10 +1296,19 @@ const styles = StyleSheet.create({
     alignItems: "center",
     minWidth: 74,
     maxWidth: 112,
+    minHeight: 44,
   },
   headerSideRight: {
     minWidth: 74,
     alignItems: "flex-end",
+  },
+  headerRightBtn: {
+    minHeight: 44,
+    justifyContent: "center",
+    paddingLeft: 8,
+  },
+  pressedFade: {
+    opacity: 0.65,
   },
   headerTitle: {
     flex: 1,
@@ -1230,6 +1332,9 @@ const styles = StyleSheet.create({
     padding: SPACING.lg,
     gap: SPACING.md,
     paddingBottom: 40,
+    maxWidth: 680,
+    width: "100%",
+    alignSelf: "center",
   },
   yearBar: {
     flexDirection: "row",
@@ -1244,7 +1349,7 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.surface,
     alignItems: "center",
     justifyContent: "center",
-    ...SHADOWS.card,
+    ...SHADOWS.pill,
   },
   disabled: { opacity: 0.3 },
   yearLabel: {
@@ -1255,10 +1360,13 @@ const styles = StyleSheet.create({
   },
   heroCard: {
     backgroundColor: COLORS.obsidian,
-    borderRadius: RADIUS.xl,
+    borderRadius: RADIUS.hero,
+    borderWidth: 1,
+    borderColor: COLORS.obsidianRim,
+    borderTopColor: COLORS.obsidianRimTop,
     padding: SPACING.lg,
     gap: 8,
-    ...SHADOWS.card,
+    ...SHADOWS.obsidian,
   },
   heroTopRow: {
     flexDirection: "row",
@@ -1266,17 +1374,15 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
   },
   heroEyebrow: {
-    fontSize: 12.5,
-    fontWeight: "600",
+    fontSize: 13,
+    fontWeight: "500",
     color: COLORS.obsidianInkSecondary,
-    textTransform: "uppercase",
-    letterSpacing: 0.5,
   },
   heroPctBadge: {
     fontSize: 13,
-    fontWeight: "800",
+    fontWeight: "700",
     color: COLORS.obsidianInk,
-    backgroundColor: "rgba(255,255,255,0.12)",
+    backgroundColor: COLORS.obsidianPillTrack,
     paddingHorizontal: 10,
     paddingVertical: 3,
     borderRadius: RADIUS.pill,
@@ -1288,7 +1394,7 @@ const styles = StyleSheet.create({
   },
   heroBigValue: {
     fontSize: 36,
-    fontWeight: "800",
+    fontWeight: "700",
     color: COLORS.obsidianInk,
     letterSpacing: -1,
     fontVariant: ["tabular-nums"],
@@ -1303,17 +1409,10 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: COLORS.obsidianInkSecondary,
     lineHeight: 18,
+    fontVariant: ["tabular-nums"],
   },
-  heroTrack: {
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: COLORS.obsidianTrack,
-    overflow: "hidden",
+  heroBarWrap: {
     marginTop: 4,
-  },
-  heroFill: {
-    height: "100%",
-    borderRadius: 4,
   },
   heroMetrics: {
     flexDirection: "row",
@@ -1321,7 +1420,7 @@ const styles = StyleSheet.create({
     marginTop: 10,
     paddingTop: 12,
     borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: "rgba(255,255,255,0.14)",
+    borderTopColor: COLORS.obsidianDivider,
   },
   heroMetricCell: {
     flex: 1,
@@ -1330,7 +1429,7 @@ const styles = StyleSheet.create({
   heroMetricDiv: {
     width: StyleSheet.hairlineWidth,
     height: 26,
-    backgroundColor: "rgba(255,255,255,0.14)",
+    backgroundColor: COLORS.obsidianDivider,
     marginHorizontal: 8,
   },
   heroMetricLabel: {
@@ -1349,6 +1448,8 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 10,
     backgroundColor: COLORS.primarySoft,
+    borderWidth: 1,
+    borderColor: COLORS.primaryBorder,
     borderRadius: RADIUS.lg,
     padding: 13,
   },
@@ -1387,6 +1488,7 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: "700",
     color: COLORS.ink,
+    fontVariant: ["tabular-nums"],
   },
   chartHint: {
     fontSize: 12,
@@ -1394,12 +1496,21 @@ const styles = StyleSheet.create({
   },
   barChartRow: {
     flexDirection: "row",
-    alignItems: "flex-end",
+    alignItems: "stretch",
     paddingHorizontal: 12,
-    paddingTop: 8,
+    paddingTop: 10,
     paddingBottom: 14,
     gap: 5,
-    height: 112,
+    height: 128,
+    position: "relative",
+  },
+  zeroBaseline: {
+    position: "absolute",
+    left: 12,
+    right: 12,
+    top: 52,
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: COLORS.separator,
   },
   barCol: {
     flex: 1,
@@ -1407,22 +1518,33 @@ const styles = StyleSheet.create({
     gap: 6,
     height: "100%",
   },
-  barTrack: {
+  barSplitTrack: {
     flex: 1,
     width: "100%",
-    maxWidth: 18,
-    justifyContent: "flex-end",
-    alignItems: "center",
-    backgroundColor: COLORS.surfaceSubtle,
-    borderRadius: 5,
-    overflow: "hidden",
+    maxWidth: 16,
   },
-  barFill: {
+  barHalfPos: {
+    flex: 1,
+    justifyContent: "flex-end",
+  },
+  barHalfNeg: {
+    flex: 1,
+    justifyContent: "flex-start",
+  },
+  barFillPos: {
     width: "100%",
-    borderRadius: 5,
+    backgroundColor: COLORS.successMark,
+    borderTopLeftRadius: 4,
+    borderTopRightRadius: 4,
+  },
+  barFillNeg: {
+    width: "100%",
+    backgroundColor: COLORS.dangerMark,
+    borderBottomLeftRadius: 4,
+    borderBottomRightRadius: 4,
   },
   barLabel: {
-    fontSize: 10.5,
+    fontSize: 11,
     fontWeight: "600",
     color: COLORS.inkMuted,
   },
@@ -1553,20 +1675,18 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   catName: { flex: 1, fontSize: 14.5, fontWeight: "600", color: COLORS.ink },
-  catCount: { fontSize: 12, fontWeight: "500", color: COLORS.inkMuted },
+  catCount: {
+    fontSize: 12,
+    fontWeight: "500",
+    color: COLORS.inkMuted,
+    fontVariant: ["tabular-nums"],
+  },
   catAmt: {
     fontSize: 14.5,
     fontWeight: "700",
     color: COLORS.ink,
     fontVariant: ["tabular-nums"],
   },
-  catBarTrack: {
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: COLORS.surfaceSubtle,
-    overflow: "hidden",
-  },
-  catBarFill: { height: "100%", borderRadius: 3 },
   catFootLine: {
     flexDirection: "row",
     alignItems: "center",
@@ -1604,7 +1724,7 @@ const styles = StyleSheet.create({
   },
   catSummaryAmt: {
     fontSize: 32,
-    fontWeight: "800",
+    fontWeight: "700",
     color: COLORS.ink,
     letterSpacing: -0.7,
     fontVariant: ["tabular-nums"],
@@ -1613,6 +1733,7 @@ const styles = StyleSheet.create({
   catSummarySub: {
     fontSize: 13,
     color: COLORS.inkMuted,
+    fontVariant: ["tabular-nums"],
   },
   splitPillRow: {
     flexDirection: "row",
@@ -1666,7 +1787,7 @@ const styles = StyleSheet.create({
   },
   txHeroAmt: {
     fontSize: 34,
-    fontWeight: "800",
+    fontWeight: "700",
     color: COLORS.ink,
     letterSpacing: -0.8,
     fontVariant: ["tabular-nums"],
@@ -1695,6 +1816,7 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: "600",
     color: COLORS.ink,
+    fontVariant: ["tabular-nums"],
   },
   editFullBtn: {
     flexDirection: "row",

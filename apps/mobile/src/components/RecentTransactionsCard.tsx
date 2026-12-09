@@ -59,7 +59,9 @@ export function RecentTransactionsCard({
   return (
     <View style={styles.section}>
       <View style={styles.header}>
-        <Text style={styles.heading}>{heading}</Text>
+        <Text style={styles.heading} numberOfLines={1}>
+          {heading}
+        </Text>
         <Pressable
           onPress={onViewAll}
           hitSlop={10}
@@ -74,6 +76,7 @@ export function RecentTransactionsCard({
         </Pressable>
       </View>
 
+      <View style={styles.cardShadow}>
       <View style={styles.card}>
         {visible.length === 0 ? (
           <View style={styles.empty}>
@@ -96,7 +99,7 @@ export function RecentTransactionsCard({
             const isCredit = tx.amountCents < 0;
             const formatted = isCredit
               ? `+${formatCents(Math.abs(tx.amountCents), currencyCode)}`
-              : `-${formatCents(tx.amountCents, currencyCode)}`;
+              : `−${formatCents(tx.amountCents, currencyCode)}`;
             const vis = getCategoryVisual(tx.categoryType);
             const displayMerchant = formatMerchantDisplayName(tx.description);
             const payer = showPayer ? memberLookup.get(tx.memberId) : undefined;
@@ -119,7 +122,7 @@ export function RecentTransactionsCard({
                   haptic="selection"
                   contentStyle={styles.row}
                   accessibilityRole="button"
-                  accessibilityLabel={`${displayMerchant}, ${subtitle}, ${isCredit ? `credit ${formatted}` : formatted}`}
+                  accessibilityLabel={`${displayMerchant}, ${subtitle}, ${formatted}`}
                 >
                   <View style={styles.iconCircle}>
                     <Ionicons
@@ -158,6 +161,7 @@ export function RecentTransactionsCard({
           })
         )}
       </View>
+      </View>
     </View>
   );
 }
@@ -174,6 +178,8 @@ const styles = StyleSheet.create({
     marginBottom: 7,
   },
   heading: {
+    flex: 1,
+    minWidth: 0,
     fontSize: 19,
     fontWeight: "700",
     color: COLORS.ink,
@@ -193,11 +199,14 @@ const styles = StyleSheet.create({
   pressedLink: {
     opacity: 0.55,
   },
+  cardShadow: {
+    borderRadius: RADIUS.xl,
+    ...SHADOWS.card,
+  },
   card: {
     backgroundColor: COLORS.surface,
     borderRadius: RADIUS.xl,
     overflow: "hidden",
-    ...SHADOWS.card,
   },
   row: {
     flexDirection: "row",
@@ -243,13 +252,8 @@ const styles = StyleSheet.create({
     borderRadius: 3,
     flexShrink: 0,
   },
-  failedDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: COLORS.dangerMark,
-  },
   subtitle: {
+    flexShrink: 1,
     fontSize: 13,
     fontWeight: "400",
     color: COLORS.inkMuted,

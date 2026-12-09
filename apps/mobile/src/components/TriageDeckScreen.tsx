@@ -6,7 +6,6 @@ import {
 } from "@budget-app/shared";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  AccessibilityInfo,
   Animated,
   Easing,
   PanResponder,
@@ -29,6 +28,7 @@ import {
 } from "../lib/transactions";
 import { TOGETHER_ACCENT } from "../lib/summary";
 import { COLORS, RADIUS, SHADOWS, SPACING } from "../theme";
+import { AnimatedBar, useReducedMotion } from "./Motion";
 
 interface TriageDeckScreenProps {
   isDemo: boolean;
@@ -48,21 +48,26 @@ interface TriageDeckScreenProps {
     signedAmountCents: number,
   ) => Promise<void>;
   onDismiss: (tx: BudgetTransaction) => Promise<void>;
-  onEditDetails: (tx: BudgetTransaction) => void;
+  onEditDetails: (
+    tx: BudgetTransaction,
+    draftScope?: BudgetScope,
+    signedAmountCents?: number,
+  ) => void;
   onProceedToHome: () => void;
   onSimulateTap?: (() => Promise<void>) | null;
 }
 
 interface ExitingCardState {
   tx: BudgetTransaction;
+  category: string;
   kind: "approve" | "ignore";
   label: string;
   startX: number;
   startY: number;
 }
 
-const SWIPE_THRESHOLD = 84;
-const FLY_OUT_MS = 145;
+const SWIPE_THRESHOLD = 88;
+const FLY_OUT_MS = 185;
 const USE_NATIVE_CARD_DRIVER = Platform.OS !== "web";
 
 /**
@@ -94,18 +99,19 @@ export function TriageDeckScreen({
   const screenW = Math.min(windowWidth || 390, 440);
   const compactHeight = windowHeight > 0 && windowHeight < 720;
 
-  const [reduceMotion, setReduceMotion] = useState(false);
+  const reduceMotion = useReducedMotion();
   const [exitingCard, setExitingCard] = useState<ExitingCardState | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [selectedScope, setSelectedScope] = useState<BudgetScope>("personal");
   const [isCreditDraft, setIsCreditDraft] = useState(false);
+  const [simulating, setSimulating] = useState(false);
 
   const pan = useRef(new Animated.ValueXY()).current;
   const panOffsetRef = useRef({ x: 0, y: 0 });
   const exitAnim = useRef(new Animated.Value(0)).current;
   const exitSeqRef = useRef(0);
   const committedIdsRef = useRef<Set<string>>(new Set());
-  const progressAnim = useRef(new Animated.Value(0)).current;
+  const simulatingRef = useRef(false);
   const topCard = pendingItems[0] ?? null;
   const secondCard = pendingItems[1] ?? null;
   const thirdCard = pendingItems[2] ?? null;
@@ -118,29 +124,25 @@ export function TriageDeckScreen({
     [topCard, categories],
   );
   const suggestedVis = getCategoryVisual(suggestedCategory);
+  const secondVis = useMemo(
+    () =>
+      secondCard
+        ? getCategoryVisual(
+            suggestCategoryForMerchant(secondCard.description, categories),
+          )
+        : null,
+    [secondCard, categories],
+  );
 
   const mountedRef = useRef(true);
   useEffect(() => {
     mountedRef.current = true;
-    void AccessibilityInfo.isReduceMotionEnabled()
-      .then((enabled) => {
-        if (mountedRef.current) setReduceMotion(Boolean(enabled));
-      })
-      .catch(() => undefined);
-    const sub = AccessibilityInfo.addEventListener?.(
-      "reduceMotionChanged",
-      (enabled) => {
-        if (mountedRef.current) setReduceMotion(Boolean(enabled));
-      },
-    );
     return () => {
       mountedRef.current = false;
       pan.stopAnimation();
       exitAnim.stopAnimation();
-      progressAnim.stopAnimation();
-      sub?.remove?.();
     };
-  }, [pan, exitAnim, progressAnim]);
+  }, [pan, exitAnim]);
 
   useEffect(() => {
     const activeIds = new Set(pendingItems.map((item) => item.id));
@@ -170,18 +172,15 @@ export function TriageDeckScreen({
     ? Math.min(1, currentCardNumber / totalSessionDeck)
     : 1;
 
-  useEffect(() => {
-    if (reduceMotion) {
-      progressAnim.setValue(targetProgress);
-      return;
-    }
-    Animated.timing(progressAnim, {
-      toValue: targetProgress,
-      duration: 210,
-      easing: Easing.out(Easing.cubic),
-      useNativeDriver: false,
-    }).start();
-  }, [targetProgress, reduceMotion, progressAnim]);
+  const handleSimulatePress = useCallback(() => {
+    if (!onSimulateTap || simulatingRef.current) return;
+    simulatingRef.current = true;
+    setSimulating(true);
+    void onSimulateTap().finally(() => {
+      simulatingRef.current = false;
+      if (mountedRef.current) setSimulating(false);
+    });
+  }, [onSimulateTap]);
 
   const topCardRef = useRef(topCard);
   topCardRef.current = topCard;
@@ -200,6 +199,7 @@ export function TriageDeckScreen({
   const launchExitOverlay = useCallback(
     (
       tx: BudgetTransaction,
+      category: string,
       kind: "approve" | "ignore",
       label: string,
       startX: number,
@@ -212,7 +212,7 @@ export function TriageDeckScreen({
       const seq = ++exitSeqRef.current;
       exitAnim.stopAnimation();
       exitAnim.setValue(0);
-      setExitingCard({ tx, kind, label, startX, startY });
+      setExitingCard({ tx, category, kind, label, startX, startY });
       Animated.timing(exitAnim, {
         toValue: 1,
         duration: FLY_OUT_MS,
@@ -245,6 +245,7 @@ export function TriageDeckScreen({
       setErrorMsg(null);
       launchExitOverlay(
         { ...tx, amountCents: signedCents, budgetScope: chosenScope },
+        category,
         "approve",
         exitLabel,
         startX,
@@ -276,7 +277,14 @@ export function TriageDeckScreen({
     pan.setValue({ x: 0, y: 0 });
     panOffsetRef.current = { x: 0, y: 0 };
     setErrorMsg(null);
-    launchExitOverlay(tx, "ignore", "Ignored", startX, startY);
+    launchExitOverlay(
+      tx,
+      suggestedRef.current,
+      "ignore",
+      "Ignored",
+      startX,
+      startY,
+    );
 
     void Promise.resolve()
       .then(() => onDismiss(tx))
@@ -302,6 +310,7 @@ export function TriageDeckScreen({
       PanResponder.create({
         onMoveShouldSetPanResponder: (_, g) =>
           topCardRef.current !== null &&
+          !committedIdsRef.current.has(topCardRef.current.id) &&
           Math.abs(g.dx) > 10 &&
           Math.abs(g.dx) > Math.abs(g.dy),
         onPanResponderGrant: () => {
@@ -388,16 +397,14 @@ export function TriageDeckScreen({
     outputRange: [1, 0.82, 1],
     extrapolate: "clamp",
   });
-  const progressWidth = progressAnim.interpolate({
-    inputRange: [0, 1],
-    outputRange: ["0%", "100%"],
-  });
 
-  // Chunk categories into explicit 4-column rows so wrapping stays symmetric.
+  // Chunk categories into explicit 4-column rows padded so the last row never stretches.
   const categoryRows = useMemo(() => {
-    const rows: string[][] = [];
+    const rows: Array<Array<string | null>> = [];
     for (let i = 0; i < categories.length; i += 4) {
-      rows.push(categories.slice(i, i + 4));
+      const slice: Array<string | null> = categories.slice(i, i + 4);
+      while (slice.length < 4) slice.push(null);
+      rows.push(slice);
     }
     return rows;
   }, [categories]);
@@ -443,8 +450,19 @@ export function TriageDeckScreen({
                 <Text style={styles.skipText}>Done</Text>
               </Pressable>
             </View>
-            <View style={styles.progressTrack}>
-              <View style={[styles.progressFill, { width: "100%" }]} />
+            <View
+              accessibilityRole="progressbar"
+              accessibilityLabel="Sorting progress"
+              accessibilityValue={{ min: 0, max: 1, now: 1 }}
+            >
+              <AnimatedBar
+                progress={1}
+                height={4}
+                borderRadius={RADIUS.pill}
+                trackColor={COLORS.border}
+                fillColor={COLORS.tint}
+                durationMs={210}
+              />
             </View>
           </View>
 
@@ -474,16 +492,17 @@ export function TriageDeckScreen({
 
               {onSimulateTap ? (
                 <Pressable
-                  onPress={() => void onSimulateTap()}
+                  onPress={handleSimulatePress}
+                  disabled={simulating}
                   style={({ pressed }) => [
                     styles.doneSecondaryBtn,
-                    pressed && styles.pressedFade,
+                    (pressed || simulating) && styles.pressedFade,
                   ]}
                   accessibilityRole="button"
                   accessibilityLabel="Simulate another Apple Pay transaction"
                 >
                   <Text style={styles.doneSecondaryText}>
-                    Simulate another tap
+                    {simulating ? "Adding demo tap…" : "Simulate another tap"}
                   </Text>
                 </Pressable>
               ) : null}
@@ -512,7 +531,7 @@ export function TriageDeckScreen({
           <View style={styles.topSection}>
           <View style={styles.topBar}>
             <View style={styles.titleCluster}>
-              <Text style={styles.title}>
+              <Text style={styles.title} numberOfLines={1}>
                 Sort ({currentCardNumber} of {totalSessionDeck})
               </Text>
               {isDemo ? (
@@ -550,7 +569,6 @@ export function TriageDeckScreen({
           </View>
 
           <View
-            style={styles.progressTrack}
             accessibilityRole="progressbar"
             accessibilityLabel="Sorting progress"
             aria-valuemin={0}
@@ -562,8 +580,13 @@ export function TriageDeckScreen({
               now: currentCardNumber,
             }}
           >
-            <Animated.View
-              style={[styles.progressFill, { width: progressWidth }]}
+            <AnimatedBar
+              progress={targetProgress}
+              height={4}
+              borderRadius={RADIUS.pill}
+              trackColor={COLORS.border}
+              fillColor={COLORS.tint}
+              durationMs={210}
             />
           </View>
         </View>
@@ -582,9 +605,11 @@ export function TriageDeckScreen({
             />
           ) : null}
 
-          {secondCard ? (
+          {secondCard && secondVis ? (
             <Animated.View
               pointerEvents="none"
+              accessibilityElementsHidden
+              importantForAccessibility="no-hide-descendants"
               style={[
                 styles.cardBase,
                 styles.backCardSecond,
@@ -598,36 +623,12 @@ export function TriageDeckScreen({
               ]}
             >
               <View
-                style={[
-                  styles.iconCircle,
-                  {
-                    backgroundColor: getCategoryVisual(
-                      suggestCategoryForMerchant(
-                        secondCard.description,
-                        categories,
-                      ),
-                    ).bg,
-                  },
-                ]}
+                style={[styles.iconCircle, { backgroundColor: secondVis.bg }]}
               >
                 <Ionicons
-                  name={
-                    getCategoryVisual(
-                      suggestCategoryForMerchant(
-                        secondCard.description,
-                        categories,
-                      ),
-                    ).icon
-                  }
+                  name={secondVis.icon}
                   size={24}
-                  color={
-                    getCategoryVisual(
-                      suggestCategoryForMerchant(
-                        secondCard.description,
-                        categories,
-                      ),
-                    ).color
-                  }
+                  color={secondVis.color}
                 />
               </View>
               <Text style={styles.backAmount} numberOfLines={1}>
@@ -670,7 +671,9 @@ export function TriageDeckScreen({
               ]}
             >
               <Text style={styles.stampApproveText}>
-                {suggestedVis.shortLabel}
+                {selectedScope === "together"
+                  ? `${suggestedVis.shortLabel} · Shared`
+                  : suggestedVis.shortLabel}
               </Text>
             </Animated.View>
 
@@ -708,6 +711,7 @@ export function TriageDeckScreen({
               ]}
               numberOfLines={1}
               adjustsFontSizeToFit
+              minimumFontScale={0.65}
             >
               {formattedAmt}
             </Text>
@@ -729,13 +733,9 @@ export function TriageDeckScreen({
             const exitAmt = exitIsRefund
               ? `+${formatCents(Math.abs(exitingCard.tx.amountCents), currencyCode)}`
               : formatCents(exitingCard.tx.amountCents, currencyCode);
-            const exitCat = suggestCategoryForMerchant(
-              exitingCard.tx.description,
-              categories,
-            );
-            const exitVis = getCategoryVisual(exitCat);
+            const exitVis = getCategoryVisual(exitingCard.category);
             const dir = exitingCard.kind === "approve" ? 1 : -1;
-            const targetX = dir * screenW * 1.18;
+            const targetX = dir * screenW * 1.25;
             const exitTranslateX = exitAnim.interpolate({
               inputRange: [0, 1],
               outputRange: [exitingCard.startX, targetX],
@@ -759,6 +759,8 @@ export function TriageDeckScreen({
               <Animated.View
                 key={`exit-${exitingCard.tx.id}`}
                 pointerEvents="none"
+                accessibilityElementsHidden
+                importantForAccessibility="no-hide-descendants"
                 style={[
                   styles.cardBase,
                   styles.frontCard,
@@ -804,6 +806,7 @@ export function TriageDeckScreen({
                   ]}
                   numberOfLines={1}
                   adjustsFontSizeToFit
+                  minimumFontScale={0.65}
                 >
                   {exitAmt}
                 </Text>
@@ -830,14 +833,20 @@ export function TriageDeckScreen({
           ) : null}
 
           <View style={styles.triageTogglesRow}>
-            <View style={styles.miniSegment} accessibilityRole="radiogroup">
+            <View
+              style={styles.miniSegment}
+              accessibilityRole="radiogroup"
+              accessibilityLabel="Budget bucket"
+            >
               <Pressable
                 onPress={() => setSelectedScope("personal")}
+                hitSlop={{ top: 7, bottom: 7 }}
                 style={[
                   styles.miniSegBtn,
                   selectedScope === "personal" && styles.miniSegBtnActive,
                 ]}
                 accessibilityRole="radio"
+                accessibilityLabel="Personal budget"
                 accessibilityState={{ checked: selectedScope === "personal" }}
               >
                 <Text
@@ -851,11 +860,13 @@ export function TriageDeckScreen({
               </Pressable>
               <Pressable
                 onPress={() => setSelectedScope("together")}
+                hitSlop={{ top: 7, bottom: 7 }}
                 style={[
                   styles.miniSegBtn,
                   selectedScope === "together" && styles.miniSegBtnTogether,
                 ]}
                 accessibilityRole="radio"
+                accessibilityLabel="Together shared budget"
                 accessibilityState={{ checked: selectedScope === "together" }}
               >
                 <Text
@@ -869,14 +880,20 @@ export function TriageDeckScreen({
               </Pressable>
             </View>
 
-            <View style={styles.miniSegment} accessibilityRole="radiogroup">
+            <View
+              style={styles.miniSegment}
+              accessibilityRole="radiogroup"
+              accessibilityLabel="Transaction type"
+            >
               <Pressable
                 onPress={() => setIsCreditDraft(false)}
+                hitSlop={{ top: 7, bottom: 7 }}
                 style={[
                   styles.miniSegBtn,
                   !isCreditDraft && styles.miniSegBtnActive,
                 ]}
                 accessibilityRole="radio"
+                accessibilityLabel="Expense"
                 accessibilityState={{ checked: !isCreditDraft }}
               >
                 <Text
@@ -890,11 +907,13 @@ export function TriageDeckScreen({
               </Pressable>
               <Pressable
                 onPress={() => setIsCreditDraft(true)}
+                hitSlop={{ top: 7, bottom: 7 }}
                 style={[
                   styles.miniSegBtn,
                   isCreditDraft && styles.miniSegBtnCredit,
                 ]}
                 accessibilityRole="radio"
+                accessibilityLabel="Credit or refund"
                 accessibilityState={{ checked: isCreditDraft }}
               >
                 <Text
@@ -910,18 +929,27 @@ export function TriageDeckScreen({
           </View>
 
           <ScrollView
-            style={
-              categories.length > 8
-                ? { maxHeight: compactHeight ? 136 : 168 }
-                : undefined
-            }
+            style={[
+              styles.gridScroll,
+              categories.length > 8 && {
+                maxHeight: compactHeight ? 152 : 172,
+              },
+            ]}
             scrollEnabled={categories.length > 8}
             showsVerticalScrollIndicator={categories.length > 8}
             contentContainerStyle={styles.grid}
           >
             {categoryRows.map((row, rowIdx) => (
               <View key={rowIdx} style={styles.gridRow}>
-                {row.map((cat) => {
+                {row.map((cat, colIdx) => {
+                  if (cat === null) {
+                    return (
+                      <View
+                        key={`spacer-${rowIdx}-${colIdx}`}
+                        style={styles.chipSpacer}
+                      />
+                    );
+                  }
                   const vis = getCategoryVisual(cat);
                   const isSuggested = cat === suggestedCategory;
                   return (
@@ -977,7 +1005,11 @@ export function TriageDeckScreen({
             </Pressable>
 
             <Pressable
-              onPress={() => onEditDetails(topCard)}
+              onPress={() => {
+                const abs = Math.abs(topCard.amountCents);
+                const signed = isCreditDraft ? -abs : abs;
+                onEditDetails(topCard, selectedScope, signed);
+              }}
               style={({ pressed }) => [
                 styles.dockBtn,
                 pressed && styles.dockBtnPressed,
@@ -1051,6 +1083,7 @@ const styles = StyleSheet.create({
     color: COLORS.ink,
     letterSpacing: -0.4,
     fontVariant: ["tabular-nums"],
+    flexShrink: 1,
   },
   demoTag: {
     paddingHorizontal: 8,
@@ -1090,27 +1123,18 @@ const styles = StyleSheet.create({
     fontWeight: "500",
     color: COLORS.primaryText,
   },
-  progressTrack: {
-    height: 4,
-    borderRadius: RADIUS.pill,
-    backgroundColor: COLORS.border,
-    overflow: "hidden",
-  },
-  progressFill: {
-    height: 4,
-    borderRadius: RADIUS.pill,
-    backgroundColor: COLORS.tint,
-  },
   cardStage: {
-    height: 356,
-    marginTop: 28,
-    marginBottom: 16,
+    flex: 1,
+    minHeight: 200,
+    maxHeight: 356,
+    marginTop: 20,
+    marginBottom: 14,
     position: "relative",
     justifyContent: "center",
   },
   cardStageCompact: {
-    height: 284,
-    marginTop: 14,
+    maxHeight: 276,
+    marginTop: 12,
     marginBottom: 10,
   },
   cardBase: {
@@ -1132,23 +1156,23 @@ const styles = StyleSheet.create({
     right: 22,
     top: 26,
     bottom: 2,
-    backgroundColor: "#EAEAEF",
+    backgroundColor: COLORS.cardDeckBackBg,
     borderWidth: 1,
-    borderColor: "#DADAE0",
+    borderColor: COLORS.cardDeckBackBorder,
   },
   backCardSecond: {
     left: 0,
     right: 0,
     top: 0,
     bottom: 28,
-    backgroundColor: "#F9F9FB",
+    backgroundColor: COLORS.cardDeckMidBg,
     borderWidth: 1,
-    borderColor: "#DCDCE2",
+    borderColor: COLORS.cardDeckMidBorder,
   },
   frontCard: {
     ...SHADOWS.card,
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "rgba(0, 0, 0, 0.06)",
+    borderColor: COLORS.cardHairline,
   },
   exitingCard: {
     zIndex: 10,
@@ -1300,17 +1324,25 @@ const styles = StyleSheet.create({
     fontWeight: "500",
     color: COLORS.danger,
   },
+  gridScroll: {
+    marginHorizontal: -4,
+  },
   grid: {
     gap: 8,
+    paddingHorizontal: 4,
+    paddingVertical: 3,
   },
   gridRow: {
     flexDirection: "row",
     gap: 8,
   },
+  chipSpacer: {
+    flex: 1,
+  },
   chip: {
     flex: 1,
     minHeight: 62,
-    borderRadius: 14,
+    borderRadius: RADIUS.chip,
     backgroundColor: COLORS.surface,
     alignItems: "center",
     justifyContent: "center",
@@ -1367,9 +1399,6 @@ const styles = StyleSheet.create({
   pressedFade: {
     opacity: 0.65,
   },
-  dimmed: {
-    opacity: 0.5,
-  },
   doneWrap: {
     flex: 1,
     justifyContent: "center",
@@ -1410,7 +1439,7 @@ const styles = StyleSheet.create({
   donePrimaryBtn: {
     width: "100%",
     minHeight: 50,
-    borderRadius: 14,
+    borderRadius: RADIUS.chip,
     backgroundColor: COLORS.primary,
     alignItems: "center",
     justifyContent: "center",

@@ -1,5 +1,5 @@
 import * as Haptics from "expo-haptics";
-import { Fragment, useEffect, useRef } from "react";
+import { Fragment, useEffect, useRef, type ComponentRef } from "react";
 import {
   Animated,
   Pressable,
@@ -27,12 +27,12 @@ interface MonthlyTrendChartProps {
   points: ReadonlyArray<MonthlyTrendPoint>;
   selectedMonth: string;
   onSelectMonth: (monthKey: string) => void;
-  /** Stacked multi-member color split mode (used in the combined `Everyone` view). */
+  /** Stacked multi-member color split mode (used in the combined `All` view). */
   stackedByMember?: boolean;
-  /** Optional single-member bar colors when focused on one person (e.g. Annie blue, Andrew green). */
+  /** Optional scoped bar colors when focused on one member or Together. */
   accentColor?: string;
   mutedAccentColor?: string;
-  /** Legend chips shown under the subtitle in combined `Everyone` mode. */
+  /** Legend chips shown under the subtitle in combined `All` mode. */
   legendMembers?: ReadonlyArray<TrendLegendMember>;
 }
 
@@ -124,7 +124,11 @@ function AnimatedTrendColumn({
   }
 
   const labelText =
-    point.totalCents === 0 ? "—" : formatCompactCents(point.totalCents);
+    point.totalCents === 0
+      ? "—"
+      : point.totalCents < 0
+        ? `+${formatCompactCents(Math.abs(point.totalCents))}`
+        : formatCompactCents(point.totalCents);
   const positiveSlices = stackedByMember
     ? point.byMember.filter((s) => s.totalCents > 0)
     : [];
@@ -144,7 +148,7 @@ function AnimatedTrendColumn({
       accessibilityRole="button"
       aria-pressed={selected}
       accessibilityState={{ selected }}
-      accessibilityLabel={`${formatMonthLabel(point.monthKey)}: ${formatCompactCents(point.totalCents)}`}
+      accessibilityLabel={`${formatMonthLabel(point.monthKey)}: ${labelText === "—" ? "no spending" : labelText}`}
     >
       <Animated.View
         style={[styles.colInner, { transform: [{ scale: pressScale }] }]}
@@ -181,7 +185,7 @@ function AnimatedTrendColumn({
             ]}
           >
             {renderStacked
-              ? // Render reversed inside column-reverse so member[0] (Annie) anchors consistently at the bottom.
+              ? // Render reversed inside column-reverse so member ordering stays grounded consistently at the bottom.
                 positiveSlices.map((slice, sIdx) => {
                   const pal = getMemberSummaryColors(slice);
                   const segColor = selected ? pal.vivid : pal.muted;
@@ -216,7 +220,7 @@ function AnimatedTrendColumn({
 /**
  * Pure React Native vertical bar chart comparing historical monthly spend with
  * baseline-anchored GPU springs, haptic selection, member-colored stacked bars
- * in the combined `Everyone` view, and an obsidian floating pill readout on the
+ * in the combined `All` view, and an obsidian floating pill readout on the
  * active month.
  */
 export function MonthlyTrendChart({
@@ -229,9 +233,29 @@ export function MonthlyTrendChart({
   legendMembers,
 }: MonthlyTrendChartProps) {
   const reducedMotion = useReducedMotion();
+  const scrollRef = useRef<ComponentRef<typeof ScrollView> | null>(null);
+  const didAutoScrollRef = useRef(false);
+  const scrollable = points.length > 5;
+
+  useEffect(() => {
+    if (!scrollable) {
+      didAutoScrollRef.current = false;
+      return;
+    }
+    if (!didAutoScrollRef.current) {
+      didAutoScrollRef.current = true;
+      requestAnimationFrame(() => {
+        scrollRef.current?.scrollToEnd({ animated: false });
+      });
+    }
+  }, [scrollable, points.length]);
+
   if (points.length === 0) return null;
 
-  const budgetCents = points[0]?.budgetCents ?? 0;
+  const selectedPoint =
+    points.find((p) => p.monthKey === selectedMonth) ??
+    points[points.length - 1];
+  const budgetCents = selectedPoint?.budgetCents ?? 0;
   const maxActual = Math.max(0, ...points.map((p) => Math.max(0, p.totalCents)));
   const showBudgetLine =
     budgetCents > 0 && maxActual >= Math.round(budgetCents * 0.45);
@@ -243,9 +267,8 @@ export function MonthlyTrendChart({
   const budgetLineBottom = showBudgetLine
     ? Math.round((budgetCents / maxSpend) * CHART_HEIGHT)
     : null;
-  const scrollable = points.length > 6;
   const activeFill = accentColor ?? COLORS.tint;
-  const inactiveFill = mutedAccentColor ?? "#D8D8DF";
+  const inactiveFill = mutedAccentColor ?? COLORS.chartBarMuted;
 
   const bars = (
     <View style={[styles.barsWrap, !scrollable && styles.barsFit]}>
@@ -267,17 +290,13 @@ export function MonthlyTrendChart({
           posCents === 0
             ? 4
             : Math.max(14, Math.round((posCents / maxSpend) * CHART_HEIGHT));
-        const fillColor = selected
-          ? accentColor
+        const fillColor = pt.isOverBudget
+          ? selected
+            ? COLORS.dangerMark
+            : COLORS.chartBarOverMuted
+          : selected
             ? activeFill
-            : pt.isOverBudget
-              ? COLORS.dangerMark
-              : activeFill
-          : accentColor
-            ? inactiveFill
-            : pt.isOverBudget
-              ? "#F5B8BC"
-              : inactiveFill;
+            : inactiveFill;
 
         return (
           <Fragment key={pt.monthKey}>
@@ -344,9 +363,16 @@ export function MonthlyTrendChart({
 
       {scrollable ? (
         <ScrollView
+          ref={scrollRef}
           horizontal
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={styles.scrollContent}
+          onContentSizeChange={() => {
+            if (!didAutoScrollRef.current) {
+              didAutoScrollRef.current = true;
+              scrollRef.current?.scrollToEnd({ animated: false });
+            }
+          }}
         >
           {bars}
         </ScrollView>
@@ -385,6 +411,7 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: COLORS.inkMuted,
     marginTop: 2,
+    fontVariant: ["tabular-nums"],
   },
   legend: {
     flexDirection: "row",
@@ -464,7 +491,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   colFixed: {
-    width: 56,
+    width: 62,
   },
   gapCol: {
     width: 24,
@@ -509,7 +536,7 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.danger,
   },
   valPillText: {
-    fontSize: 10.5,
+    fontSize: 11,
     fontWeight: "700",
     color: COLORS.obsidianInk,
     fontVariant: ["tabular-nums"],
@@ -554,6 +581,7 @@ const styles = StyleSheet.create({
     fontWeight: "600",
     color: COLORS.inkMuted,
     minHeight: 18,
+    fontVariant: ["tabular-nums"],
   },
   monthLabelActive: {
     color: COLORS.ink,

@@ -56,6 +56,9 @@ export function parseCurrencyToCents(
       throw new Error("Invalid currency amount");
     }
     normalized = working.replace(/,/g, "").trim();
+    if (normalized.startsWith(".")) {
+      normalized = `0${normalized}`;
+    }
   } else {
     throw new Error("Unsupported amount type");
   }

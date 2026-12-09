@@ -7,15 +7,23 @@ interface CategoryPickerProps {
   categories: ReadonlyArray<string>;
   selected: string | null;
   onSelect: (category: string) => void;
+  disabled?: boolean;
+  accessibilityLabel?: string;
 }
 
 export function CategoryPicker({
   categories,
   selected,
   onSelect,
+  disabled = false,
+  accessibilityLabel = "Category",
 }: CategoryPickerProps) {
   return (
-    <View style={styles.wrap} accessibilityRole="radiogroup">
+    <View
+      style={styles.wrap}
+      accessibilityRole="radiogroup"
+      accessibilityLabel={accessibilityLabel}
+    >
       {categories.map((cat) => {
         const active = selected === cat;
         const vis = getCategoryVisual(cat);
@@ -23,16 +31,18 @@ export function CategoryPicker({
           <Pressable
             key={cat}
             onPress={() => onSelect(cat)}
-            style={[
+            disabled={disabled}
+            style={({ pressed }) => [
               styles.chip,
               active && {
                 borderColor: vis.color,
                 backgroundColor: vis.bg,
               },
+              pressed && !disabled && styles.chipPressed,
             ]}
             accessibilityRole="radio"
             aria-checked={active}
-            accessibilityState={{ checked: active }}
+            accessibilityState={{ checked: active, disabled }}
             accessibilityLabel={vis.label}
           >
             <Ionicons
@@ -41,6 +51,7 @@ export function CategoryPicker({
               color={active ? vis.color : COLORS.inkMuted}
             />
             <Text
+              numberOfLines={1}
               style={[
                 styles.chipText,
                 active && { color: vis.color, fontWeight: "700" },
@@ -72,6 +83,10 @@ const styles = StyleSheet.create({
     borderColor: COLORS.border,
     backgroundColor: COLORS.surface,
     minHeight: 44,
+    maxWidth: "100%",
+  },
+  chipPressed: {
+    opacity: 0.72,
   },
   chipText: {
     fontSize: 13,

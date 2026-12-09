@@ -1,4 +1,4 @@
-import type { BudgetTransaction } from "@budget-app/shared";
+import type { BudgetScope, BudgetTransaction } from "@budget-app/shared";
 import * as Crypto from "expo-crypto";
 import * as Haptics from "expo-haptics";
 import { Stack } from "expo-router";
@@ -82,6 +82,7 @@ function RootNavigator() {
   } = useBudget();
 
   const [editingTx, setEditingTx] = useState<BudgetTransaction | null>(null);
+  const [editingScope, setEditingScope] = useState<BudgetScope>("personal");
   const autoPromptedKeyRef = useRef<string | null>(null);
   const deckHandoffTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -142,7 +143,7 @@ function RootNavigator() {
     const timer = setTimeout(() => {
       autoPromptedKeyRef.current = key;
       openWalletConnectModal();
-    }, 420);
+    }, 520);
     return () => clearTimeout(timer);
   }, [
     loading,
@@ -183,6 +184,7 @@ function RootNavigator() {
         transactions={transactions}
         recurringItems={recurringItems}
         isRerun={!needsInitialSetup}
+        walletConnected={walletConnection.verifiedLive}
         onAddCategory={addCategory}
         onDeleteCategory={deleteCategory}
         onSaveRecurringItem={saveRecurringItem}
@@ -228,7 +230,14 @@ function RootNavigator() {
               () => undefined,
             );
           }}
-          onEditDetails={(tx) => setEditingTx(tx)}
+          onEditDetails={(tx, draftScope, signedAmountCents) => {
+            setEditingScope(draftScope ?? tx.budgetScope ?? "personal");
+            setEditingTx(
+              typeof signedAmountCents === "number"
+                ? { ...tx, amountCents: signedAmountCents }
+                : tx,
+            );
+          }}
           onProceedToHome={dismissTriageGate}
           onSimulateTap={simulateApplePayTap}
         />
@@ -240,7 +249,7 @@ function RootNavigator() {
           categories={household.categories}
           currencyCode={household.currencyCode}
           personalLabel={activeMember?.displayName}
-          defaultBudgetScope="personal"
+          defaultBudgetScope={editingScope}
           onClose={() => setEditingTx(null)}
           onSubmit={async (values) => {
             if (!editingTx) return;

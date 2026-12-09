@@ -68,22 +68,40 @@ export function formatAuthError(err: unknown): string {
           typeof (err as { message?: unknown }).message === "string"
         ? (err as { message: string }).message
         : "";
+  const code =
+    typeof err === "object" &&
+    err !== null &&
+    "code" in err &&
+    typeof (err as { code?: unknown }).code === "string"
+      ? (err as { code: string }).code.toLowerCase()
+      : "";
   const lower = raw.toLowerCase();
 
-  if (lower.includes("invalid login credentials") || lower.includes("invalid_credentials")) {
+  if (
+    code === "invalid_credentials" ||
+    lower.includes("invalid login credentials") ||
+    lower.includes("invalid_credentials")
+  ) {
     return "Incorrect email or password. Try again.";
   }
-  if (lower.includes("email not confirmed")) {
-    return "Your email is not confirmed yet. Confirm the account in Supabase Dashboard.";
+  if (code === "email_not_confirmed" || lower.includes("email not confirmed")) {
+    return "Your email is not confirmed yet. Ask your household admin to confirm your account.";
   }
   if (
+    code === "user_banned" ||
     lower.includes("user is banned") ||
     lower.includes("user_banned") ||
-    lower.includes("disabled")
+    lower.includes("user is disabled") ||
+    lower.includes("account disabled") ||
+    lower.includes("account is disabled")
   ) {
     return "This account is currently disabled. Contact your household admin.";
   }
-  if (lower.includes("rate limit") || lower.includes("too many requests")) {
+  if (
+    code === "over_request_rate_limit" ||
+    lower.includes("rate limit") ||
+    lower.includes("too many requests")
+  ) {
     return "Too many sign-in attempts. Wait a minute and try again.";
   }
   if (
@@ -92,7 +110,7 @@ export function formatAuthError(err: unknown): string {
     lower.includes("timeout") ||
     lower.includes("offline")
   ) {
-    return "Could not reach Supabase. Check your internet connection and try again.";
+    return "Could not reach the server. Check your internet connection and try again.";
   }
   return "Could not sign in. Please try again.";
 }
@@ -106,7 +124,7 @@ export function formatHouseholdLoadError(rawError: string | null | undefined): s
     lower.includes("timeout") ||
     lower.includes("offline")
   ) {
-    return "Could not reach Supabase. Check your internet connection and try again.";
+    return "Could not reach the server. Check your internet connection and try again.";
   }
   if (
     lower.includes("jwt") ||

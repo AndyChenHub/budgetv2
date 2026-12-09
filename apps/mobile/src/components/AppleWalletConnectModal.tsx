@@ -93,6 +93,7 @@ export function AppleWalletConnectModal({
   const [showPromptPreview, setShowPromptPreview] = useState(false);
   const [includeTokenInPrompt, setIncludeTokenInPrompt] = useState(false);
   const [showWebhookFallback, setShowWebhookFallback] = useState(false);
+  const [showWebhookEndpoint, setShowWebhookEndpoint] = useState(false);
   const [nativeShortcut, setNativeShortcut] = useState<WalletShortcutNativeStatus>(
     FALLBACK_WALLET_SHORTCUT_STATUS,
   );
@@ -125,6 +126,7 @@ export function AppleWalletConnectModal({
       setShowPromptPreview(false);
       setIncludeTokenInPrompt(false);
       setShowWebhookFallback(false);
+      setShowWebhookEndpoint(false);
       setSavingKeychain(false);
       setTesting(false);
       setCheckingIncoming(false);
@@ -176,7 +178,11 @@ export function AppleWalletConnectModal({
       setCopiedKey(key);
       copyTimerRef.current = setTimeout(() => setCopiedKey(null), 2200);
     } catch {
-      setRotateError("Could not copy to clipboard on this device.");
+      if (step === 1) {
+        setRotateError("Could not copy to clipboard on this device.");
+      } else {
+        setShortcutNotice("Could not copy to clipboard on this device.");
+      }
     }
   }
 
@@ -355,7 +361,7 @@ export function AppleWalletConnectModal({
 
           <View style={styles.headerCenter}>
             <Text style={styles.headerTitle} numberOfLines={1}>
-              {step === 0 ? "Apple Wallet" : `Step ${step} of 3`}
+              {step === 0 ? "Apple Pay" : `Step ${step} of 3`}
             </Text>
           </View>
 
@@ -564,8 +570,8 @@ export function AppleWalletConnectModal({
                           1. Generate your personal key
                         </Text>
                         <Text style={styles.benefitSub}>
-                          One-time token hashed with SHA-256 so purchases route
-                          strictly to {memberName}&apos;s private inbox.
+                          A private key saved securely on this phone so taps
+                          route strictly to {memberName}&apos;s To Sort inbox.
                         </Text>
                       </View>
                     </View>
@@ -657,57 +663,12 @@ export function AppleWalletConnectModal({
               </>
             ) : null}
 
-            {/* STEP 1: WEBHOOK URL + SELF-SERVE ONE-TIME TOKEN */}
+            {/* STEP 1: SELF-SERVE ONE-TIME KEY (+ OPTIONAL MANUAL ENDPOINT) */}
             {step === 1 ? (
               <>
                 <View style={styles.card}>
-                  <Text style={styles.cardTitle}>Webhook endpoint</Text>
-                  <Text style={styles.cardSub}>
-                    Apple Shortcuts sends each tap securely over HTTPS to your
-                    household Edge Function.
-                  </Text>
-                  <Pressable
-                    onPress={() => void copyText("url", webhookUrl)}
-                    style={styles.copyBox}
-                    accessibilityRole="button"
-                    accessibilityLabel="Copy Apple Pay webhook URL"
-                  >
-                    <View style={styles.copyHeadRow}>
-                      <Text
-                        style={[
-                          styles.copyLabel,
-                          copiedKey === "url" && styles.copyLabelDone,
-                        ]}
-                      >
-                        {copiedKey === "url"
-                          ? "Copied Webhook URL"
-                          : "Webhook URL (tap to copy)"}
-                      </Text>
-                      <Ionicons
-                        name={
-                          copiedKey === "url"
-                            ? "checkmark-circle"
-                            : "copy-outline"
-                        }
-                        size={15}
-                        color={
-                          copiedKey === "url"
-                            ? COLORS.success
-                            : COLORS.primaryText
-                        }
-                      />
-                    </View>
-                    <Text style={styles.mono} numberOfLines={2}>
-                      {webhookUrl}
-                    </Text>
-                  </Pressable>
-                </View>
-
-                <View style={styles.card}>
                   <View style={styles.cardTitleRow}>
-                    <Text style={styles.cardTitle}>
-                      Personal X-Ingest-Token
-                    </Text>
+                    <Text style={styles.cardTitle}>Your personal key</Text>
                     {mode === "demo" ? (
                       <View style={styles.tagPill}>
                         <Text style={styles.tagPillText}>Demo preview</Text>
@@ -715,8 +676,9 @@ export function AppleWalletConnectModal({
                     ) : null}
                   </View>
                   <Text style={styles.cardSub}>
-                    Identifies taps as {memberName}. Only the SHA-256 hash is
-                    saved in Supabase — the raw key never touches database logs.
+                    {nativeShortcut.supported
+                      ? `Links taps directly to ${memberName}'s private inbox and saves automatically to iPhone Keychain — you won't need to paste it anywhere for the built-in Shortcut.`
+                      : `Links taps directly to ${memberName}'s private inbox. Stored encrypted on the server and shown only once here.`}
                   </Text>
 
                   {generatedToken ? (
@@ -916,6 +878,72 @@ export function AppleWalletConnectModal({
                     </View>
                   ) : null}
                 </View>
+
+                <View style={styles.card}>
+                  <Pressable
+                    onPress={() => setShowWebhookEndpoint((v) => !v)}
+                    style={styles.expandToggle}
+                    accessibilityRole="button"
+                    accessibilityState={{
+                      expanded:
+                        showWebhookEndpoint || !nativeShortcut.supported,
+                    }}
+                  >
+                    <Text style={styles.cardTitle}>Manual webhook URL</Text>
+                    <Ionicons
+                      name={
+                        showWebhookEndpoint || !nativeShortcut.supported
+                          ? "chevron-up"
+                          : "chevron-down"
+                      }
+                      size={17}
+                      color={COLORS.inkSubtle}
+                    />
+                  </Pressable>
+                  {showWebhookEndpoint || !nativeShortcut.supported ? (
+                    <>
+                      <Text style={styles.cardSub}>
+                        Only needed if you set up a manual web-request Shortcut
+                        instead of the built-in action.
+                      </Text>
+                      <Pressable
+                        onPress={() => void copyText("url", webhookUrl)}
+                        style={styles.copyBox}
+                        accessibilityRole="button"
+                        accessibilityLabel="Copy Apple Pay webhook URL"
+                      >
+                        <View style={styles.copyHeadRow}>
+                          <Text
+                            style={[
+                              styles.copyLabel,
+                              copiedKey === "url" && styles.copyLabelDone,
+                            ]}
+                          >
+                            {copiedKey === "url"
+                              ? "Copied Webhook URL"
+                              : "Webhook URL (tap to copy)"}
+                          </Text>
+                          <Ionicons
+                            name={
+                              copiedKey === "url"
+                                ? "checkmark-circle"
+                                : "copy-outline"
+                            }
+                            size={15}
+                            color={
+                              copiedKey === "url"
+                                ? COLORS.success
+                                : COLORS.primaryText
+                            }
+                          />
+                        </View>
+                        <Text style={styles.mono} numberOfLines={2}>
+                          {webhookUrl}
+                        </Text>
+                      </Pressable>
+                    </>
+                  ) : null}
+                </View>
               </>
             ) : null}
 
@@ -928,7 +956,7 @@ export function AppleWalletConnectModal({
                 includeToken: includeTokenInPrompt,
               });
               const webhookExpanded =
-                showWebhookFallback || !nativeShortcut.configured;
+                showWebhookFallback || !nativeShortcut.supported;
               return (
               <>
                 {/* EASIEST: BUILT-IN NATIVE APPINTENT ACTION (ZERO URL, TOKEN, OR JSON) */}
@@ -1007,19 +1035,29 @@ export function AppleWalletConnectModal({
                     </Text>
                   </View>
 
+                  <Text style={styles.playTipText}>
+                    Skip the Play button inside Shortcuts — it has no payment
+                    attached until you tap a real terminal. You can run a safe
+                    test on Step 3 instead.
+                  </Text>
+
                   {nativeShortcut.supported && !nativeShortcut.configured ? (
-                    <View style={styles.infoNoteBox}>
+                    <Pressable
+                      onPress={() => goToStep(1)}
+                      style={styles.infoNoteBox}
+                      accessibilityRole="button"
+                      accessibilityLabel="Go back to Step 1 to generate your personal key"
+                    >
                       <Ionicons
                         name="key-outline"
                         size={15}
                         color={COLORS.info}
                       />
                       <Text style={styles.infoNoteText}>
-                        Go back to Step 1 and generate (or save) your token once
-                        so it&apos;s stored in iPhone Keychain for background
-                        taps.
+                        Tap here to generate your personal key on Step 1 so
+                        background taps save automatically.
                       </Text>
-                    </View>
+                    </Pressable>
                   ) : null}
 
                   <SpringPressable
@@ -1455,7 +1493,7 @@ export function AppleWalletConnectModal({
                           ? "Your test transaction landed in your sorting deck."
                           : mode === "demo"
                             ? "Send a synthetic demo tap to preview the exact swipe-to-sort flow."
-                            : "Send a throwaway $0.01 test event to verify your token and webhook end-to-end, or tap Play inside Apple Shortcuts."}
+                            : "Send a throwaway $0.01 test event to confirm everything works end-to-end, or check after your next real Apple Pay tap."}
                       </Text>
                     </View>
                   </View>
@@ -1749,6 +1787,7 @@ const styles = StyleSheet.create({
     fontWeight: "700",
     color: COLORS.ink,
     letterSpacing: -0.2,
+    fontVariant: ["tabular-nums"],
   },
   stepperBar: {
     backgroundColor: COLORS.surface,
@@ -1879,7 +1918,7 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.obsidianSuccessSoft,
   },
   statusPillReady: {
-    backgroundColor: "rgba(10, 132, 255, 0.22)",
+    backgroundColor: COLORS.obsidianInfoSoft,
   },
   statusPillIdle: {
     backgroundColor: COLORS.obsidianPillTrack,
@@ -2076,17 +2115,21 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     gap: 8,
-    backgroundColor: COLORS.obsidian,
+    backgroundColor: COLORS.primary,
     minHeight: 48,
     borderRadius: RADIUS.md + 2,
     paddingHorizontal: 18,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: COLORS.obsidianRimTop,
   },
   obsidianActionBtnText: {
     fontSize: 15,
     fontWeight: "600",
-    color: COLORS.obsidianInk,
+    color: COLORS.white,
+  },
+  playTipText: {
+    fontSize: 12.5,
+    lineHeight: 18,
+    color: COLORS.inkMuted,
+    paddingLeft: 32,
   },
   secondaryBtn: {
     flexDirection: "row",
@@ -2250,7 +2293,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 11,
     minHeight: 46,
-    fontSize: 15,
+    fontSize: 16,
     color: COLORS.ink,
   },
   quickCopyRow: {

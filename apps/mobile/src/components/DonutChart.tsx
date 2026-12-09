@@ -131,6 +131,8 @@ export function DonutChart({
             (isLarge ? styles.centerValueLargeCompact : styles.centerValueSmall),
         ]}
         numberOfLines={1}
+        adjustsFontSizeToFit
+        minimumFontScale={0.7}
       >
         {centerValue}
       </Text>
@@ -269,7 +271,7 @@ export function DonutChart({
       {activeKey !== null && onClearActive ? (
         <Pressable
           onPress={onClearActive}
-          style={[
+          style={({ pressed }) => [
             styles.centerCutout,
             {
               width: innerSize,
@@ -277,9 +279,10 @@ export function DonutChart({
               borderRadius: innerSize / 2,
               backgroundColor: centerBg,
             },
+            pressed && styles.centerPressed,
           ]}
           accessibilityRole="button"
-          accessibilityLabel="Clear focused category and show total monthly spend"
+          accessibilityLabel={`${centerLabel}: ${centerValue}. Double tap to show total monthly spend.`}
         >
           {centerContent}
         </Pressable>
@@ -334,6 +337,9 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     paddingHorizontal: 7,
+  },
+  centerPressed: {
+    opacity: 0.72,
   },
   centerValue: {
     fontSize: 16,

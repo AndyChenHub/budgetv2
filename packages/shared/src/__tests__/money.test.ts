@@ -12,6 +12,10 @@ describe("parseCurrencyToCents", () => {
     expect(parseCurrencyToCents("0.01")).toBe(1);
     expect(parseCurrencyToCents("120")).toBe(12000);
     expect(parseCurrencyToCents("14.5")).toBe(1450);
+    expect(parseCurrencyToCents(".50")).toBe(50);
+    expect(parseCurrencyToCents("$.05")).toBe(5);
+    expect(() => parseCurrencyToCents(".")).toThrow();
+    expect(() => parseCurrencyToCents(".555")).toThrow();
   });
 
   it("parses Apple Pay Shortcuts currency formatted strings", () => {
