@@ -211,4 +211,41 @@ describe("ingest-apple-pay Edge Function handler", () => {
     );
     expect(res.status).toBe(413);
   });
+
+  it("supports minimal 2-field payload without occurred_at using Australia/Sydney local date, name fallback, and card alias", async () => {
+    const activeHash = await sha256Hex(validToken);
+    const fake = makeFakeRepo([
+      {
+        id: "00000000-0000-4000-8000-000000000010",
+        householdId: "00000000-0000-4000-8000-000000000001",
+        isActive: true,
+        ingestTokenHash: activeHash,
+      },
+    ]);
+    // 2026-12-08T22:45:00Z is 2026-12-09 09:45 AEDT (before 11 AM Sydney time).
+    const handler = createIngestHandler({
+      repo: fake.repo,
+      now: () => new Date("2026-12-08T22:45:00Z"),
+    });
+
+    const res = await handler(
+      new Request("https://example.supabase.co/functions/v1/ingest-apple-pay", {
+        method: "POST",
+        headers: { "X-Ingest-Token": validToken },
+        body: JSON.stringify({
+          merchant: "",
+          name: "Woolworths Metro",
+          amount: "$18.40",
+          card: "Everyday Visa",
+        }),
+      }),
+    );
+    expect(res.status).toBe(201);
+    const body = (await res.json()) as {
+      transaction: { tx_date: string; description: string; amount_cents: number };
+    };
+    expect(body.transaction.tx_date).toBe("2026-12-09");
+    expect(body.transaction.description).toBe("Woolworths Metro");
+    expect(body.transaction.amount_cents).toBe(1840);
+  });
 });

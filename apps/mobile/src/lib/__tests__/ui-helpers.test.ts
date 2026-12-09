@@ -314,6 +314,68 @@ describe("UI & analytics helpers", () => {
       ),
     ).toBe("Nov 14, 2025");
 
+    // Edited/promoted Google Sheets rows (source promoted to "manual", occurredAt still
+    // exact UTC midnight) must NOT render a fake local timezone offset like "11:00" in AEDT.
+    expect(
+      formatRecentTransactionTimestamp(
+        {
+          txDate: "2026-12-06",
+          occurredAt: "2026-12-06T00:00:00+00:00",
+          source: "manual",
+        },
+        "2026-12-09",
+        { timeZone: "Australia/Sydney" },
+      ),
+    ).toBe("Dec 6");
+
+    // Changing a transaction's calendar date drops the stale time from the original day.
+    expect(
+      formatRecentTransactionTimestamp(
+        {
+          txDate: "2026-12-09",
+          occurredAt: "2026-12-06T00:00:00+00:00",
+          source: "manual",
+        },
+        "2026-12-09",
+        { timeZone: "Australia/Sydney" },
+      ),
+    ).toBe("Today");
+    expect(
+      formatRecentTransactionTimestamp(
+        {
+          txDate: "2026-12-05",
+          occurredAt: "2026-12-09T03:15:22.451Z",
+          source: "manual",
+        },
+        "2026-12-09",
+        { timeZone: "Australia/Sydney" },
+      ),
+    ).toBe("Dec 5");
+
+    // Date-only occurredAt omits time on all sources, while real same-day Sydney taps keep time.
+    expect(
+      formatRecentTransactionTimestamp(
+        {
+          txDate: "2026-12-09",
+          occurredAt: "2026-12-09",
+          source: "apple_pay_shortcut",
+        },
+        "2026-12-09",
+        { timeZone: "Australia/Sydney" },
+      ),
+    ).toBe("Today");
+    expect(
+      formatRecentTransactionTimestamp(
+        {
+          txDate: "2026-12-09",
+          occurredAt: "2026-12-08T22:30:00Z", // 09:30 AEDT on Dec 9
+          source: "apple_pay_shortcut",
+        },
+        "2026-12-09",
+        { timeZone: "Australia/Sydney" },
+      ),
+    ).toBe("Today, 09:30");
+
     const sorted = sortRecentTransactions([
       makeTx({ id: "old", txDate: "2026-12-04", occurredAt: "2026-12-04T12:00:00Z" }),
       makeTx({ id: "t1", txDate: "2026-12-08", occurredAt: "2026-12-08T08:15:00Z" }),

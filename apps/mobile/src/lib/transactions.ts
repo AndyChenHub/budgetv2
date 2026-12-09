@@ -258,11 +258,47 @@ const SHORT_MONTH_NAMES = [
   "Dec",
 ] as const;
 
+const DATE_ONLY_ISO_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+
+function isExactUtcMidnight(dt: Date): boolean {
+  return (
+    dt.getUTCHours() === 0 &&
+    dt.getUTCMinutes() === 0 &&
+    dt.getUTCSeconds() === 0 &&
+    dt.getUTCMilliseconds() === 0
+  );
+}
+
+function getCalendarDateInTimeZone(dt: Date, timeZone?: string): string {
+  if (timeZone) {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      timeZone,
+    }).formatToParts(dt);
+    const y = parts.find((p) => p.type === "year")?.value ?? "";
+    const m = parts.find((p) => p.type === "month")?.value ?? "";
+    const d = parts.find((p) => p.type === "day")?.value ?? "";
+    if (y && m && d) {
+      return `${y}-${m}-${d}`;
+    }
+  }
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
+}
+
 /**
  * Formats a clean fintech timestamp matching the Recent Transactions list design:
  * e.g. `"Today, 09:42"`, `"Yesterday, 18:15"`, `"Jun 28, 10:22"`.
- * Imported Google Sheets rows have calendar dates without tap times, so they
- * render `"Today"`, `"Yesterday"`, `"Jun 28"`, or `"Jun 28, 2025"` without fake `"00:00"`.
+ *
+ * Omits the clock time (returning just `"Today"`, `"Yesterday"`, `"Jun 28"`, or
+ * `"Jun 28, 2025"`) when no meaningful local time exists for `tx.txDate`:
+ * - unedited Google Sheets imports (`source === "sheet_import"`),
+ * - date-only `occurredAt` strings (`YYYY-MM-DD`),
+ * - promoted Google Sheets rows (`source === "manual"` whose placeholder `occurredAt`
+ *   remains exact UTC midnight `00:00:00.000Z`, which otherwise renders as e.g. `"11:00"`
+ *   in `Australia/Sydney` AEDT / `UTC+11:00`),
+ * - date-edited or backdated entries whose `txDate` differs from `occurredAt`'s local day.
  */
 export function formatRecentTransactionTimestamp(
   tx: Pick<BudgetTransaction, "txDate" | "occurredAt" | "source">,
@@ -283,16 +319,31 @@ export function formatRecentTransactionTimestamp(
     dayLabel = tx.txDate;
   }
 
-  if (tx.source === "sheet_import" || !tx.occurredAt) {
+  const rawOccurredAt = tx.occurredAt?.trim() ?? "";
+  if (
+    tx.source === "sheet_import" ||
+    !rawOccurredAt ||
+    DATE_ONLY_ISO_PATTERN.test(rawOccurredAt)
+  ) {
     return dayLabel;
   }
 
-  const parsedMs = Date.parse(tx.occurredAt);
+  const parsedMs = Date.parse(rawOccurredAt);
   if (!Number.isFinite(parsedMs)) {
     return dayLabel;
   }
 
   const dt = new Date(parsedMs);
+  if (tx.source === "manual" && isExactUtcMidnight(dt)) {
+    return dayLabel;
+  }
+  if (
+    isValidIsoDate(tx.txDate) &&
+    getCalendarDateInTimeZone(dt, options.timeZone) !== tx.txDate
+  ) {
+    return dayLabel;
+  }
+
   const hhmm = options.timeZone
     ? new Intl.DateTimeFormat("en-GB", {
         hour: "2-digit",

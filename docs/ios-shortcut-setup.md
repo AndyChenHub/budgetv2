@@ -10,31 +10,50 @@ Repeat these steps once on **each household member's iPhone** (about 2 minutes p
   `https://<YOUR_PROJECT_REF>.supabase.co/functions/v1/ingest-apple-pay`
 - Your personal member ingest token (`X-Ingest-Token`) — you can now generate and copy a one-time 256-bit `bg_...` token directly inside the app's **Connect Apple Wallet** popup (shown once on first launch when no Shortcut taps have arrived yet, or anytime under **Settings → Apple Wallet & Shortcuts**). Only the SHA-256 hash is stored in `public.members.ingest_token_hash` via the `auth.uid()`-bound `rotate_my_ingest_token` RPC.
 
-## Step-by-Step Automation
+## Fastest Setup (1-Action Automation, ~45 seconds)
+
+You only need **one action** (`Get Contents of URL`). Do **not** add `Format Date` or `Content-Type` — the server stamps the exact tap time in `Australia/Sydney` local date automatically, and Shortcuts adds `Content-Type: application/json` automatically for JSON bodies.
 
 1. Open the Apple **Shortcuts** app on iPhone and tap the **Automation** tab at the bottom.
-2. Tap **+** (New Automation) and choose **Transaction** (labeled **Wallet** on some iOS versions).
-3. Under **Card or Pass**, select the everyday cards you want to track.
-4. Select **Run Immediately** (do **not** leave "Run After Confirmation" selected).
+2. Tap **+** (New Automation) and choose **Transaction** (labeled **Wallet** on some iOS versions). Pick the cards you pay with.
+3. Select **Run Immediately** (do **not** leave "Run After Confirmation" selected).
    - Optional: toggle **Notify When Run** off for silent background logging.
-5. Tap **Next**, then select **Create New Shortcut** (blank automation).
-6. Add action **Get Details of Shortcut Input** (or tap *Shortcut Input* directly inside the Dictionary below) to read the Transaction object properties:
-   - `Amount`
-   - `Merchant` (or `Name` if `Merchant` is empty)
-   - `Card or Pass`
-7. Add action **Format Date** on `Current Date` → format `ISO 8601` (include time).
-8. Add action **Get Contents of URL**:
+4. Tap **Next**, then choose **New Blank Automation**.
+5. Add **Get Contents of URL**:
    - **URL:** `https://<YOUR_PROJECT_REF>.supabase.co/functions/v1/ingest-apple-pay`
    - **Method:** `POST`
-   - **Headers:**
-     - `Content-Type`: `application/json`
+   - **Headers (1 header only):**
      - `X-Ingest-Token`: `<YOUR_MEMBER_INGEST_TOKEN>`
-   - **Request Body:** `JSON`
-     - `merchant` (Text): `Shortcut Input → Merchant` (fallback `Name`)
-     - `amount` (Text): `Shortcut Input → Amount`
-     - `card_label` (Text): `Shortcut Input → Card or Pass`
-     - `occurred_at` (Text): `Formatted Date` (ISO 8601)
-9. Tap **Done**.
+   - **Request Body:** `JSON` (**2 Text fields only**):
+     - `merchant`: `Shortcut Input → Merchant` (server also accepts `name` fallback)
+     - `amount`: `Shortcut Input → Amount`
+     - *(Optional)* `card_label`: `Shortcut Input → Card or Pass`
+6. Tap **Done**.
+
+## Ready-to-Paste AI Prompt (Apple Intelligence / Shortcuts AI)
+
+Inside the app (**Settings → Apple Wallet & Shortcuts → Step 2**), tap **Copy Shortcut Prompt** to copy this pre-filled with your webhook URL (paste into **Shortcuts → Describe a Shortcut** on Apple Intelligence iPhones):
+
+```text
+Create a shortcut called "Log to Budget App" that receives a Wallet Transaction as Shortcut Input and has one action: Get Contents of URL.
+- URL: https://<YOUR_PROJECT_REF>.supabase.co/functions/v1/ingest-apple-pay
+- Method: POST
+- Header: X-Ingest-Token = <PASTE_YOUR_X_INGEST_TOKEN>
+- Request Body: JSON with two Text fields:
+  - merchant = Shortcut Input (Merchant)
+  - amount = Shortcut Input (Amount)
+  - (Optional) card_label = Shortcut Input (Card or Pass)
+Do not add Format Date or Content-Type header — the server sets the timestamp automatically and JSON body sets Content-Type.
+```
+
+## Sharing with Household Members (1-Tap iCloud Link)
+
+Apple blocks importing unsigned `.shortcut` files generated without an iCloud-signed macOS session. To give the rest of your household a 1-tap install:
+
+1. On one iPhone, create the single action above as a regular named shortcut (`Log to Budget App`).
+2. Tap **Share → Copy iCloud Link** (remove your personal `X-Ingest-Token` first or add an Import Question so each member pastes their own).
+3. Everyone else installs it in 1 tap and sets their `Wallet → Transaction` automation to **Run Shortcut → Log to Budget App** (passing `Shortcut Input`).
+4. Optional: set `EXPO_PUBLIC_SHORTCUT_ICLOUD_URL=https://www.icloud.com/shortcuts/<id>` in GitHub Actions Variables to show a 1-tap **Install Ready-Made Shortcut** button right inside the app.
 
 ## Quick Test (Without Spending Money)
 

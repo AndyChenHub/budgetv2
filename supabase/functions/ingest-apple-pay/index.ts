@@ -53,6 +53,9 @@ const repo: IngestRepository = {
   },
 };
 
-const handler = createIngestHandler({ repo });
+const handler = createIngestHandler({
+  repo,
+  defaultTimeZone: Deno.env.get("DEFAULT_HOUSEHOLD_TIMEZONE") ?? "Australia/Sydney",
+});
 
 Deno.serve(handler);

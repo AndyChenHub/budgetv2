@@ -22,7 +22,9 @@ import {
   SHORTCUT_AUTOMATION_URL,
   SHORTCUT_FALLBACK_URL,
   SHORTCUT_JSON_TEMPLATE,
+  buildShortcutAiPrompt,
   formatLastTapDate,
+  getSharedShortcutIcloudUrl,
   maskIngestToken,
   type WalletConnectionStatus,
 } from "../lib/walletConnect";
@@ -82,6 +84,8 @@ export function AppleWalletConnectModal({
   const [rotateError, setRotateError] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [shortcutNotice, setShortcutNotice] = useState<string | null>(null);
+  const [showPromptPreview, setShowPromptPreview] = useState(false);
+  const [includeTokenInPrompt, setIncludeTokenInPrompt] = useState(false);
   const [testing, setTesting] = useState(false);
   const [checkingIncoming, setCheckingIncoming] = useState(false);
   const [testFeedback, setTestFeedback] = useState<{
@@ -107,6 +111,8 @@ export function AppleWalletConnectModal({
       setRotateError(null);
       setCopiedKey(null);
       setShortcutNotice(null);
+      setShowPromptPreview(false);
+      setIncludeTokenInPrompt(false);
       setTesting(false);
       setCheckingIncoming(false);
       setTestFeedback(null);
@@ -562,8 +568,8 @@ export function AppleWalletConnectModal({
                           2. Link Apple Shortcuts automation
                         </Text>
                         <Text style={styles.benefitSub}>
-                          Takes ~2 minutes once using Apple&apos;s built-in
-                          Wallet Transaction trigger and Notify When Run alerts.
+                          Takes ~45 seconds once — 1 Shortcuts action (or paste
+                          our ready-made AI prompt).
                         </Text>
                       </View>
                     </View>
@@ -842,16 +848,49 @@ export function AppleWalletConnectModal({
             ) : null}
 
             {/* STEP 2: APPLE SHORTCUTS + NOTIFICATION BANNER CHECKLIST */}
-            {step === 2 ? (
+            {step === 2 ? (() => {
+              const sharedIcloudUrl = getSharedShortcutIcloudUrl();
+              const aiPrompt = buildShortcutAiPrompt({
+                webhookUrl,
+                token: activeToken,
+                includeToken: includeTokenInPrompt,
+              });
+              return (
               <>
                 <View style={styles.card}>
-                  <Text style={styles.cardTitle}>
-                    Create Wallet Automation
-                  </Text>
+                  <View style={styles.cardTitleRow}>
+                    <Text style={styles.cardTitle}>
+                      1-Action Wallet Automation
+                    </Text>
+                    <View style={styles.tagPill}>
+                      <Text style={styles.tagPillText}>~45 sec</Text>
+                    </View>
+                  </View>
                   <Text style={styles.cardSub}>
-                    Jump into iPhone&apos;s built-in Shortcuts app, then use the
-                    quick-copy chips below whenever you need a value.
+                    Only <Text style={styles.bold}>one action</Text> needed —
+                    no Format Date and no Content-Type header (the server stamps
+                    Sydney time automatically).
                   </Text>
+
+                  {sharedIcloudUrl ? (
+                    <SpringPressable
+                      onPress={() => void Linking.openURL(sharedIcloudUrl).catch(() => undefined)}
+                      scaleTo={0.97}
+                      haptic="light"
+                      contentStyle={styles.copyTokenBtn}
+                      accessibilityRole="button"
+                      accessibilityLabel="Install ready-made Apple Shortcut from iCloud"
+                    >
+                      <Ionicons
+                        name="download-outline"
+                        size={17}
+                        color={COLORS.white}
+                      />
+                      <Text style={styles.copyTokenBtnText}>
+                        Install Ready-Made Shortcut (1 Tap)
+                      </Text>
+                    </SpringPressable>
+                  ) : null}
 
                   <SpringPressable
                     onPress={() => void handleOpenShortcutsApp()}
@@ -976,11 +1015,145 @@ export function AppleWalletConnectModal({
                           : "X-Ingest-Token"}
                       </Text>
                     </Pressable>
+
+                    <Pressable
+                      onPress={() => void copyText("q-merch", "merchant")}
+                      style={[
+                        styles.quickChip,
+                        copiedKey === "q-merch" && styles.quickChipDone,
+                      ]}
+                      accessibilityRole="button"
+                    >
+                      <Text
+                        style={[
+                          styles.quickChipText,
+                          copiedKey === "q-merch" && styles.quickChipTextDone,
+                        ]}
+                      >
+                        {copiedKey === "q-merch" ? "merchant ✓" : "merchant"}
+                      </Text>
+                    </Pressable>
+
+                    <Pressable
+                      onPress={() => void copyText("q-amt", "amount")}
+                      style={[
+                        styles.quickChip,
+                        copiedKey === "q-amt" && styles.quickChipDone,
+                      ]}
+                      accessibilityRole="button"
+                    >
+                      <Text
+                        style={[
+                          styles.quickChipText,
+                          copiedKey === "q-amt" && styles.quickChipTextDone,
+                        ]}
+                      >
+                        {copiedKey === "q-amt" ? "amount ✓" : "amount"}
+                      </Text>
+                    </Pressable>
                   </View>
                 </View>
 
+                {/* Ready-to-paste AI / Apple Intelligence Shortcut prompt */}
                 <View style={styles.card}>
-                  <Text style={styles.cardTitle}>Step-by-step recipe</Text>
+                  <View style={styles.cardTitleRow}>
+                    <View
+                      style={[
+                        styles.benefitIcon,
+                        { backgroundColor: COLORS.primarySoft },
+                      ]}
+                    >
+                      <Ionicons
+                        name="sparkles-outline"
+                        size={16}
+                        color={COLORS.primaryText}
+                      />
+                    </View>
+                    <Text style={styles.cardTitle}>
+                      Or paste an AI prompt
+                    </Text>
+                  </View>
+                  <Text style={styles.cardSub}>
+                    Paste into Apple Shortcuts&apos;{" "}
+                    <Text style={styles.bold}>Describe a Shortcut</Text> (Apple
+                    Intelligence) or ChatGPT to build it for you.
+                  </Text>
+
+                  {activeToken.length > 0 ? (
+                    <Pressable
+                      onPress={() => setIncludeTokenInPrompt((v) => !v)}
+                      style={styles.promptCheckRow}
+                      accessibilityRole="checkbox"
+                      accessibilityState={{ checked: includeTokenInPrompt }}
+                    >
+                      <Ionicons
+                        name={
+                          includeTokenInPrompt
+                            ? "checkbox"
+                            : "square-outline"
+                        }
+                        size={18}
+                        color={
+                          includeTokenInPrompt
+                            ? COLORS.primaryText
+                            : COLORS.inkMuted
+                        }
+                      />
+                      <Text style={styles.promptCheckText}>
+                        Include my token (only for on-device Apple Shortcuts;
+                        leave off for external chatbots)
+                      </Text>
+                    </Pressable>
+                  ) : null}
+
+                  <View style={styles.tokenActionsRow}>
+                    <SpringPressable
+                      onPress={() => void copyText("ai-prompt", aiPrompt)}
+                      scaleTo={0.96}
+                      haptic="selection"
+                      style={styles.flexOne}
+                      contentStyle={styles.copyTokenBtn}
+                      accessibilityRole="button"
+                      accessibilityLabel="Copy AI prompt for Apple Shortcuts"
+                    >
+                      <Ionicons
+                        name={
+                          copiedKey === "ai-prompt"
+                            ? "checkmark"
+                            : "copy-outline"
+                        }
+                        size={15}
+                        color={COLORS.white}
+                      />
+                      <Text style={styles.copyTokenBtnText}>
+                        {copiedKey === "ai-prompt"
+                          ? "Copied Prompt"
+                          : "Copy Shortcut Prompt"}
+                      </Text>
+                    </SpringPressable>
+
+                    <Pressable
+                      onPress={() => setShowPromptPreview((v) => !v)}
+                      style={styles.rotateAgainBtn}
+                      accessibilityRole="button"
+                    >
+                      <Text style={styles.rotateAgainText}>
+                        {showPromptPreview ? "Hide" : "Preview"}
+                      </Text>
+                    </Pressable>
+                  </View>
+
+                  {showPromptPreview ? (
+                    <View style={styles.copyBox}>
+                      <Text style={styles.mono} selectable>
+                        {aiPrompt}
+                      </Text>
+                    </View>
+                  ) : null}
+                </View>
+
+                <View style={styles.card}>
+                  <Text style={styles.cardTitle}>3-step manual recipe</Text>
 
                   <View style={styles.recipeRow}>
                     <View style={styles.recipeBadge}>
@@ -989,8 +1162,8 @@ export function AppleWalletConnectModal({
                     <Text style={styles.recipeText}>
                       Tap <Text style={styles.bold}>Automation → +</Text> and
                       select <Text style={styles.bold}>Transaction</Text>{" "}
-                      (called <Text style={styles.bold}>Wallet</Text> on some
-                      iOS versions). Pick the cards you pay with.
+                      (or <Text style={styles.bold}>Wallet</Text>). Pick the
+                      cards you tap with.
                     </Text>
                   </View>
 
@@ -999,10 +1172,9 @@ export function AppleWalletConnectModal({
                       <Text style={styles.recipeNum}>2</Text>
                     </View>
                     <Text style={styles.recipeText}>
-                      Choose <Text style={styles.bold}>Run Immediately</Text>{" "}
-                      (not &ldquo;After Confirmation&rdquo;), tap{" "}
-                      <Text style={styles.bold}>Next</Text>, then{" "}
-                      <Text style={styles.bold}>Create New Shortcut</Text>.
+                      Choose <Text style={styles.bold}>Run Immediately</Text>,
+                      tap <Text style={styles.bold}>Next</Text>, then{" "}
+                      <Text style={styles.bold}>New Blank Automation</Text>.
                     </Text>
                   </View>
 
@@ -1011,27 +1183,12 @@ export function AppleWalletConnectModal({
                       <Text style={styles.recipeNum}>3</Text>
                     </View>
                     <Text style={styles.recipeText}>
-                      Add <Text style={styles.bold}>Format Date</Text> on{" "}
-                      <Text style={styles.codeInline}>Current Date</Text> →
-                      format <Text style={styles.bold}>ISO 8601</Text> (include
-                      time).
-                    </Text>
-                  </View>
-
-                  <View style={styles.recipeRow}>
-                    <View style={styles.recipeBadge}>
-                      <Text style={styles.recipeNum}>4</Text>
-                    </View>
-                    <Text style={styles.recipeText}>
                       Add <Text style={styles.bold}>Get Contents of URL</Text>,
                       paste your Webhook URL, set Method to{" "}
-                      <Text style={styles.bold}>POST</Text>, add headers{" "}
-                      <Text style={styles.codeInline}>
-                        Content-Type: application/json
-                      </Text>{" "}
-                      and{" "}
+                      <Text style={styles.bold}>POST</Text>, add 1 header{" "}
                       <Text style={styles.codeInline}>X-Ingest-Token</Text>, and
-                      map these JSON text fields:
+                      add just <Text style={styles.bold}>2 JSON Text fields</Text>
+                      :
                     </Text>
                   </View>
 
@@ -1039,7 +1196,7 @@ export function AppleWalletConnectModal({
                     onPress={() => void copyText("json", SHORTCUT_JSON_TEMPLATE)}
                     style={styles.copyBox}
                     accessibilityRole="button"
-                    accessibilityLabel="Copy JSON payload template"
+                    accessibilityLabel="Copy minimal JSON payload reference"
                   >
                     <View style={styles.copyHeadRow}>
                       <Text
@@ -1050,7 +1207,7 @@ export function AppleWalletConnectModal({
                       >
                         {copiedKey === "json"
                           ? "Copied JSON template"
-                          : "JSON fields reference (tap to copy)"}
+                          : "Only 2 required JSON fields (card_label optional)"}
                       </Text>
                       <Ionicons
                         name={
@@ -1068,6 +1225,14 @@ export function AppleWalletConnectModal({
                     </View>
                     <Text style={styles.mono}>{SHORTCUT_JSON_TEMPLATE}</Text>
                   </Pressable>
+
+                  <Text style={styles.tokenFootnote}>
+                    Tip for sharing with household members: build it once as a
+                    named Shortcut (&ldquo;Log to Budget App&rdquo;), tap{" "}
+                    <Text style={styles.bold}>Share → Copy iCloud Link</Text>,
+                    and everyone else can install it in 1 tap (Apple blocks raw
+                    unsigned .shortcut files).
+                  </Text>
                 </View>
 
                 {/* Notifications & instant sort alert tip */}
@@ -1122,7 +1287,8 @@ export function AppleWalletConnectModal({
                   </Pressable>
                 </View>
               </>
-            ) : null}
+              );
+            })() : null}
 
             {/* STEP 3: LIVE VERIFICATION & TEST TAP */}
             {step === 3 ? (
@@ -2086,5 +2252,17 @@ const styles = StyleSheet.create({
     fontSize: 12.5,
     color: COLORS.inkSecondary,
     lineHeight: 17,
+  },
+  promptCheckRow: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 8,
+    paddingVertical: 4,
+  },
+  promptCheckText: {
+    flex: 1,
+    fontSize: 12,
+    lineHeight: 16.5,
+    color: COLORS.inkSecondary,
   },
 });

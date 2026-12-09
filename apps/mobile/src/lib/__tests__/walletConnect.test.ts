@@ -4,11 +4,15 @@ import {
   DEFAULT_WALLET_CONNECT_PREFS,
   EMPTY_STRING_SHA256,
   INGEST_TOKEN_PREFIX,
+  SHORTCUT_TOKEN_PLACEHOLDER,
+  buildShortcutAiPrompt,
   deriveWalletConnectionStatus,
   encodeBase64Url,
   formatLastTapDate,
   generateIngestTokenPair,
+  getSharedShortcutIcloudUrl,
   getWalletConnectStorageKey,
+  isAllowedIcloudShortcutUrl,
   isAllowedWebhookUrl,
   isValidSha256Hex,
   maskIngestToken,
@@ -264,5 +268,31 @@ describe("walletConnect helpers", () => {
     expect(
       formatLastTapDate("2026-12-08T10:00:00Z", { timeZone: "UTC" }),
     ).toBe("Dec 8");
+  });
+
+  it("builds a redacted AI shortcut prompt by default and validates iCloud shortcut URLs", () => {
+    const url = "https://evjfkesmesbqnlxzdnip.supabase.co/functions/v1/ingest-apple-pay";
+    const redacted = buildShortcutAiPrompt({ webhookUrl: url, token: "bg_secret_123" });
+    expect(redacted).toContain(url);
+    expect(redacted).toContain(SHORTCUT_TOKEN_PLACEHOLDER);
+    expect(redacted).not.toContain("bg_secret_123");
+
+    const embedded = buildShortcutAiPrompt({
+      webhookUrl: url,
+      token: "bg_secret_123",
+      includeToken: true,
+    });
+    expect(embedded).toContain("bg_secret_123");
+    expect(embedded).not.toContain(SHORTCUT_TOKEN_PLACEHOLDER);
+
+    expect(
+      isAllowedIcloudShortcutUrl("https://www.icloud.com/shortcuts/0123456789abcdef0123456789abcdef"),
+    ).toBe(true);
+    expect(isAllowedIcloudShortcutUrl("http://www.icloud.com/shortcuts/0123456789abcdef")).toBe(false);
+    expect(isAllowedIcloudShortcutUrl("https://evil.example.com/shortcuts/0123456789abcdef")).toBe(false);
+    expect(getSharedShortcutIcloudUrl("https://icloud.com/shortcuts/0123456789abcdef")).toBe(
+      "https://icloud.com/shortcuts/0123456789abcdef",
+    );
+    expect(getSharedShortcutIcloudUrl("invalid")).toBeNull();
   });
 });

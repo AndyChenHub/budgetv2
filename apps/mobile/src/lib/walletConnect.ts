@@ -10,16 +10,81 @@ export const SHA256_HEX_PATTERN = /^[0-9a-f]{64}$/;
 export const EMPTY_STRING_SHA256 =
   "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 
+export const SHORTCUT_TOKEN_PLACEHOLDER = "<PASTE_YOUR_X_INGEST_TOKEN>";
+
+/**
+ * Minimal 2-field JSON payload for the single-action Apple Shortcuts automation.
+ * `Content-Type: application/json` is added automatically by Shortcuts when
+ * Request Body = JSON, `occurred_at` defaults to the live tap time on the server
+ * (in `Australia/Sydney` local date), and `card_label` is optional.
+ */
 export const SHORTCUT_JSON_TEMPLATE = JSON.stringify(
   {
     merchant: "<Shortcut Input: Merchant>",
     amount: "<Shortcut Input: Amount>",
-    card_label: "<Shortcut Input: Card or Pass>",
-    occurred_at: "<Formatted Current Date (ISO 8601)>",
   },
   null,
   2,
 );
+
+const ICLOUD_SHORTCUT_PATH_PATTERN = /^\/shortcuts\/[0-9a-f]{16,64}\/?$/i;
+
+/** Validates a canonical Apple iCloud Shortcut sharing link (`https://www.icloud.com/shortcuts/...`). */
+export function isAllowedIcloudShortcutUrl(
+  rawUrl: string | null | undefined,
+): boolean {
+  const trimmed = rawUrl?.trim() ?? "";
+  if (!trimmed) return false;
+  try {
+    const parsed = new URL(trimmed);
+    const host = parsed.hostname.toLowerCase();
+    return (
+      parsed.protocol === "https:" &&
+      (host === "www.icloud.com" || host === "icloud.com") &&
+      ICLOUD_SHORTCUT_PATH_PATTERN.test(parsed.pathname)
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** Returns the configured household iCloud Shortcut link when valid, else `null`. */
+export function getSharedShortcutIcloudUrl(
+  rawEnv: string | undefined = process.env.EXPO_PUBLIC_SHORTCUT_ICLOUD_URL,
+): string | null {
+  return isAllowedIcloudShortcutUrl(rawEnv) ? rawEnv!.trim() : null;
+}
+
+/**
+ * Generates a ready-to-paste natural-language prompt for Apple Shortcuts'
+ * built-in "Describe a Shortcut" AI (or an external assistant). Keeps the live
+ * `X-Ingest-Token` redacted behind a placeholder unless `includeToken` is
+ * explicitly enabled by the user for on-device Apple Shortcuts use.
+ */
+export function buildShortcutAiPrompt(params: {
+  webhookUrl: string;
+  token?: string | null;
+  includeToken?: boolean;
+}): string {
+  const cleanUrl = params.webhookUrl.trim();
+  const cleanToken = params.token?.trim() ?? "";
+  const tokenValue =
+    params.includeToken && cleanToken.length > 0
+      ? cleanToken
+      : SHORTCUT_TOKEN_PLACEHOLDER;
+
+  return [
+    'Create a shortcut called "Log to Budget App" that receives a Wallet Transaction as Shortcut Input and has one action: Get Contents of URL.',
+    `- URL: ${cleanUrl}`,
+    "- Method: POST",
+    `- Header: X-Ingest-Token = ${tokenValue}`,
+    "- Request Body: JSON with two Text fields:",
+    "  - merchant = Shortcut Input (Merchant)",
+    "  - amount = Shortcut Input (Amount)",
+    "  - (Optional) card_label = Shortcut Input (Card or Pass)",
+    "Do not add Format Date or Content-Type header — the server sets the timestamp automatically and JSON body sets Content-Type.",
+  ].join("\n");
+}
 
 export type WalletConnectPromptState = "unset" | "dismissed" | "completed";
 

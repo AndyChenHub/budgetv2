@@ -8,7 +8,9 @@ import {
 
 const MAX_BODY_BYTES = 16_384;
 const MAX_TIMESTAMP_LEN = 64;
+const DEFAULT_TIMEZONE = "Australia/Sydney";
 const LEADING_DATE_PATTERN = /^(\d{4}-\d{2}-\d{2})/;
+const EXPLICIT_NON_UTC_OFFSET_PATTERN = /[+-](?!00:?00)\d{2}:?\d{2}$/;
 
 export interface IngestMemberRecord {
   id: string;
@@ -44,19 +46,72 @@ function jsonResponse(body: unknown, status: number): Response {
   });
 }
 
-function extractLocalTxDate(occurredAtRaw: string, fallbackNow: Date): string {
-  const match = LEADING_DATE_PATTERN.exec(occurredAtRaw.trim());
-  if (match && isValidIsoDate(match[1]!)) {
-    return match[1]!;
+function formatDateInTimeZone(date: Date, timeZone: string): string {
+  try {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      timeZone,
+    }).formatToParts(date);
+    const y = parts.find((p) => p.type === "year")?.value ?? "";
+    const m = parts.find((p) => p.type === "month")?.value ?? "";
+    const d = parts.find((p) => p.type === "day")?.value ?? "";
+    const candidate = `${y}-${m}-${d}`;
+    if (isValidIsoDate(candidate)) {
+      return candidate;
+    }
+  } catch {
+    // Invalid caller-supplied IANA timezone; fall through to UTC ISO date.
   }
-  return fallbackNow.toISOString().slice(0, 10);
+  return date.toISOString().slice(0, 10);
+}
+
+function resolveTimeZone(
+  candidate: string | null | undefined,
+  fallback: string,
+): string {
+  const clean = candidate?.trim() ?? "";
+  if (clean.length === 0 || clean.length > 64) return fallback;
+  try {
+    new Intl.DateTimeFormat("en-CA", { timeZone: clean });
+    return clean;
+  } catch {
+    return fallback;
+  }
+}
+
+function extractLocalTxDate(
+  occurredAtRaw: string,
+  fallbackNow: Date,
+  timeZone: string,
+): string {
+  const trimmed = occurredAtRaw.trim();
+  // Preserve caller's local calendar date verbatim when an explicit non-UTC offset
+  // (e.g. `2026-12-08T00:30:00+11:00`) or date-only string (`2026-12-08`) is supplied.
+  if (
+    isValidIsoDate(trimmed) ||
+    EXPLICIT_NON_UTC_OFFSET_PATTERN.test(trimmed)
+  ) {
+    const match = LEADING_DATE_PATTERN.exec(trimmed);
+    if (match && isValidIsoDate(match[1]!)) {
+      return match[1]!;
+    }
+  }
+  const ms = Date.parse(trimmed);
+  return formatDateInTimeZone(
+    Number.isFinite(ms) ? new Date(ms) : fallbackNow,
+    timeZone,
+  );
 }
 
 export function createIngestHandler(deps: {
   repo: IngestRepository;
   now?: () => Date;
+  defaultTimeZone?: string;
 }) {
   const getNow = deps.now ?? (() => new Date());
+  const defaultTz = resolveTimeZone(deps.defaultTimeZone, DEFAULT_TIMEZONE);
 
   return async function handleIngest(req: Request): Promise<Response> {
     if (req.method !== "POST") {
@@ -100,8 +155,11 @@ export function createIngestHandler(deps: {
       return jsonResponse({ error: "Invalid JSON payload" }, 400);
     }
 
-    const merchantRaw =
+    const primaryMerchant =
       typeof parsed.merchant === "string" ? parsed.merchant.trim() : "";
+    const fallbackName =
+      typeof parsed.name === "string" ? parsed.name.trim() : "";
+    const merchantRaw = primaryMerchant || fallbackName;
     if (merchantRaw.length === 0 || merchantRaw.length > 200) {
       return jsonResponse({ error: "merchant must be 1..200 characters" }, 400);
     }
@@ -134,6 +192,12 @@ export function createIngestHandler(deps: {
       return jsonResponse({ error: "Invalid occurred_at timestamp" }, 400);
     }
 
+    const requestedTz =
+      typeof parsed.timezone === "string"
+        ? parsed.timezone
+        : req.headers.get("X-Timezone");
+    const effectiveTz = resolveTimeZone(requestedTz, defaultTz);
+
     let txDate: string;
     if (typeof parsed.tx_date === "string" && parsed.tx_date.trim().length > 0) {
       const candidateDate = parsed.tx_date.trim();
@@ -142,13 +206,17 @@ export function createIngestHandler(deps: {
       }
       txDate = candidateDate;
     } else {
-      txDate = extractLocalTxDate(occurredAtRaw, nowDate);
+      txDate = extractLocalTxDate(occurredAtRaw, nowDate, effectiveTz);
     }
 
-    const cardLabel =
+    const rawCard =
       typeof parsed.card_label === "string" && parsed.card_label.trim().length > 0
-        ? parsed.card_label.trim().slice(0, 100)
-        : null;
+        ? parsed.card_label
+        : typeof parsed.card === "string"
+          ? parsed.card
+          : "";
+    const cardLabel =
+      rawCard.trim().length > 0 ? rawCard.trim().slice(0, 100) : null;
 
     const clientEventId =
       typeof parsed.client_event_id === "string" &&
