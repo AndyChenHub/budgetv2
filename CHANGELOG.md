@@ -3,6 +3,26 @@
 All notable changes to **Budget App** are documented in this file.
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.1.0] - 2026-12-09
+
+Import bank statements (PDF, CSV, TSV, OFX, QFX, QIF) from Settings with instant temporary-file removal, automatic duplicate & card-settlement detection, preserved statement dates, and sorting in To Sort.
+
+### Features
+- feat(mobile): add ephemeral bank statement import with deduplication (10d5600)
+- feat: add interactive drill-down sheet for Joint Yearly Savings (1cbc0a7)
+- feat: add one-time budget setup wizard, fix joint yearly goal progress, and flag zero-cap overspend (fb3ce6d)
+- feat: release v2.0.0 with custom categories, recurring items, Together budget, and yearly goal (4e49f4c)
+- feat(summary): make Annie blue, Andrew green, and color-separate combined totals (a847617)
+
+### Fixes
+- fix(ota): resolve bundled iOS fonts and assets from main app bundle (99d3323)
+
+### Maintenance
+- polish(mobile): harden onboarding setup and refine entire app UI (7d46890)
+- refactor(mobile): quiet and clarify Settings as inset-grouped index (3ff9d28)
+- refactor: remove Google Sheets integration and sync code (1c36b0f)
+- perf(mobile): make transaction triage and edits instant with background queue sync (d9e9639)
+
 ## [1.5.0] - 2026-12-09
 
 Native iOS Log Apple Pay Tap AppIntent with Keychain token storage (zero URL/token/JSON in Shortcuts), simplified 1-action webhook + AI prompt fallback, and fix for fake 11:00 UTC-midnight timestamp on edited dates
