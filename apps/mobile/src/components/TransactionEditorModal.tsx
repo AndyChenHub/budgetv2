@@ -13,6 +13,7 @@ import * as Haptics from "expo-haptics";
 import { useEffect, useMemo, useRef, useState, type ComponentRef } from "react";
 import {
   ActivityIndicator,
+  Keyboard,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -164,6 +165,7 @@ export function TransactionEditorModal({
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
   const scrollRef = useRef<ComponentRef<typeof ScrollView> | null>(null);
   const savingRef = useRef(false);
   const mountedRef = useRef(true);
@@ -183,6 +185,7 @@ export function TransactionEditorModal({
     if (!visible) {
       wasVisibleRef.current = false;
       loadedTxIdRef.current = null;
+      setConfirmDiscardOpen(false);
       return;
     }
     const nextTxId = transaction?.id ?? null;
@@ -195,6 +198,7 @@ export function TransactionEditorModal({
     setError(null);
     setFieldErrors({});
     setSaving(false);
+    setConfirmDiscardOpen(false);
     let snapshot: DraftSnapshot;
     if (transaction) {
       const txIsIncome = isIncomeTransaction(transaction);
@@ -360,18 +364,21 @@ export function TransactionEditorModal({
     if (mountedRef.current) setSaving(next);
   }
 
-  async function handleSafeClose() {
+  function handleForceClose() {
     if (savingRef.current) return;
+    Keyboard.dismiss();
+    setConfirmDiscardOpen(false);
+    onClose();
+  }
+
+  function handleSafeClose() {
+    if (savingRef.current) return;
+    Keyboard.dismiss();
     if (isDirty) {
-      const shouldDiscard = await confirmAction({
-        title: "Discard changes?",
-        message: "Your unsaved edits will be lost.",
-        confirmLabel: "Discard",
-        cancelLabel: "Keep Editing",
-        destructive: true,
-      });
-      if (!shouldDiscard || !mountedRef.current) return;
+      setConfirmDiscardOpen(true);
+      return;
     }
+    setConfirmDiscardOpen(false);
     onClose();
   }
 
@@ -515,7 +522,13 @@ export function TransactionEditorModal({
       visible={visible}
       animationType="slide"
       presentationStyle="pageSheet"
-      onRequestClose={() => void handleSafeClose()}
+      onRequestClose={() => {
+        if (Platform.OS === "ios") {
+          handleForceClose();
+        } else {
+          handleSafeClose();
+        }
+      }}
       onDismiss={onDismiss}
     >
       {visible ? (
@@ -533,7 +546,7 @@ export function TransactionEditorModal({
           title={title}
           leftAction={{
             label: readOnly ? "Close" : "Cancel",
-            onPress: () => void handleSafeClose(),
+            onPress: handleSafeClose,
             disabled: saving,
             accessibilityLabel: readOnly ? "Close" : "Cancel",
           }}
@@ -819,9 +832,6 @@ export function TransactionEditorModal({
                     placeholder="0.00"
                     placeholderTextColor={COLORS.inkMuted}
                     keyboardType="decimal-pad"
-                    inputAccessoryViewID={
-                      Platform.OS === "ios" ? AMOUNT_ACCESSORY_ID : undefined
-                    }
                     style={[
                       styles.amountField,
                       WEB_AMOUNT_OUTLINE_RESET,
@@ -1077,6 +1087,46 @@ export function TransactionEditorModal({
             ) : null}
         <NumericKeyboardDoneBar nativeID={AMOUNT_ACCESSORY_ID} />
       </KeyboardAvoidingView>
+      {confirmDiscardOpen ? (
+        <View style={styles.discardBackdrop} accessibilityViewIsModal>
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={() => setConfirmDiscardOpen(false)}
+            accessibilityRole="button"
+            accessibilityLabel="Dismiss confirmation dialog"
+          />
+          <View style={styles.discardCard} accessibilityRole="alert">
+            <Text style={styles.discardTitle}>Discard changes?</Text>
+            <Text style={styles.discardMessage}>
+              Your unsaved edits will be lost.
+            </Text>
+            <View style={styles.discardActions}>
+              <Pressable
+                onPress={() => setConfirmDiscardOpen(false)}
+                style={({ pressed }) => [
+                  styles.discardKeepBtn,
+                  pressed && styles.pressed,
+                ]}
+                accessibilityRole="button"
+                accessibilityLabel="Keep Editing"
+              >
+                <Text style={styles.discardKeepText}>Keep Editing</Text>
+              </Pressable>
+              <Pressable
+                onPress={handleForceClose}
+                style={({ pressed }) => [
+                  styles.discardConfirmBtn,
+                  pressed && styles.pressed,
+                ]}
+                accessibilityRole="button"
+                accessibilityLabel="Discard"
+              >
+                <Text style={styles.discardConfirmText}>Discard</Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      ) : null}
       </SafeAreaView>
       ) : null}
     </Modal>
@@ -1084,7 +1134,75 @@ export function TransactionEditorModal({
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: COLORS.bg },
+  root: { flex: 1, backgroundColor: COLORS.bg, position: "relative" },
+  discardBackdrop: {
+    position: "absolute",
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    zIndex: 40,
+    backgroundColor: COLORS.scrim,
+    alignItems: "center",
+    justifyContent: "center",
+    padding: SPACING.xl,
+  },
+  discardCard: {
+    width: "100%",
+    maxWidth: 320,
+    backgroundColor: COLORS.surface,
+    borderRadius: RADIUS.xl,
+    padding: SPACING.xl,
+    gap: SPACING.sm,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    ...SHADOWS.elevated,
+  },
+  discardTitle: {
+    fontSize: 17,
+    fontWeight: "700",
+    color: COLORS.ink,
+    textAlign: "center",
+  },
+  discardMessage: {
+    fontSize: 14,
+    color: COLORS.inkMuted,
+    textAlign: "center",
+    lineHeight: 20,
+    marginBottom: SPACING.sm,
+  },
+  discardActions: {
+    flexDirection: "row",
+    gap: SPACING.sm,
+  },
+  discardKeepBtn: {
+    flex: 1,
+    minHeight: 44,
+    borderRadius: RADIUS.md,
+    backgroundColor: COLORS.surfaceSubtle,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: SPACING.sm,
+  },
+  discardKeepText: {
+    fontSize: 15,
+    fontWeight: "600",
+    color: COLORS.ink,
+  },
+  discardConfirmBtn: {
+    flex: 1,
+    minHeight: 44,
+    borderRadius: RADIUS.md,
+    backgroundColor: COLORS.danger,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: SPACING.sm,
+  },
+  discardConfirmText: {
+    fontSize: 15,
+    fontWeight: "600",
+    color: COLORS.white,
+  },
   scroll: { flex: 1, width: "100%" },
   scrollContent: {
     width: "100%",

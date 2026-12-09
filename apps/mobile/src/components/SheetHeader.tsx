@@ -137,10 +137,12 @@ function HeaderActionButton({
       onLayout={onLayout}
       onPress={action.onPress}
       disabled={isDisabled}
+      hitSlop={8}
       testID={action.testID}
-      style={[
+      style={({ pressed }) => [
         styles.actionBtn,
         align === "left" ? styles.actionBtnLeft : styles.actionBtnRight,
+        pressed && !isDisabled && styles.actionBtnPressed,
         Boolean(action.disabled) && !isBusy && styles.actionBtnDisabled,
       ]}
       accessibilityRole="button"
@@ -170,6 +172,8 @@ function HeaderActionButton({
 
 const styles = StyleSheet.create({
   container: {
+    position: "relative",
+    zIndex: 10,
     flexDirection: "row",
     alignItems: "center",
     minHeight: 52,
@@ -209,6 +213,9 @@ const styles = StyleSheet.create({
   },
   actionBtnRight: {
     justifyContent: "flex-end",
+  },
+  actionBtnPressed: {
+    opacity: 0.55,
   },
   actionBtnDisabled: {
     opacity: 0.42,

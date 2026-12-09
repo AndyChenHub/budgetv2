@@ -1740,9 +1740,10 @@ export default function SettingsScreen() {
                   </View>
                 ) : null}
               </ScrollView>
+              {activeSheet === "budgets" || activeSheet === "goal" ? (
+                <NumericKeyboardDoneBar nativeID={SETTINGS_NUMERIC_ACCESSORY_ID} />
+              ) : null}
             </KeyboardAvoidingView>
-
-            <NumericKeyboardDoneBar nativeID={SETTINGS_NUMERIC_ACCESSORY_ID} />
           </SafeAreaView>
         ) : null}
       </Modal>

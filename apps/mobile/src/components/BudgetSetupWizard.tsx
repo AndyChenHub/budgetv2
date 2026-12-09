@@ -2401,44 +2401,52 @@ export function BudgetSetupWizard({
           </View>
         </View>
 
-        <NumericKeyboardDoneBar
-          nativeID={INCOME_AMOUNT_ACCESSORY_ID}
-          accessibilityLabel="Dismiss keyboard"
-          secondaryAction={
-            incomeReady
-              ? {
-                  label: editingIncomeId ? "Save changes" : "Add income",
-                  onPress: () => void saveDraftRecurring("income"),
-                  accessibilityLabel: editingIncomeId
-                    ? "Save income changes"
-                    : "Add monthly income",
-                }
-              : undefined
-          }
-        />
-        <NumericKeyboardDoneBar
-          nativeID={EXPENSE_AMOUNT_ACCESSORY_ID}
-          accessibilityLabel="Dismiss keyboard"
-          secondaryAction={
-            expenseReady
-              ? {
-                  label: editingExpenseId ? "Save changes" : "Add bill",
-                  onPress: () => void saveDraftRecurring("expense"),
-                  accessibilityLabel: editingExpenseId
-                    ? "Save bill changes"
-                    : "Add monthly bill",
-                }
-              : undefined
-          }
-        />
-        <NumericKeyboardDoneBar
-          nativeID={BUDGETS_AMOUNT_ACCESSORY_ID}
-          accessibilityLabel="Done editing monthly budgets"
-        />
-        <NumericKeyboardDoneBar
-          nativeID={GOAL_AMOUNT_ACCESSORY_ID}
-          accessibilityLabel="Dismiss keyboard"
-        />
+        {step === 0 ? (
+          <NumericKeyboardDoneBar
+            nativeID={INCOME_AMOUNT_ACCESSORY_ID}
+            accessibilityLabel="Dismiss keyboard"
+            secondaryAction={
+              incomeReady
+                ? {
+                    label: editingIncomeId ? "Save changes" : "Add income",
+                    onPress: () => void saveDraftRecurring("income"),
+                    accessibilityLabel: editingIncomeId
+                      ? "Save income changes"
+                      : "Add monthly income",
+                  }
+                : undefined
+            }
+          />
+        ) : null}
+        {step === 1 ? (
+          <NumericKeyboardDoneBar
+            nativeID={EXPENSE_AMOUNT_ACCESSORY_ID}
+            accessibilityLabel="Dismiss keyboard"
+            secondaryAction={
+              expenseReady
+                ? {
+                    label: editingExpenseId ? "Save changes" : "Add bill",
+                    onPress: () => void saveDraftRecurring("expense"),
+                    accessibilityLabel: editingExpenseId
+                      ? "Save bill changes"
+                      : "Add monthly bill",
+                  }
+                : undefined
+            }
+          />
+        ) : null}
+        {step === 2 ? (
+          <NumericKeyboardDoneBar
+            nativeID={BUDGETS_AMOUNT_ACCESSORY_ID}
+            accessibilityLabel="Done editing monthly budgets"
+          />
+        ) : null}
+        {step === 3 ? (
+          <NumericKeyboardDoneBar
+            nativeID={GOAL_AMOUNT_ACCESSORY_ID}
+            accessibilityLabel="Dismiss keyboard"
+          />
+        ) : null}
       </KeyboardAvoidingView>
     </SafeAreaView>
   );

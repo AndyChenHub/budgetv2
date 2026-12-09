@@ -95,8 +95,6 @@ export const MonthStrip = memo(function MonthStrip({
 
   const hasExplicitDataDots =
     dataMonths !== undefined && range.dataMonthSet.size > 0;
-  const monthSpanCount = range.monthsDesc.length;
-  const monthSpanLabel = `${monthSpanCount} ${monthSpanCount === 1 ? "month" : "months"}`;
   const rangeCaption =
     range.minMonth === range.maxMonth
       ? formatMonthShortLabel(range.maxMonth, { includeYear: true })
@@ -215,11 +213,7 @@ export const MonthStrip = memo(function MonthStrip({
           >
             <Text style={styles.todayText}>This month</Text>
           </SpringPressable>
-        ) : (
-          <Text style={styles.rangeHint} numberOfLines={1}>
-            {monthSpanLabel}
-          </Text>
-        )}
+        ) : null}
       </View>
 
       <Modal
@@ -466,13 +460,6 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: "700",
     color: COLORS.primaryText,
-  },
-  rangeHint: {
-    fontSize: 12,
-    fontWeight: "500",
-    color: COLORS.inkMuted,
-    fontVariant: ["tabular-nums"],
-    paddingRight: 2,
   },
   backdrop: {
     flex: 1,
