@@ -29,7 +29,7 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { DonutChart } from "../../components/DonutChart";
+import { DonutChart, OTHER_SLICE_KEY } from "../../components/DonutChart";
 import { Ionicons } from "../../components/Icon";
 import { MonthStrip } from "../../components/MonthStrip";
 import {
@@ -150,6 +150,7 @@ export default function FinanceDashboardScreen() {
   const currentMonth = getCurrentMonthKey();
   const [scope, setScope] = useState<string>("me");
   const [focusedSliceKey, setFocusedSliceKey] = useState<string | null>(null);
+  const [focusSource, setFocusSource] = useState<"hero" | "donut" | null>(null);
 
   const memberLookup = useMemo(
     () => new Map(members.map((m) => [m.id, m])),
@@ -496,13 +497,49 @@ export default function FinanceDashboardScreen() {
 
   const topLegend = donutSlices.slice(0, 4);
   const extraSliceCount = Math.max(0, donutSlices.length - topLegend.length);
-  const focusedSlice = useMemo(
+  const focusedSlice = useMemo(() => {
+    if (!focusedSliceKey) return null;
+    if (focusedSliceKey === OTHER_SLICE_KEY && donutSlices.length > 8) {
+      const rest = donutSlices.slice(7);
+      const valueCents = rest.reduce((s, r) => s + r.valueCents, 0);
+      const total = donutSlices.reduce((s, r) => s + r.valueCents, 0);
+      return {
+        key: OTHER_SLICE_KEY,
+        label: `Other (${rest.length})`,
+        shortLabel: "Other",
+        valueCents,
+        percent: total > 0 ? Math.round((valueCents / total) * 100) : 0,
+        color: COLORS.inkSubtle,
+        darkColor: COLORS.inkSubtle,
+      };
+    }
+    return donutSlices.find((s) => s.key === focusedSliceKey) ?? null;
+  }, [donutSlices, focusedSliceKey]);
+  const focusedCategoryRow = useMemo(
     () =>
-      focusedSliceKey
-        ? (donutSlices.find((s) => s.key === focusedSliceKey) ?? null)
+      focusedSlice && focusedSlice.key !== OTHER_SLICE_KEY
+        ? (summary.byCategory.find((r) => r.category === focusedSlice.key) ?? null)
         : null,
-    [donutSlices, focusedSliceKey],
+    [focusedSlice, summary.byCategory],
   );
+  const handleToggleSliceFocus = useCallback(
+    (sliceKey: string, source: "hero" | "donut") => {
+      void Haptics.selectionAsync().catch(() => undefined);
+      setFocusedSliceKey((prev) => {
+        if (prev === sliceKey) {
+          setFocusSource(null);
+          return null;
+        }
+        setFocusSource(source);
+        return sliceKey;
+      });
+    },
+    [],
+  );
+  const handleClearSliceFocus = useCallback(() => {
+    setFocusedSliceKey(null);
+    setFocusSource(null);
+  }, []);
   const positiveSpendSum = useMemo(
     () => donutSlices.reduce((sum, s) => sum + s.valueCents, 0),
     [donutSlices],
@@ -1116,7 +1153,7 @@ export default function FinanceDashboardScreen() {
                   styles.heroTopAccent,
                   {
                     backgroundColor: scopeAccent
-                      ? scopeAccent.vivid
+                      ? scopeAccent.color
                       : COLORS.obsidianRimTop,
                   },
                 ]}
@@ -1128,7 +1165,7 @@ export default function FinanceDashboardScreen() {
                       <View
                         style={[
                           styles.scopeHeroDot,
-                          { backgroundColor: scopeAccent.vivid },
+                          { backgroundColor: scopeAccent.color },
                         ]}
                       />
                     ) : null}
@@ -1231,33 +1268,86 @@ export default function FinanceDashboardScreen() {
                   ) : null}
                 </View>
 
-                {/* Multi-segment category spending capacity bar */}
-                <AnimatedBar
-                  progress={positiveSpendSum > 0 ? budgetUsedPct / 100 : 0}
-                  height={10}
-                  borderRadius={5}
-                  trackColor={COLORS.obsidianTrack}
-                  style={styles.capacityBarWrap}
-                >
-                  {positiveSpendSum > 0 ? (
-                    <View style={styles.capacitySegRow}>
-                      {donutSlices.map((slice) => (
+                {/* Multi-segment category spending capacity bar (unified canonical colors, tap any segment) */}
+                <View style={styles.capacityBarWrap}>
+                  <View style={styles.capacityBarTrack}>
+                    {positiveSpendSum > 0 ? (
+                      <View
+                        style={[
+                          styles.capacitySegRow,
+                          {
+                            width: `${Math.round(Math.max(0, Math.min(100, budgetUsedPct)) * 10) / 10}%`,
+                          },
+                        ]}
+                      >
+                        {donutSlices.map((slice, idx) => {
+                          const isDimmed =
+                            focusedSlice !== null &&
+                            focusedSlice.key !== OTHER_SLICE_KEY &&
+                            focusedSlice.key !== slice.key;
+                          return (
+                            <Pressable
+                              key={slice.key}
+                              onPress={() =>
+                                handleToggleSliceFocus(slice.key, "hero")
+                              }
+                              hitSlop={{ top: 10, bottom: 10 }}
+                              style={[
+                                styles.capacitySeg,
+                                idx === 0 && styles.segCapLeft,
+                                idx === donutSlices.length - 1 &&
+                                  styles.segCapRight,
+                                {
+                                  flexGrow: Math.max(slice.valueCents, 1),
+                                  backgroundColor: slice.color,
+                                  opacity: isDimmed ? 0.32 : 1,
+                                },
+                              ]}
+                              accessibilityRole="button"
+                              accessibilityLabel={`Inspect ${slice.label}: ${formatCents(slice.valueCents, household.currencyCode)}, ${slice.percent}% of spend`}
+                            />
+                          );
+                        })}
+                      </View>
+                    ) : null}
+                  </View>
+                  {focusedSlice && focusSource === "hero" ? (
+                    <Pressable
+                      onPress={handleClearSliceFocus}
+                      style={styles.heroSliceCallout}
+                      accessibilityRole="button"
+                      accessibilityLabel="Dismiss selected category readout"
+                    >
+                      <View style={styles.sliceCalloutLeft}>
                         <View
-                          key={slice.key}
                           style={[
-                            styles.capacitySeg,
-                            {
-                              flexGrow: Math.max(slice.valueCents, 1),
-                              backgroundColor: isOver
-                                ? COLORS.obsidianDanger
-                                : slice.darkColor,
-                            },
+                            styles.legendDot,
+                            { backgroundColor: focusedSlice.color },
                           ]}
                         />
-                      ))}
-                    </View>
+                        <Text style={styles.heroSliceName} numberOfLines={1}>
+                          {focusedSlice.label}
+                        </Text>
+                        <Text style={styles.heroSliceVal} numberOfLines={1}>
+                          {formatCents(
+                            focusedSlice.valueCents,
+                            household.currencyCode,
+                          )}{" "}
+                          · {focusedSlice.percent}%
+                          {focusedCategoryRow &&
+                          focusedCategoryRow.budgetCents > 0
+                            ? ` (${focusedCategoryRow.budgetPercent ?? 0}% cap)`
+                            : ""}
+                        </Text>
+                      </View>
+                      <Ionicons
+                        name="close"
+                        size={13}
+                        color={COLORS.obsidianInkSecondary}
+                      />
+                    </Pressable>
                   ) : null}
-                </AnimatedBar>
+                </View>
               </View>
 
               <View style={styles.balanceMetrics}>
@@ -1455,11 +1545,13 @@ export default function FinanceDashboardScreen() {
                   </Text>
                   <Text style={styles.cardSub}>
                     {focusedSlice
-                      ? `${focusedSlice.label} · ${focusedSlice.percent}% of spend`
-                      : spendCountLabel}
+                      ? `${focusedSlice.label} · ${formatCents(focusedSlice.valueCents, household.currencyCode)} · ${focusedSlice.percent}%`
+                      : positiveSpendSum > 0
+                        ? `${spendCountLabel} · Tap chart to inspect`
+                        : spendCountLabel}
                   </Text>
                 </View>
-                {focusedSlice ? (
+                {focusedSlice && focusedSlice.key !== OTHER_SLICE_KEY ? (
                   <Pressable
                     onPress={() => {
                       setDrawerQuery("");
@@ -1529,9 +1621,10 @@ export default function FinanceDashboardScreen() {
                   }
                   activeKey={focusedSlice?.key ?? null}
                   accentColor={focusedSlice?.color}
+                  onSelectSlice={(key) => handleToggleSliceFocus(key, "donut")}
                   onClearActive={() => {
                     void Haptics.selectionAsync().catch(() => undefined);
-                    setFocusedSliceKey(null);
+                    handleClearSliceFocus();
                   }}
                 />
 
@@ -1586,6 +1679,7 @@ export default function FinanceDashboardScreen() {
                                 setDrawerCategory(item.key);
                               } else {
                                 setFocusedSliceKey(item.key);
+                                setFocusSource("donut");
                               }
                             }}
                             style={[
@@ -1656,6 +1750,43 @@ export default function FinanceDashboardScreen() {
                   )}
                 </View>
               </View>
+              {focusedSlice && focusSource !== "hero" ? (
+                <View style={styles.donutCallout} accessibilityLiveRegion="polite">
+                  <View style={styles.sliceCalloutLeft}>
+                    <View
+                      style={[
+                        styles.legendDot,
+                        { backgroundColor: focusedSlice.color },
+                      ]}
+                    />
+                    <Text style={styles.donutCalloutName} numberOfLines={1}>
+                      {focusedSlice.label}
+                    </Text>
+                    <Text style={styles.donutCalloutVal} numberOfLines={1}>
+                      {formatCents(
+                        focusedSlice.valueCents,
+                        household.currencyCode,
+                      )}{" "}
+                      · {focusedSlice.percent}% of spend
+                      {focusedCategoryRow && focusedCategoryRow.budgetCents > 0
+                        ? ` · ${focusedCategoryRow.budgetPercent ?? 0}% cap`
+                        : ""}
+                    </Text>
+                  </View>
+                  <Pressable
+                    onPress={handleClearSliceFocus}
+                    hitSlop={8}
+                    accessibilityRole="button"
+                    accessibilityLabel="Clear selected chart slice"
+                  >
+                    <Ionicons
+                      name="close"
+                      size={14}
+                      color={COLORS.inkMuted}
+                    />
+                  </Pressable>
+                </View>
+              ) : null}
             </View>
           </View>
 
@@ -1910,11 +2041,7 @@ export default function FinanceDashboardScreen() {
                           borderRadius={3.5}
                           trackColor={COLORS.surfaceSubtle}
                           fillColor={
-                            row.isOverBudget
-                              ? COLORS.dangerMark
-                              : isNearCap
-                                ? COLORS.warning
-                                : vis.color
+                            row.isOverBudget ? COLORS.dangerMark : vis.color
                           }
                         />
                       </View>
@@ -2561,15 +2688,90 @@ const styles = StyleSheet.create({
   momFlat: { color: COLORS.obsidianInkSecondary },
   capacityBarWrap: {
     marginTop: 4,
+    gap: 8,
+  },
+  capacityBarTrack: {
+    width: "100%",
+    height: 12,
+    borderRadius: 6,
+    backgroundColor: COLORS.obsidianTrack,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: COLORS.obsidianRimTop,
+    padding: 1,
+    justifyContent: "center",
   },
   capacitySegRow: {
-    flex: 1,
     flexDirection: "row",
     height: 10,
     gap: 2,
   },
   capacitySeg: {
     height: 10,
+    minWidth: 6,
+  },
+  segCapLeft: {
+    borderTopLeftRadius: 5,
+    borderBottomLeftRadius: 5,
+  },
+  segCapRight: {
+    borderTopRightRadius: 5,
+    borderBottomRightRadius: 5,
+  },
+  heroSliceCallout: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+    backgroundColor: COLORS.obsidianTrack,
+    borderWidth: 1,
+    borderColor: COLORS.obsidianRimTop,
+    borderRadius: RADIUS.md,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  sliceCalloutLeft: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    flex: 1,
+    minWidth: 0,
+  },
+  heroSliceName: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: COLORS.obsidianInk,
+    flexShrink: 1,
+  },
+  heroSliceVal: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: COLORS.obsidianInkSecondary,
+    fontVariant: ["tabular-nums"],
+  },
+  donutCallout: {
+    marginTop: 12,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+    backgroundColor: COLORS.surfaceMuted,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: COLORS.border,
+    borderRadius: RADIUS.md,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+  },
+  donutCalloutName: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: COLORS.ink,
+    flexShrink: 1,
+  },
+  donutCalloutVal: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: COLORS.inkSecondary,
+    fontVariant: ["tabular-nums"],
   },
   balanceMetrics: {
     flexDirection: "row",

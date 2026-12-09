@@ -263,6 +263,9 @@ function YearlySavingsBreakdownContent({
   const [sparkViewportWidth, setSparkViewportWidth] = useState(0);
   const [sparkContentWidth, setSparkContentWidth] = useState(0);
   const [sparkScrollOffset, setSparkScrollOffset] = useState(0);
+  const [selectedSparkMonthKey, setSelectedSparkMonthKey] = useState<
+    string | null
+  >(null);
 
   const scrollRef = useRef<ComponentRef<typeof ScrollView> | null>(null);
   const reducedMotion = useReducedMotion();
@@ -281,6 +284,7 @@ function YearlySavingsBreakdownContent({
 
   useEffect(() => {
     setSparkScrollOffset(0);
+    setSelectedSparkMonthKey(null);
   }, [year]);
 
   const years = useMemo(() => {
@@ -1093,10 +1097,21 @@ function YearlySavingsBreakdownContent({
                               : 0;
                           const isPos = row.netSavingsCents > 0;
                           const isNeg = row.netSavingsCents < 0;
+                          const isSparkSelected =
+                            selectedSparkMonthKey === row.monthKey;
                           return (
                             <Pressable
                               key={row.monthKey}
-                              onPress={() => openMonth(row.monthKey)}
+                              onPress={() => {
+                                void Haptics.selectionAsync().catch(
+                                  () => undefined,
+                                );
+                                if (isSparkSelected) {
+                                  openMonth(row.monthKey);
+                                } else {
+                                  setSelectedSparkMonthKey(row.monthKey);
+                                }
+                              }}
                               style={({ pressed }) => [
                                 styles.barCol,
                                 sparkScrollable
@@ -1105,8 +1120,13 @@ function YearlySavingsBreakdownContent({
                                 pressed && styles.pressedFade,
                               ]}
                               accessibilityRole="button"
+                              accessibilityState={{ selected: isSparkSelected }}
                               accessibilityLabel={`${row.label} ${year}: ${formatSignedCents(row.netSavingsCents, currency)}`}
-                              accessibilityHint="Opens this month's savings breakdown"
+                              accessibilityHint={
+                                isSparkSelected
+                                  ? "Opens this month's full savings breakdown"
+                                  : "Previews exact amount and percentage; tap again to open"
+                              }
                             >
                               <View style={styles.barPlotTrack}>
                                 {hasNegativeMonth ? (
@@ -1149,9 +1169,18 @@ function YearlySavingsBreakdownContent({
                                   </>
                                 )}
                               </View>
-                              <Text style={styles.barLabel} numberOfLines={1}>
+                              <Text
+                                style={[
+                                  styles.barLabel,
+                                  isSparkSelected && styles.barLabelActive,
+                                ]}
+                                numberOfLines={1}
+                              >
                                 {row.shortLabel}
                               </Text>
+                              {isSparkSelected ? (
+                                <View style={styles.barLabelDot} />
+                              ) : null}
                             </Pressable>
                           );
                         })}
@@ -1188,6 +1217,79 @@ function YearlySavingsBreakdownContent({
                       ) : null}
                     </View>
                   </View>
+                  {selectedSparkMonthKey ? (() => {
+                    const row = monthlyRowsAsc.find(
+                      (r) => r.monthKey === selectedSparkMonthKey,
+                    );
+                    if (!row) return null;
+                    const goalPct =
+                      goalProgress.targetCents > 0
+                        ? Math.round(
+                            (row.netSavingsCents / goalProgress.targetCents) *
+                              100,
+                          )
+                        : null;
+                    const ratePct =
+                      row.totalIncomeCents > 0
+                        ? Math.round(
+                            (row.netSavingsCents / row.totalIncomeCents) * 100,
+                          )
+                        : null;
+                    return (
+                      <View
+                        style={styles.sparkCallout}
+                        accessibilityLiveRegion="polite"
+                      >
+                        <View style={styles.sparkCalloutLeft}>
+                          <View
+                            style={[
+                              styles.dot,
+                              {
+                                backgroundColor:
+                                  row.netSavingsCents < 0
+                                    ? COLORS.dangerMark
+                                    : COLORS.successMark,
+                              },
+                            ]}
+                          />
+                          <View style={styles.sparkCalloutCopy}>
+                            <Text style={styles.sparkCalloutTitle} numberOfLines={1}>
+                              {row.label} {year} ·{" "}
+                              {formatSignedCents(row.netSavingsCents, currency)}
+                            </Text>
+                            <Text style={styles.sparkCalloutSub} numberOfLines={1}>
+                              {[
+                                goalPct !== null
+                                  ? `${goalPct >= 0 ? "" : "−"}${Math.abs(goalPct)}% of yearly goal`
+                                  : null,
+                                ratePct !== null ? `${ratePct}% saved` : null,
+                              ]
+                                .filter(Boolean)
+                                .join(" · ") ||
+                                `${row.transactionCount} transaction${row.transactionCount === 1 ? "" : "s"}`}
+                            </Text>
+                          </View>
+                        </View>
+                        <Pressable
+                          onPress={() => openMonth(row.monthKey)}
+                          hitSlop={8}
+                          style={({ pressed }) => [
+                            styles.sparkCalloutBtn,
+                            pressed && styles.pressedRow,
+                          ]}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Open ${row.label} ${year} breakdown`}
+                        >
+                          <Text style={styles.sparkCalloutBtnText}>Open</Text>
+                          <Ionicons
+                            name="chevron-forward"
+                            size={12}
+                            color={COLORS.primaryText}
+                          />
+                        </Pressable>
+                      </View>
+                    );
+                  })() : null}
                 </View>
               ) : null}
 
@@ -2003,6 +2105,64 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: "600",
     color: COLORS.inkMuted,
+  },
+  barLabelActive: {
+    color: COLORS.ink,
+    fontWeight: "700",
+  },
+  barLabelDot: {
+    width: 12,
+    height: 2.5,
+    borderRadius: 1.25,
+    backgroundColor: COLORS.ink,
+    marginTop: -2,
+  },
+  sparkCallout: {
+    marginTop: 10,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+    backgroundColor: COLORS.surfaceMuted,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: COLORS.border,
+    borderRadius: RADIUS.md,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+  },
+  sparkCalloutLeft: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    flex: 1,
+    minWidth: 0,
+  },
+  sparkCalloutCopy: {
+    flex: 1,
+    minWidth: 0,
+  },
+  sparkCalloutTitle: {
+    fontSize: 12.5,
+    fontWeight: "700",
+    color: COLORS.ink,
+    fontVariant: ["tabular-nums"],
+  },
+  sparkCalloutSub: {
+    fontSize: 11.5,
+    color: COLORS.inkMuted,
+    fontVariant: ["tabular-nums"],
+    marginTop: 1,
+  },
+  sparkCalloutBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 2,
+    flexShrink: 0,
+  },
+  sparkCalloutBtnText: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: COLORS.primaryText,
   },
   sparkEdgeCue: {
     position: "absolute",

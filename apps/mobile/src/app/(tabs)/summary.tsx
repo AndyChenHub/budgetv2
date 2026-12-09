@@ -59,7 +59,10 @@ import {
   formatMonthShortLabel,
   getAvailableMonths,
   getMemberSummaryColors,
+  getYearMonthKeysDesc,
   matchesBudgetViewScope,
+  pickDefaultMonthForYear,
+  sortCategoriesByOverBudget,
 } from "../../lib/summary";
 import {
   canChangeBudgetScope,
@@ -187,6 +190,15 @@ export default function SummaryScreen() {
   const [selectedMonth, setSelectedMonth] = useState(currentMonth);
   const [memberScope, setMemberScope] = useState<string>("all");
   const [showUnusedCategories, setShowUnusedCategories] = useState(false);
+  const [focusedHeroBarKey, setFocusedHeroBarKey] = useState<string | null>(
+    null,
+  );
+  const [focusedMixCategory, setFocusedMixCategory] = useState<string | null>(
+    null,
+  );
+  const [focusedSplitMemberId, setFocusedSplitMemberId] = useState<
+    string | null
+  >(null);
   const [detailCategory, setDetailCategory] = useState<string | null>(null);
   const [detailQuery, setDetailQuery] = useState("");
   const deferredDetailQuery = useDeferredValue(detailQuery);
@@ -225,6 +237,9 @@ export default function SummaryScreen() {
     setDetailQuery("");
     setEditingTx(null);
     setShowUnusedCategories(false);
+    setFocusedHeroBarKey(null);
+    setFocusedMixCategory(null);
+    setFocusedSplitMemberId(null);
     pendingEditTxRef.current = null;
     pendingReturnCatRef.current = null;
     pendingOpenSettingsRef.current = false;
@@ -249,8 +264,56 @@ export default function SummaryScreen() {
   const effectiveMonth = months.includes(selectedMonth)
     ? selectedMonth
     : currentMonth;
-  const monthIdx = Math.max(0, months.indexOf(effectiveMonth));
-  const prevMonthKey = months[monthIdx + 1] ?? null;
+  const currentYear = Number(currentMonth.slice(0, 4));
+  const selectedYear = Number(effectiveMonth.slice(0, 4)) || currentYear;
+  const availableYearsDesc = useMemo(() => {
+    const set = new Set<number>([currentYear, selectedYear, ...monthRange.yearsDesc]);
+    return Array.from(set).sort((a, b) => b - a);
+  }, [currentYear, selectedYear, monthRange.yearsDesc]);
+  const selectedYearIdx = Math.max(0, availableYearsDesc.indexOf(selectedYear));
+  const olderYear = availableYearsDesc[selectedYearIdx + 1] ?? null;
+  const newerYear =
+    selectedYearIdx > 0 ? (availableYearsDesc[selectedYearIdx - 1] ?? null) : null;
+  const yearPrefix = `${String(selectedYear).padStart(4, "0")}-`;
+  const yearDataMonths = useMemo(
+    () => dataMonths.filter((m) => m.startsWith(yearPrefix)),
+    [dataMonths, yearPrefix],
+  );
+  const yearMonthsDesc = useMemo(
+    () => getYearMonthKeysDesc(selectedYear, yearDataMonths, currentMonth),
+    [selectedYear, yearDataMonths, currentMonth],
+  );
+  const yearAnchorMonth =
+    selectedYear === currentYear
+      ? currentMonth
+      : (yearMonthsDesc[0] ?? `${yearPrefix}12`);
+  const yearMonthIdx = Math.max(0, yearMonthsDesc.indexOf(effectiveMonth));
+  const prevMonthKey = yearMonthsDesc[yearMonthIdx + 1] ?? null;
+
+  const handleSelectYear = useCallback(
+    (nextYear: number) => {
+      void Haptics.selectionAsync().catch(() => undefined);
+      setFocusedHeroBarKey(null);
+      setFocusedMixCategory(null);
+      setFocusedSplitMemberId(null);
+      setSelectedMonth(pickDefaultMonthForYear(nextYear, dataMonths, currentMonth));
+    },
+    [dataMonths, currentMonth],
+  );
+
+  const handleSelectMonth = useCallback((monthKey: string) => {
+    setFocusedHeroBarKey(null);
+    setFocusedMixCategory(null);
+    setFocusedSplitMemberId(null);
+    setSelectedMonth(monthKey);
+  }, []);
+
+  const handleSelectScope = useCallback((scopeKey: string) => {
+    setFocusedHeroBarKey(null);
+    setFocusedMixCategory(null);
+    setFocusedSplitMemberId(null);
+    setMemberScope(scopeKey);
+  }, []);
 
   const memberLookup = useMemo(
     () => new Map(members.map((m) => [m.id, m])),
@@ -327,7 +390,7 @@ export default function SummaryScreen() {
 
   const trendPoints = useMemo(
     () =>
-      computeMonthlyTrend(transactions, members, dataMonths, {
+      computeMonthlyTrend(transactions, members, yearMonthsDesc, {
         scopeKey: effectiveMemberScope,
         sharedCategoryBudgets: household.sharedCategoryBudgets,
         maxMonths: 12,
@@ -335,10 +398,14 @@ export default function SummaryScreen() {
     [
       transactions,
       members,
-      dataMonths,
+      yearMonthsDesc,
       effectiveMemberScope,
       household.sharedCategoryBudgets,
     ],
+  );
+  const yearHasTrendData = useMemo(
+    () => trendPoints.some((p) => p.count > 0 || p.totalCents !== 0),
+    [trendPoints],
   );
 
   const scopedUnsortedCount =
@@ -348,10 +415,15 @@ export default function SummaryScreen() {
       ? myUnsortedCount
       : 0;
 
+  const sortedCategories = useMemo(
+    () => sortCategoriesByOverBudget(summary.byCategory),
+    [summary.byCategory],
+  );
+
   const { activeCategories, idleCategories } = useMemo(() => {
-    const active: typeof summary.byCategory = [];
-    const idle: typeof summary.byCategory = [];
-    for (const row of summary.byCategory) {
+    const active: typeof sortedCategories = [];
+    const idle: typeof sortedCategories = [];
+    for (const row of sortedCategories) {
       if (row.totalCents === 0 && row.count === 0 && row.budgetCents === 0) {
         idle.push(row);
       } else {
@@ -359,11 +431,11 @@ export default function SummaryScreen() {
       }
     }
     return { activeCategories: active, idleCategories: idle };
-  }, [summary.byCategory]);
+  }, [sortedCategories]);
 
   const visibleCategories =
     activeCategories.length === 0 || showUnusedCategories
-      ? summary.byCategory
+      ? sortedCategories
       : activeCategories;
   const canToggleUnusedCategories =
     activeCategories.length > 0 && idleCategories.length > 0;
@@ -378,8 +450,16 @@ export default function SummaryScreen() {
   );
 
   const positiveSpendCategories = useMemo(
-    () => summary.byCategory.filter((r) => r.totalCents > 0),
-    [summary.byCategory],
+    () => sortedCategories.filter((r) => r.totalCents > 0),
+    [sortedCategories],
+  );
+  const focusedMixRow = useMemo(
+    () =>
+      focusedMixCategory
+        ? (positiveSpendCategories.find((r) => r.category === focusedMixCategory) ??
+          null)
+        : null,
+    [focusedMixCategory, positiveSpendCategories],
   );
   const positiveSpendSum = useMemo(
     () => positiveSpendCategories.reduce((s, r) => s + r.totalCents, 0),
@@ -879,19 +959,104 @@ export default function SummaryScreen() {
           </Pressable>
         ) : null}
 
-        <MonthStrip
-          months={months}
-          dataMonths={dataMonths}
-          currentMonth={currentMonth}
-          selectedMonth={effectiveMonth}
-          onSelect={setSelectedMonth}
-          horizontalPadding={0}
-        />
+        <View style={styles.periodBarRow}>
+          <View style={styles.monthStripFlex}>
+            <MonthStrip
+              months={yearMonthsDesc}
+              dataMonths={yearDataMonths}
+              currentMonth={yearAnchorMonth}
+              selectedMonth={effectiveMonth}
+              onSelect={handleSelectMonth}
+              horizontalPadding={0}
+              hideYearInLabel
+            />
+          </View>
+          <View
+            style={styles.yearStepper}
+            accessibilityRole="adjustable"
+            accessibilityLabel={`Summary year ${selectedYear}`}
+          >
+            <SpringPressable
+              onPress={() => {
+                if (olderYear !== null) handleSelectYear(olderYear);
+              }}
+              disabled={olderYear === null}
+              hitSlop={6}
+              scaleTo={0.89}
+              haptic="selection"
+              contentStyle={[
+                styles.yearNavBtn,
+                olderYear === null && styles.yearNavBtnDisabled,
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel={
+                olderYear !== null
+                  ? `Previous year, ${olderYear}`
+                  : "No earlier year available"
+              }
+              accessibilityState={{ disabled: olderYear === null }}
+            >
+              <Ionicons
+                name="chevron-back"
+                size={14}
+                color={olderYear !== null ? COLORS.inkSecondary : COLORS.inkSubtle}
+                importantForAccessibility="no"
+              />
+            </SpringPressable>
+            <Text style={styles.yearStepperText}>{selectedYear}</Text>
+            <SpringPressable
+              onPress={() => {
+                if (newerYear !== null) handleSelectYear(newerYear);
+              }}
+              disabled={newerYear === null}
+              hitSlop={6}
+              scaleTo={0.89}
+              haptic="selection"
+              contentStyle={[
+                styles.yearNavBtn,
+                newerYear === null && styles.yearNavBtnDisabled,
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel={
+                newerYear !== null
+                  ? `Next year, ${newerYear}`
+                  : "Already viewing latest year"
+              }
+              accessibilityState={{ disabled: newerYear === null }}
+            >
+              <Ionicons
+                name="chevron-forward"
+                size={14}
+                color={newerYear !== null ? COLORS.inkSecondary : COLORS.inkSubtle}
+                importantForAccessibility="no"
+              />
+            </SpringPressable>
+          </View>
+        </View>
+        {selectedYear !== currentYear ? (
+          <View style={styles.jumpCurrentYearRow}>
+            <Text style={styles.jumpCurrentYearHint}>
+              Viewing {selectedYear} budgets &amp; trends
+            </Text>
+            <Pressable
+              onPress={() => {
+                void Haptics.selectionAsync().catch(() => undefined);
+                handleSelectMonth(currentMonth);
+              }}
+              hitSlop={8}
+              style={({ pressed }) => pressed && styles.pressedFade}
+              accessibilityRole="button"
+              accessibilityLabel={`Return to ${formatMonthLabel(currentMonth)}`}
+            >
+              <Text style={styles.jumpCurrentYearLink}>Back to {currentYear}</Text>
+            </Pressable>
+          </View>
+        ) : null}
 
         <SlidingSegmentedControl
           options={memberSegmentOptions}
           selectedKey={effectiveMemberScope}
-          onSelect={setMemberScope}
+          onSelect={handleSelectScope}
           variant="light"
         />
 
@@ -943,7 +1108,7 @@ export default function SummaryScreen() {
                 pointerEvents="none"
                 style={[
                   styles.obsidianHeroAccentBar,
-                  { backgroundColor: scopedMemberPalette.obsidianColor },
+                  { backgroundColor: scopedMemberPalette.color },
                 ]}
               />
             ) : null}
@@ -954,7 +1119,7 @@ export default function SummaryScreen() {
                     <View
                       style={[
                         styles.heroMemberDot,
-                        { backgroundColor: scopedMemberPalette.obsidianColor },
+                        { backgroundColor: scopedMemberPalette.color },
                       ]}
                     />
                   ) : null}
@@ -1045,42 +1210,184 @@ export default function SummaryScreen() {
                   : ""}
               </Text>
 
-              {hasAnyBudget || positiveSpendSum > 0 ? (
-                <AnimatedBar
-                  progress={heroBarFraction}
-                  height={10}
-                  borderRadius={5}
-                  trackColor={COLORS.obsidianTrack}
-                  fillColor={
-                    scopedMemberPalette
-                      ? scopedMemberPalette.vivid
-                      : overallOver
-                        ? COLORS.obsidianDanger
-                        : COLORS.obsidianTint
-                  }
-                  style={styles.obsidianBarWrap}
-                >
-                  {isMultiMemberScope && positiveMemberTotals.length > 0 ? (
-                    <View style={styles.obsidianSegRow}>
-                      {positiveMemberTotals.map((mRow) => {
-                        const pal = getMemberSummaryColors(mRow);
-                        return (
+              {hasAnyBudget || positiveSpendSum > 0 ? (() => {
+                const fillPct = Math.round(
+                  Math.max(0, Math.min(1, heroBarFraction)) * 1000,
+                ) / 10;
+                const focusedHeroMember =
+                  isMultiMemberScope && focusedHeroBarKey
+                    ? (positiveMemberTotals.find(
+                        (m) => m.memberId === focusedHeroBarKey,
+                      ) ?? null)
+                    : null;
+                const showSingleHeroCallout =
+                  !isMultiMemberScope && focusedHeroBarKey === "__scope__";
+                return (
+                  <View style={styles.obsidianBarWrap}>
+                    <View style={styles.obsidianBarTrack}>
+                      {isMultiMemberScope && positiveMemberTotals.length > 0 ? (
+                        <View
+                          style={[
+                            styles.obsidianSegRow,
+                            { width: `${fillPct}%` },
+                          ]}
+                        >
+                          {positiveMemberTotals.map((mRow, mIdx) => {
+                            const pal = getMemberSummaryColors(mRow);
+                            const isDimmed =
+                              focusedHeroMember !== null &&
+                              focusedHeroMember.memberId !== mRow.memberId;
+                            const sharePct =
+                              positiveMemberSum > 0
+                                ? Math.round(
+                                    (mRow.totalCents / positiveMemberSum) * 100,
+                                  )
+                                : 0;
+                            return (
+                              <Pressable
+                                key={mRow.memberId}
+                                onPress={() => {
+                                  void Haptics.selectionAsync().catch(
+                                    () => undefined,
+                                  );
+                                  setFocusedHeroBarKey((prev) =>
+                                    prev === mRow.memberId ? null : mRow.memberId,
+                                  );
+                                }}
+                                hitSlop={{ top: 10, bottom: 10 }}
+                                style={[
+                                  styles.obsidianSeg,
+                                  mIdx === 0 && styles.segCapLeft,
+                                  mIdx === positiveMemberTotals.length - 1 &&
+                                    styles.segCapRight,
+                                  {
+                                    flexGrow: Math.max(mRow.totalCents, 1),
+                                    backgroundColor: pal.color,
+                                    opacity: isDimmed ? 0.34 : 1,
+                                  },
+                                ]}
+                                accessibilityRole="button"
+                                accessibilityLabel={`${mRow.displayName}: ${formatCents(mRow.totalCents, household.currencyCode)}, ${sharePct}% of spend`}
+                              />
+                            );
+                          })}
+                        </View>
+                      ) : fillPct > 0 ? (
+                        <Pressable
+                          onPress={() => {
+                            void Haptics.selectionAsync().catch(() => undefined);
+                            setFocusedHeroBarKey((prev) =>
+                              prev === "__scope__" ? null : "__scope__",
+                            );
+                          }}
+                          hitSlop={{ top: 10, bottom: 10 }}
+                          style={[
+                            styles.obsidianSeg,
+                            styles.segCapLeft,
+                            styles.segCapRight,
+                            {
+                              width: `${fillPct}%`,
+                              backgroundColor: scopedMemberPalette
+                                ? scopedMemberPalette.color
+                                : COLORS.primary,
+                            },
+                          ]}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Inspect bar: ${formatCents(summary.totalCents, household.currencyCode)}${hasAnyBudget ? `, ${overallPct}% of budget` : ""}`}
+                        />
+                      ) : null}
+                    </View>
+                    {focusedHeroMember ? (() => {
+                      const pal = getMemberSummaryColors(focusedHeroMember);
+                      const sharePct =
+                        positiveMemberSum > 0
+                          ? Math.round(
+                              (focusedHeroMember.totalCents / positiveMemberSum) *
+                                100,
+                            )
+                          : 0;
+                      const capPct =
+                        focusedHeroMember.budgetCents > 0
+                          ? Math.round(
+                              (focusedHeroMember.totalCents /
+                                focusedHeroMember.budgetCents) *
+                                100,
+                            )
+                          : null;
+                      return (
+                        <Pressable
+                          onPress={() => setFocusedHeroBarKey(null)}
+                          style={styles.obsidianCallout}
+                          accessibilityRole="button"
+                          accessibilityLabel="Dismiss bar readout"
+                        >
+                          <View style={styles.calloutLeft}>
+                            <View
+                              style={[
+                                styles.heroMemberDot,
+                                { backgroundColor: pal.color },
+                              ]}
+                            />
+                            <Text style={styles.obsidianCalloutLabel} numberOfLines={1}>
+                              {focusedHeroMember.displayName}
+                            </Text>
+                            <Text style={styles.obsidianCalloutVal} numberOfLines={1}>
+                              {formatCents(
+                                focusedHeroMember.totalCents,
+                                household.currencyCode,
+                              )}{" "}
+                              · {sharePct}%
+                              {capPct !== null ? ` (${capPct}% of cap)` : ""}
+                            </Text>
+                          </View>
+                          <Ionicons
+                            name="close"
+                            size={13}
+                            color={COLORS.obsidianInkSecondary}
+                          />
+                        </Pressable>
+                      );
+                    })() : showSingleHeroCallout ? (
+                      <Pressable
+                        onPress={() => setFocusedHeroBarKey(null)}
+                        style={styles.obsidianCallout}
+                        accessibilityRole="button"
+                        accessibilityLabel="Dismiss bar readout"
+                      >
+                        <View style={styles.calloutLeft}>
                           <View
-                            key={mRow.memberId}
                             style={[
-                              styles.obsidianSeg,
+                              styles.heroMemberDot,
                               {
-                                flexGrow: Math.max(mRow.totalCents, 1),
-                                backgroundColor: pal.vivid,
+                                backgroundColor: scopedMemberPalette
+                                  ? scopedMemberPalette.color
+                                  : COLORS.primary,
                               },
                             ]}
                           />
-                        );
-                      })}
-                    </View>
-                  ) : null}
-                </AnimatedBar>
-              ) : null}
+                          <Text style={styles.obsidianCalloutLabel} numberOfLines={1}>
+                            {isTogetherScope
+                              ? "Together"
+                              : (scopedMember?.displayName ?? "All")}
+                          </Text>
+                          <Text style={styles.obsidianCalloutVal} numberOfLines={1}>
+                            {formatCents(
+                              summary.totalCents,
+                              household.currencyCode,
+                            )}
+                            {hasAnyBudget ? ` · ${overallPct}% of cap` : ""}
+                          </Text>
+                        </View>
+                        <Ionicons
+                          name="close"
+                          size={13}
+                          color={COLORS.obsidianInkSecondary}
+                        />
+                      </Pressable>
+                    ) : null}
+                  </View>
+                );
+              })() : null}
 
               {isMultiMemberScope && orderedMemberTotals.length > 0 ? (
                 <View style={styles.heroMemberStrip}>
@@ -1114,7 +1421,7 @@ export default function SummaryScreen() {
                           <View
                             style={[
                               styles.heroMemberDot,
-                              { backgroundColor: pal.vivid },
+                              { backgroundColor: pal.color },
                             ]}
                           />
                           <Text
@@ -1401,16 +1708,17 @@ export default function SummaryScreen() {
           </View>
         )}
 
-        {trendPoints.length > 1 ? (
+        {yearHasTrendData ? (
           <MonthlyTrendChart
             points={trendPoints}
             selectedMonth={effectiveMonth}
-            onSelectMonth={setSelectedMonth}
+            onSelectMonth={handleSelectMonth}
             stackedByMember={isMultiMemberScope}
             accentColor={scopedMemberPalette?.color}
-            mutedAccentColor={scopedMemberPalette?.muted}
             legendMembers={isMultiMemberScope ? trendLegendMembers : undefined}
             currencySymbol={currencySymbol}
+            currencyCode={household.currencyCode}
+            yearLabel={String(selectedYear)}
           />
         ) : (
           <View style={styles.historyPrompt}>
@@ -1423,11 +1731,11 @@ export default function SummaryScreen() {
             </View>
             <View style={styles.historyPromptBody}>
               <Text style={styles.historyPromptTitle}>
-                Monthly trends build automatically
+                No monthly trend in {selectedYear} yet
               </Text>
               <Text style={styles.historyPromptSub}>
-                Log transactions across two or more months to compare spending
-                trends side by side.
+                Log transactions in {selectedYear} to track spending across the
+                year.
               </Text>
             </View>
           </View>
@@ -1439,7 +1747,9 @@ export default function SummaryScreen() {
               <Text style={styles.sectionTitle} accessibilityRole="header">
                 Category Breakdown
               </Text>
-              <Text style={styles.sectionSubHint}>Tap a category for details</Text>
+              <Text style={styles.sectionSubHint}>
+                Most over budget first · Tap bar or row
+              </Text>
             </View>
             <Pressable
               onPress={openBudgetsInSettings}
@@ -1461,30 +1771,93 @@ export default function SummaryScreen() {
           </View>
 
           {positiveSpendSum > 0 ? (
-            <AnimatedBar
-              progress={1}
-              height={11}
-              borderRadius={5.5}
-              trackColor={COLORS.surfaceSubtle}
-            >
-              <View style={styles.mixSegRow}>
-                {positiveSpendCategories.map((row) => {
-                  const vis = getCategoryVisual(row.category, categoryStyles);
-                  return (
-                    <View
-                      key={row.category}
-                      style={[
-                        styles.mixSeg,
-                        {
-                          flexGrow: Math.max(row.totalCents, 1),
-                          backgroundColor: vis.color,
-                        },
-                      ]}
-                    />
-                  );
-                })}
+            <View style={styles.mixWrap}>
+              <View style={styles.mixTrack}>
+                <View style={styles.mixSegRow}>
+                  {positiveSpendCategories.map((row, idx) => {
+                    const vis = getCategoryVisual(row.category, categoryStyles);
+                    const isDimmed =
+                      focusedMixRow !== null &&
+                      focusedMixRow.category !== row.category;
+                    return (
+                      <Pressable
+                        key={row.category}
+                        onPress={() => {
+                          void Haptics.selectionAsync().catch(() => undefined);
+                          setFocusedMixCategory((prev) =>
+                            prev === row.category ? null : row.category,
+                          );
+                        }}
+                        hitSlop={{ top: 10, bottom: 10 }}
+                        style={[
+                          styles.mixSeg,
+                          idx === 0 && styles.segCapLeft,
+                          idx === positiveSpendCategories.length - 1 &&
+                            styles.segCapRight,
+                          {
+                            flexGrow: Math.max(row.totalCents, 1),
+                            backgroundColor: vis.color,
+                            opacity: isDimmed ? 0.3 : 1,
+                          },
+                        ]}
+                        accessibilityRole="button"
+                        accessibilityLabel={`${vis.label}: ${formatCents(row.totalCents, household.currencyCode)}, ${row.percent}% of spend`}
+                      />
+                    );
+                  })}
+                </View>
               </View>
-            </AnimatedBar>
+              {focusedMixRow ? (() => {
+                const vis = getCategoryVisual(
+                  focusedMixRow.category,
+                  categoryStyles,
+                );
+                return (
+                  <View style={styles.lightCallout} accessibilityLiveRegion="polite">
+                    <View style={styles.calloutLeft}>
+                      <View
+                        style={[
+                          styles.catMemberSplitDot,
+                          { backgroundColor: vis.color },
+                        ]}
+                      />
+                      <Text style={styles.lightCalloutLabel} numberOfLines={1}>
+                        {vis.label}
+                      </Text>
+                      <Text style={styles.lightCalloutVal} numberOfLines={1}>
+                        {formatCents(
+                          focusedMixRow.totalCents,
+                          household.currencyCode,
+                        )}{" "}
+                        · {focusedMixRow.percent}%
+                        {focusedMixRow.budgetCents > 0
+                          ? ` (${focusedMixRow.budgetPercent ?? 0}% cap)`
+                          : focusedMixRow.isOverBudget
+                            ? ` (over ${currencySymbol}0)`
+                            : ""}
+                      </Text>
+                    </View>
+                    <Pressable
+                      onPress={() => openCategoryBreakdown(focusedMixRow.category)}
+                      hitSlop={8}
+                      style={({ pressed }) => [
+                        styles.calloutAction,
+                        pressed && styles.pressedFade,
+                      ]}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Open ${vis.label} details`}
+                    >
+                      <Text style={styles.calloutActionText}>Details</Text>
+                      <Ionicons
+                        name="chevron-forward"
+                        size={12}
+                        color={COLORS.primaryText}
+                      />
+                    </Pressable>
+                  </View>
+                );
+              })() : null}
+            </View>
           ) : null}
 
           <View style={styles.catList}>
@@ -1496,11 +1869,7 @@ export default function SummaryScreen() {
                   ? Math.min(row.budgetPercent, 100)
                   : row.percent;
               const showBar = barWidth > 0;
-              const barColor = row.isOverBudget
-                ? COLORS.dangerMark
-                : row.budgetPercent !== null && row.budgetPercent >= 85
-                  ? COLORS.warning
-                  : vis.color;
+              const barColor = row.isOverBudget ? COLORS.dangerMark : vis.color;
               const nonZeroCatMembers = isMultiMemberScope
                 ? row.byMember.filter((s) => s.totalCents !== 0)
                 : [];
@@ -1683,25 +2052,127 @@ export default function SummaryScreen() {
               <Text style={styles.emptyText}>No member activity yet.</Text>
             ) : (
               <>
-                {positiveMemberTotals.length > 0 ? (
-                  <View style={styles.combinedSplitWrap}>
-                    <View style={styles.combinedSplitBar}>
-                      {positiveMemberTotals.map((mRow) => {
-                        const pal = getMemberSummaryColors(mRow);
+                {positiveMemberTotals.length > 0 ? (() => {
+                  const focusedSplitRow = focusedSplitMemberId
+                    ? (positiveMemberTotals.find(
+                        (m) => m.memberId === focusedSplitMemberId,
+                      ) ?? null)
+                    : null;
+                  return (
+                    <View style={styles.combinedSplitWrap}>
+                      <View style={styles.combinedSplitBar}>
+                        {positiveMemberTotals.map((mRow, mIdx) => {
+                          const pal = getMemberSummaryColors(mRow);
+                          const isDimmed =
+                            focusedSplitRow !== null &&
+                            focusedSplitRow.memberId !== mRow.memberId;
+                          const sharePct =
+                            positiveMemberSum > 0
+                              ? Math.round(
+                                  (mRow.totalCents / positiveMemberSum) * 100,
+                                )
+                              : 0;
+                          return (
+                            <Pressable
+                              key={mRow.memberId}
+                              onPress={() => {
+                                void Haptics.selectionAsync().catch(
+                                  () => undefined,
+                                );
+                                setFocusedSplitMemberId((prev) =>
+                                  prev === mRow.memberId ? null : mRow.memberId,
+                                );
+                              }}
+                              hitSlop={{ top: 10, bottom: 10 }}
+                              style={[
+                                styles.combinedSplitSeg,
+                                mIdx === 0 && styles.segCapLeft,
+                                mIdx === positiveMemberTotals.length - 1 &&
+                                  styles.segCapRight,
+                                {
+                                  flexGrow: Math.max(mRow.totalCents, 1),
+                                  backgroundColor: pal.color,
+                                  opacity: isDimmed ? 0.3 : 1,
+                                },
+                              ]}
+                              accessibilityRole="button"
+                              accessibilityLabel={`${mRow.displayName}: ${formatCents(mRow.totalCents, household.currencyCode)}, ${sharePct}% of spend`}
+                            />
+                          );
+                        })}
+                      </View>
+                      {focusedSplitRow ? (() => {
+                        const pal = getMemberSummaryColors(focusedSplitRow);
+                        const sharePct =
+                          positiveMemberSum > 0
+                            ? Math.round(
+                                (focusedSplitRow.totalCents / positiveMemberSum) *
+                                  100,
+                              )
+                            : 0;
+                        const capPct =
+                          focusedSplitRow.budgetCents > 0
+                            ? Math.round(
+                                (focusedSplitRow.totalCents /
+                                  focusedSplitRow.budgetCents) *
+                                  100,
+                              )
+                            : null;
                         return (
                           <View
-                            key={mRow.memberId}
-                            style={[
-                              styles.combinedSplitSeg,
-                              {
-                                flexGrow: Math.max(mRow.totalCents, 1),
-                                backgroundColor: pal.color,
-                              },
-                            ]}
-                          />
+                            style={styles.lightCallout}
+                            accessibilityLiveRegion="polite"
+                          >
+                            <View style={styles.calloutLeft}>
+                              <View
+                                style={[
+                                  styles.catMemberSplitDot,
+                                  { backgroundColor: pal.color },
+                                ]}
+                              />
+                              <Text
+                                style={styles.lightCalloutLabel}
+                                numberOfLines={1}
+                              >
+                                {focusedSplitRow.displayName}
+                              </Text>
+                              <Text
+                                style={styles.lightCalloutVal}
+                                numberOfLines={1}
+                              >
+                                {formatCents(
+                                  focusedSplitRow.totalCents,
+                                  household.currencyCode,
+                                )}{" "}
+                                · {sharePct}%
+                                {capPct !== null ? ` (${capPct}% cap)` : ""}
+                              </Text>
+                            </View>
+                            <Pressable
+                              onPress={() => {
+                                void Haptics.selectionAsync().catch(
+                                  () => undefined,
+                                );
+                                handleSelectScope(focusedSplitRow.memberId);
+                              }}
+                              hitSlop={8}
+                              style={({ pressed }) => [
+                                styles.calloutAction,
+                                pressed && styles.pressedFade,
+                              ]}
+                              accessibilityRole="button"
+                              accessibilityLabel={`Focus ${focusedSplitRow.displayName}`}
+                            >
+                              <Text style={styles.calloutActionText}>Focus</Text>
+                              <Ionicons
+                                name="chevron-forward"
+                                size={12}
+                                color={COLORS.primaryText}
+                              />
+                            </Pressable>
+                          </View>
                         );
-                      })}
-                    </View>
+                      })() : null}
                     <View style={styles.combinedSplitLegend}>
                       {positiveMemberTotals.map((mRow) => {
                         const pal = getMemberSummaryColors(mRow);
@@ -1735,7 +2206,8 @@ export default function SummaryScreen() {
                       })}
                     </View>
                   </View>
-                ) : null}
+                  );
+                })() : null}
                 {orderedMemberTotals.map((row) => {
                 const pal = getMemberSummaryColors(row);
                 const over =
@@ -1869,9 +2341,7 @@ export default function SummaryScreen() {
               const pct = categoryDetail.budgetPercent ?? 0;
               const fillColor = categoryDetail.isOverBudget
                 ? COLORS.dangerMark
-                : hasCap && pct >= 85
-                  ? COLORS.warning
-                  : vis.color;
+                : vis.color;
               const parts = splitFormattedCurrency(
                 formatCents(
                   Math.abs(categoryDetail.totalCents),
@@ -2422,6 +2892,7 @@ export default function SummaryScreen() {
         mode="edit"
         transaction={editingTx}
         categories={household.categories}
+        categoryStyles={categoryStyles}
         currencyCode={household.currencyCode}
         personalLabel={
           editingTx
@@ -2723,17 +3194,168 @@ const styles = StyleSheet.create({
     color: COLORS.obsidianInkMuted,
     fontVariant: ["tabular-nums"],
   },
+  periodBarRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: SPACING.sm,
+  },
+  monthStripFlex: {
+    flex: 1,
+    minWidth: 0,
+  },
+  yearStepper: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: COLORS.surface,
+    borderRadius: RADIUS.pill,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: COLORS.border,
+    paddingHorizontal: 3,
+    minHeight: 34,
+    gap: 2,
+    flexShrink: 0,
+  },
+  yearNavBtn: {
+    width: 26,
+    height: 28,
+    borderRadius: 14,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  yearNavBtnDisabled: {
+    opacity: 0.35,
+  },
+  yearStepperText: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: COLORS.ink,
+    fontVariant: ["tabular-nums"],
+    paddingHorizontal: 2,
+  },
+  jumpCurrentYearRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginTop: -6,
+    paddingHorizontal: 2,
+  },
+  jumpCurrentYearHint: {
+    fontSize: 12,
+    color: COLORS.inkMuted,
+  },
+  jumpCurrentYearLink: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: COLORS.primaryText,
+  },
   obsidianBarWrap: {
     marginTop: SPACING.md,
+    gap: 8,
+  },
+  obsidianBarTrack: {
+    width: "100%",
+    height: 12,
+    borderRadius: 6,
+    backgroundColor: COLORS.obsidianTrack,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: COLORS.obsidianRimTop,
+    padding: 1,
+    overflow: "visible",
+    justifyContent: "center",
   },
   obsidianSegRow: {
-    flex: 1,
     flexDirection: "row",
     height: 10,
     gap: 2,
   },
   obsidianSeg: {
     height: 10,
+    minWidth: 6,
+  },
+  segCapLeft: {
+    borderTopLeftRadius: 5,
+    borderBottomLeftRadius: 5,
+  },
+  segCapRight: {
+    borderTopRightRadius: 5,
+    borderBottomRightRadius: 5,
+  },
+  obsidianCallout: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+    backgroundColor: COLORS.obsidianTrack,
+    borderWidth: 1,
+    borderColor: COLORS.obsidianRimTop,
+    borderRadius: RADIUS.md,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+  },
+  calloutLeft: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    flex: 1,
+    minWidth: 0,
+  },
+  obsidianCalloutLabel: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: COLORS.obsidianInk,
+    flexShrink: 1,
+  },
+  obsidianCalloutVal: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: COLORS.obsidianInkSecondary,
+    fontVariant: ["tabular-nums"],
+  },
+  mixWrap: {
+    gap: 8,
+  },
+  mixTrack: {
+    width: "100%",
+    height: 12,
+    borderRadius: 6,
+    backgroundColor: COLORS.surfaceSubtle,
+    justifyContent: "center",
+  },
+  lightCallout: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+    backgroundColor: COLORS.surfaceMuted,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: COLORS.border,
+    borderRadius: RADIUS.md,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+  },
+  lightCalloutLabel: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: COLORS.ink,
+    flexShrink: 1,
+  },
+  lightCalloutVal: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: COLORS.inkSecondary,
+    fontVariant: ["tabular-nums"],
+  },
+  calloutAction: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 2,
+    flexShrink: 0,
+  },
+  calloutActionText: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: COLORS.primaryText,
   },
   obsidianStatsRow: {
     flexDirection: "row",
@@ -2976,13 +3598,13 @@ const styles = StyleSheet.create({
     color: COLORS.primaryText,
   },
   mixSegRow: {
-    flex: 1,
     flexDirection: "row",
-    height: 11,
+    height: 12,
     gap: 2,
   },
   mixSeg: {
-    height: 11,
+    height: 12,
+    minWidth: 6,
   },
   catList: {
     marginTop: 2,
@@ -3371,9 +3993,8 @@ const styles = StyleSheet.create({
   },
   combinedSplitBar: {
     flexDirection: "row",
-    height: 11,
-    borderRadius: 5.5,
-    overflow: "hidden",
+    height: 12,
+    borderRadius: 6,
     backgroundColor: COLORS.surfaceSubtle,
     gap: 2,
   },

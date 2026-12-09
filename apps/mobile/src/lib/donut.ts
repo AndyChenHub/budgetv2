@@ -87,3 +87,31 @@ export function buildDonutLayout(
 
   return { totalCents, singleFullColor: null, arcs };
 }
+
+/**
+ * Resolves a clockwise degree angle starting from 12 o'clock (`0 <= deg < 360`)
+ * back to the corresponding positive donut slice key (matching `buildDonutLayout`
+ * orientation and smoothly spanning inter-slice hairline gaps).
+ */
+export function findDonutSliceAtAngle(
+  rawSlices: ReadonlyArray<DonutSliceInput>,
+  angleDeg: number,
+): DonutSliceInput | null {
+  const positive = rawSlices.filter(
+    (s) => Number.isFinite(s.valueCents) && s.valueCents > 0,
+  );
+  if (positive.length === 0 || !Number.isFinite(angleDeg)) return null;
+  const totalCents = positive.reduce((sum, s) => sum + s.valueCents, 0);
+  if (totalCents <= 0) return null;
+  const normalized = ((angleDeg % 360) + 360) % 360;
+  let cursor = 0;
+  for (let i = 0; i < positive.length; i += 1) {
+    const slice = positive[i]!;
+    const sweep = (slice.valueCents / totalCents) * 360;
+    cursor += sweep;
+    if (normalized < cursor || i === positive.length - 1) {
+      return slice;
+    }
+  }
+  return positive[positive.length - 1] ?? null;
+}

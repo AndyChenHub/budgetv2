@@ -1,17 +1,23 @@
-import { memo, useEffect, useMemo, useRef } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef } from "react";
 import {
   Animated,
   Easing,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
   View,
+  type GestureResponderEvent,
 } from "react-native";
-import { buildDonutLayout, type DonutSliceInput } from "../lib/donut";
+import {
+  buildDonutLayout,
+  findDonutSliceAtAngle,
+  type DonutSliceInput,
+} from "../lib/donut";
 import { COLORS, MOTION } from "../theme";
 import { useReducedMotion } from "./Motion";
 
-const OTHER_SLICE_KEY = "__donut_other__";
+export const OTHER_SLICE_KEY = "__donut_other__";
 const MAX_UNAGGREGATED_SLICES = 8;
 const MAX_LEAD_SLICES = 7;
 
@@ -25,6 +31,8 @@ interface DonutChartProps {
   activeKey?: string | null;
   /** Optional accent dot tint displayed next to `centerLabel` when a slice is focused. */
   accentColor?: string;
+  /** Called when the user taps a colored arc segment directly on the donut ring. */
+  onSelectSlice?: (sliceKey: string) => void;
   /** Called when the user taps the center cutout while a slice is focused. */
   onClearActive?: () => void;
   trackColor?: string;
@@ -44,6 +52,7 @@ export const DonutChart = memo(function DonutChart({
   centerLabel = "spent",
   activeKey = null,
   accentColor,
+  onSelectSlice,
   onClearActive,
   trackColor = COLORS.surfaceSubtle,
   centerBg = COLORS.surface,
@@ -220,14 +229,70 @@ export const DonutChart = memo(function DonutChart({
   );
 
   const isInteractiveCenter = activeKey !== null && Boolean(onClearActive);
+  const canTapRing = Boolean(onSelectSlice) && displaySlices.length > 0;
+
+  const handleRingPress = useCallback(
+    (event: GestureResponderEvent) => {
+      if (!onSelectSlice || displaySlices.length === 0) return;
+      let x = event.nativeEvent.locationX;
+      let y = event.nativeEvent.locationY;
+      if (Platform.OS === "web") {
+        const webEvt = event.nativeEvent as unknown as {
+          clientX?: number;
+          clientY?: number;
+        };
+        const target = event.currentTarget as unknown as {
+          getBoundingClientRect?: () => { left: number; top: number };
+        } | null;
+        if (
+          typeof webEvt.clientX === "number" &&
+          typeof webEvt.clientY === "number" &&
+          target &&
+          typeof target.getBoundingClientRect === "function"
+        ) {
+          const rect = target.getBoundingClientRect();
+          x = webEvt.clientX - rect.left;
+          y = webEvt.clientY - rect.top;
+        }
+      }
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+      const dx = x - half;
+      const dy = y - half;
+      const dist = Math.hypot(dx, dy);
+      const innerRadius = innerSize / 2;
+      if (dist < innerRadius - 4) {
+        if (activeKey !== null && onClearActive) onClearActive();
+        return;
+      }
+      if (dist > half + 12) return;
+      const angleDeg = ((Math.atan2(dx, -dy) * 180) / Math.PI + 360) % 360;
+      const hit = findDonutSliceAtAngle(displaySlices, angleDeg);
+      if (hit) {
+        onSelectSlice(hit.key);
+      }
+    },
+    [onSelectSlice, displaySlices, half, innerSize, activeKey, onClearActive],
+  );
 
   return (
     <View
       style={[styles.root, { width: size, height: size }]}
-      accessibilityRole={isInteractiveCenter ? undefined : "image"}
+      accessibilityRole={isInteractiveCenter || canTapRing ? undefined : "image"}
       accessibilityLabel={chartAccessibilityLabel}
     >
+      <Pressable
+        onPress={canTapRing ? handleRingPress : undefined}
+        disabled={!canTapRing}
+        hitSlop={6}
+        style={[styles.ringHitLayer, { width: size, height: size, borderRadius: half }]}
+        accessibilityRole={canTapRing ? "button" : undefined}
+        accessibilityLabel={canTapRing ? chartAccessibilityLabel : undefined}
+        accessibilityHint={
+          canTapRing ? "Tap any colored slice to see its dollar total and share" : undefined
+        }
+      >
       <Animated.View
+        pointerEvents="none"
         style={[
           styles.ringStage,
           {
@@ -328,6 +393,7 @@ export const DonutChart = memo(function DonutChart({
           })
         )}
       </Animated.View>
+      </Pressable>
 
       {/* Clean circular center cutout with crisp value (tap to reset focused slice) */}
       {activeKey !== null && onClearActive ? (
@@ -374,6 +440,11 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     position: "relative",
     flexShrink: 0,
+  },
+  ringHitLayer: {
+    position: "absolute",
+    top: 0,
+    left: 0,
   },
   ringStage: {
     position: "absolute",

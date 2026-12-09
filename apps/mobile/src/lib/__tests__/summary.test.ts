@@ -10,6 +10,7 @@ vi.mock("react-native", () => ({
 
 import { COLORS, getCurrencySymbol, getTabBarMetrics, pageMaxWidth } from "../../theme";
 import { getCategoryVisual } from "../categories";
+import { findDonutSliceAtAngle } from "../donut";
 import {
   ANDREW_ACCENT,
   ANNIE_ACCENT,
@@ -25,7 +26,10 @@ import {
   formatMonthLabel,
   getAvailableMonths,
   getMemberSummaryColors,
+  getYearMonthKeysDesc,
   matchesBudgetViewScope,
+  pickDefaultMonthForYear,
+  sortCategoriesByOverBudget,
 } from "../summary";
 import { getCurrentMonthKey } from "../id";
 
@@ -615,5 +619,78 @@ describe("summary helpers", () => {
     expect(getTabBarMetrics(0, "android").height).toBeGreaterThanOrEqual(60);
     expect(getCurrencySymbol("AUD", "en-AU")).toBe("$");
     expect(getCurrencySymbol("AUD", "en-AU")).toBe("$");
+  });
+
+  it("scopes Summary month lists strictly to a single calendar year", () => {
+    const history = ["2027-01", "2026-12", "2026-06", "2025-01"];
+    expect(getYearMonthKeysDesc(2027, history, "2027-01")).toEqual(["2027-01"]);
+    const months2026 = getYearMonthKeysDesc(2026, history, "2027-01");
+    expect(months2026).toHaveLength(12);
+    expect(months2026[0]).toBe("2026-12");
+    expect(months2026[11]).toBe("2026-01");
+    expect(getYearMonthKeysDesc(2026, ["2026-03", "2026-01"], "2026-03")).toEqual([
+      "2026-03",
+      "2026-02",
+      "2026-01",
+    ]);
+    expect(pickDefaultMonthForYear(2027, history, "2027-01")).toBe("2027-01");
+    expect(pickDefaultMonthForYear(2026, history, "2027-01")).toBe("2026-12");
+    expect(pickDefaultMonthForYear(2025, history, "2027-01")).toBe("2025-01");
+    expect(pickDefaultMonthForYear(2024, history, "2027-01")).toBe("2024-12");
+  });
+
+  it("sorts category breakdown from most over budget to least, leaving unused rows last", () => {
+    const makeRow = (
+      category: string,
+      totalCents: number,
+      budgetCents: number,
+      count = totalCents === 0 ? 0 : 1,
+    ) => ({
+      category,
+      totalCents,
+      budgetCents,
+      leftToSpendCents: budgetCents - totalCents,
+      count,
+      percent: 0,
+      budgetPercent:
+        budgetCents > 0 ? Math.max(0, Math.round((totalCents / budgetCents) * 100)) : null,
+      isOverBudget: totalCents > budgetCents,
+      byMember: [],
+    });
+
+    const sorted = sortCategoriesByOverBudget([
+      makeRow("UNUSED_A", 0, 0, 0),
+      makeRow("UNDER_PLENTY", 5_000, 50_000),
+      makeRow("OVER_ZERO_CAP", 12_000, 0),
+      makeRow("UNDER_TIGHT", 28_000, 30_000),
+      makeRow("OVER_BIG", 45_000, 30_000),
+      makeRow("EXACT_CAP", 10_000, 10_000),
+      makeRow("REFUND", -3_000, 0),
+      makeRow("UNUSED_B", 0, 0, 0),
+    ]);
+
+    expect(sorted.map((r) => r.category)).toEqual([
+      "OVER_BIG",
+      "OVER_ZERO_CAP",
+      "EXACT_CAP",
+      "UNDER_TIGHT",
+      "UNDER_PLENTY",
+      "REFUND",
+      "UNUSED_A",
+      "UNUSED_B",
+    ]);
+  });
+
+  it("resolves polar tap angles on DonutChart clockwise from 12 o'clock", () => {
+    const slices = [
+      { key: "A", label: "A", valueCents: 2500, color: "#C81E1E" },
+      { key: "B", label: "B", valueCents: 5000, color: "#0066D6" },
+      { key: "C", label: "C", valueCents: 2500, color: "#157A36" },
+    ];
+    expect(findDonutSliceAtAngle(slices, 10)?.key).toBe("A");
+    expect(findDonutSliceAtAngle(slices, 180)?.key).toBe("B");
+    expect(findDonutSliceAtAngle(slices, 300)?.key).toBe("C");
+    expect(findDonutSliceAtAngle(slices, -30)?.key).toBe("C");
+    expect(findDonutSliceAtAngle([], 45)).toBeNull();
   });
 });

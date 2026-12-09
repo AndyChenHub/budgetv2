@@ -1,3 +1,4 @@
+import { formatCents } from "@budget-app/shared";
 import * as Haptics from "expo-haptics";
 import {
   Fragment,
@@ -48,6 +49,10 @@ interface MonthlyTrendChartProps {
   legendMembers?: ReadonlyArray<TrendLegendMember>;
   /** Household display currency prefix (defaults to `"$"`). */
   currencySymbol?: string;
+  /** ISO currency code used for exact quick-info amounts (defaults to `"AUD"`). */
+  currencyCode?: string;
+  /** Optional 4-digit calendar year label displayed in the header (e.g. `"2026"`). */
+  yearLabel?: string;
 }
 
 const CHART_HEIGHT = 148;
@@ -80,10 +85,11 @@ interface AnimatedTrendColumnProps {
   fillColor: string;
   stackedByMember: boolean;
   selected: boolean;
+  focusedMemberId: string | null;
   scrollable: boolean;
   reducedMotion: boolean;
   currencySymbol: string;
-  onSelect: (monthKey: string) => void;
+  onSelect: (monthKey: string, memberId?: string | null) => void;
   onMeasure?: (monthKey: string, x: number, width: number) => void;
 }
 
@@ -94,6 +100,7 @@ const AnimatedTrendColumn = memo(function AnimatedTrendColumn({
   fillColor,
   stackedByMember,
   selected,
+  focusedMemberId,
   scrollable,
   reducedMotion,
   currencySymbol,
@@ -179,7 +186,7 @@ const AnimatedTrendColumn = memo(function AnimatedTrendColumn({
     [stackedByMember, point.totalCents, point.byMember],
   );
   const renderStacked = point.totalCents > 0 && barH > 6 && positiveSlices.length > 0;
-  const showStackedOverRule = renderStacked && !selected && point.isOverBudget;
+  const showOverRule = point.totalCents > 0 && barH > 6 && point.isOverBudget;
 
   const accessibilityLabel = useMemo(() => {
     const amountDesc =
@@ -217,7 +224,7 @@ const AnimatedTrendColumn = memo(function AnimatedTrendColumn({
         if (!selected) {
           void Haptics.selectionAsync().catch(() => undefined);
         }
-        onSelect(point.monthKey);
+        onSelect(point.monthKey, null);
       }}
       onPressIn={() => setPressed(true)}
       onPressOut={() => setPressed(false)}
@@ -267,6 +274,7 @@ const AnimatedTrendColumn = memo(function AnimatedTrendColumn({
             styles.bar,
             point.totalCents === 0 && styles.barStub,
             isNetCredit && styles.barCreditStub,
+            styles.barClipped,
             renderStacked && styles.barStacked,
             {
               height: barH,
@@ -279,15 +287,25 @@ const AnimatedTrendColumn = memo(function AnimatedTrendColumn({
           {renderStacked
             ? positiveSlices.map((slice, sIdx) => {
                 const pal = getMemberSummaryColors(slice);
-                const segColor = selected ? pal.color : pal.muted;
+                const isMemberDimmed =
+                  selected &&
+                  focusedMemberId !== null &&
+                  focusedMemberId !== slice.memberId;
                 return (
-                  <View
+                  <Pressable
                     key={slice.memberId}
+                    onPress={(e) => {
+                      e.stopPropagation();
+                      void Haptics.selectionAsync().catch(() => undefined);
+                      onSelect(point.monthKey, slice.memberId);
+                    }}
+                    accessible={false}
                     style={[
                       styles.stackSeg,
                       {
                         flexGrow: Math.max(slice.totalCents, 1),
-                        backgroundColor: segColor,
+                        backgroundColor: pal.color,
+                        opacity: isMemberDimmed ? 0.34 : 1,
                       },
                       sIdx > 0 && styles.stackSegGap,
                     ]}
@@ -295,7 +313,7 @@ const AnimatedTrendColumn = memo(function AnimatedTrendColumn({
                 );
               })
             : null}
-          {showStackedOverRule ? (
+          {showOverRule ? (
             <View style={styles.stackOverRule} pointerEvents="none" />
           ) : null}
         </Animated.View>
@@ -316,9 +334,10 @@ export const MonthlyTrendChart = memo(function MonthlyTrendChart({
   onSelectMonth,
   stackedByMember = false,
   accentColor,
-  mutedAccentColor,
   legendMembers,
   currencySymbol = "$",
+  currencyCode = "AUD",
+  yearLabel,
 }: MonthlyTrendChartProps) {
   const reducedMotion = useReducedMotion();
   const scrollRef = useRef<ComponentRef<typeof ScrollView> | null>(null);
@@ -330,6 +349,26 @@ export const MonthlyTrendChart = memo(function MonthlyTrendChart({
   const [containerWidth, setContainerWidth] = useState(0);
   const [contentWidth, setContentWidth] = useState(0);
   const [scrollOffset, setScrollOffset] = useState(0);
+  const [focusedMemberId, setFocusedMemberId] = useState<string | null>(null);
+
+  useEffect(() => {
+    didInitialScrollRef.current = false;
+    colLayoutsRef.current = {};
+  }, [yearLabel]);
+
+  const handleSelectColumn = useCallback(
+    (monthKey: string, memberId?: string | null) => {
+      if (memberId) {
+        setFocusedMemberId((prev) =>
+          monthKey === selectedMonth && prev === memberId ? null : memberId,
+        );
+      } else {
+        setFocusedMemberId(null);
+      }
+      onSelectMonth(monthKey);
+    },
+    [onSelectMonth, selectedMonth],
+  );
 
   const skippedByIndex = useMemo(
     () =>
@@ -480,7 +519,34 @@ export const MonthlyTrendChart = memo(function MonthlyTrendChart({
     ? Math.round((budgetCents / maxSpend) * CHART_HEIGHT)
     : null;
   const activeFill = accentColor ?? COLORS.primary;
-  const inactiveFill = mutedAccentColor ?? COLORS.chartBarMuted;
+  const yearPositiveSum = points.reduce(
+    (sum, p) => (p.totalCents > 0 ? sum + p.totalCents : sum),
+    0,
+  );
+  const selectedIsNetCredit = (selectedPoint?.totalCents ?? 0) < 0;
+  const selectedYearSharePct =
+    selectedPoint && selectedPoint.totalCents > 0 && yearPositiveSum > 0
+      ? Math.round((selectedPoint.totalCents / yearPositiveSum) * 100)
+      : 0;
+  const selectedBudgetPct =
+    selectedPoint && selectedPoint.budgetCents > 0 && selectedPoint.totalCents > 0
+      ? Math.round((selectedPoint.totalCents / selectedPoint.budgetCents) * 100)
+      : selectedPoint && selectedPoint.budgetCents > 0
+        ? 0
+        : null;
+  const selectedPositiveMembers =
+    stackedByMember && selectedPoint && selectedPoint.totalCents > 0
+      ? selectedPoint.byMember.filter((s) => s.totalCents > 0)
+      : [];
+  const selectedMemberPositiveSum = selectedPositiveMembers.reduce(
+    (sum, s) => sum + s.totalCents,
+    0,
+  );
+  const effectiveFocusedMemberId =
+    focusedMemberId &&
+    selectedPositiveMembers.some((s) => s.memberId === focusedMemberId)
+      ? focusedMemberId
+      : null;
 
   const canScrollLeft = scrollable && scrollOffset > SCROLL_EDGE_EPSILON;
   const canScrollRight =
@@ -509,15 +575,12 @@ export const MonthlyTrendChart = memo(function MonthlyTrendChart({
             : posCents === 0
               ? 4
               : Math.max(14, Math.round((posCents / maxSpend) * CHART_HEIGHT));
-          const fillColor = isNetCredit
-            ? COLORS.successMark
-            : pt.isOverBudget
-              ? selected
-                ? COLORS.dangerMark
-                : COLORS.chartBarOverMuted
-              : selected
-                ? activeFill
-                : inactiveFill;
+          const fillColor =
+            posCents === 0 && !isNetCredit
+              ? COLORS.border
+              : isNetCredit
+                ? COLORS.successMark
+                : activeFill;
 
           return (
             <Fragment key={pt.monthKey}>
@@ -537,10 +600,11 @@ export const MonthlyTrendChart = memo(function MonthlyTrendChart({
                 fillColor={fillColor}
                 stackedByMember={stackedByMember}
                 selected={selected}
+                focusedMemberId={effectiveFocusedMemberId}
                 scrollable={scrollable}
                 reducedMotion={reducedMotion}
                 currencySymbol={currencySymbol}
-                onSelect={onSelectMonth}
+                onSelect={handleSelectColumn}
                 onMeasure={handleColumnMeasure}
               />
             </Fragment>
@@ -578,6 +642,7 @@ export const MonthlyTrendChart = memo(function MonthlyTrendChart({
                 >
                   {pt.shortLabel}
                 </Text>
+                {selected ? <View style={styles.monthLabelDot} /> : null}
               </Pressable>
             </Fragment>
           );
@@ -591,11 +656,10 @@ export const MonthlyTrendChart = memo(function MonthlyTrendChart({
       <View style={styles.header}>
         <View style={styles.headerLeft}>
           <Text style={styles.title} accessibilityRole="header">
-            Monthly Trend
+            {yearLabel ? `Monthly Trend · ${yearLabel}` : "Monthly Trend"}
           </Text>
           <Text style={styles.sub}>
-            Tap any month to inspect · {points.length} month
-            {points.length === 1 ? "" : "s"}
+            Tap any bar to see exact total &amp; %
           </Text>
         </View>
         {budgetCents > 0 ? (
@@ -674,6 +738,115 @@ export const MonthlyTrendChart = memo(function MonthlyTrendChart({
           </View>
         ) : null}
       </View>
+
+      {selectedPoint ? (
+        <View style={styles.readoutCard} accessibilityLiveRegion="polite">
+          <View style={styles.readoutTop}>
+            <View style={styles.readoutTitleRow}>
+              {!stackedByMember && selectedPoint.totalCents !== 0 ? (
+                <View
+                  style={[
+                    styles.memberLegendDot,
+                    {
+                      backgroundColor: selectedIsNetCredit
+                        ? COLORS.successMark
+                        : activeFill,
+                    },
+                  ]}
+                />
+              ) : null}
+              <Text style={styles.readoutMonth} numberOfLines={1}>
+                {formatMonthLabel(selectedPoint.monthKey)}
+              </Text>
+            </View>
+            <Text
+              style={[
+                styles.readoutAmount,
+                selectedPoint.isOverBudget && styles.readoutAmountOver,
+                selectedIsNetCredit && styles.readoutAmountCredit,
+              ]}
+              numberOfLines={1}
+            >
+              {selectedIsNetCredit
+                ? `+${formatCents(Math.abs(selectedPoint.totalCents), currencyCode)}`
+                : formatCents(selectedPoint.totalCents, currencyCode)}
+            </Text>
+          </View>
+          <View style={styles.readoutMetaRow}>
+            <Text style={styles.readoutMeta} numberOfLines={1}>
+              {selectedPoint.count === 0
+                ? "No logged spend"
+                : selectedIsNetCredit
+                  ? `Net credit · ${selectedPoint.count} entr${selectedPoint.count === 1 ? "y" : "ies"}`
+                  : `${selectedYearSharePct}% of ${yearLabel ?? "shown"} spend · ${selectedPoint.count} entr${selectedPoint.count === 1 ? "y" : "ies"}`}
+            </Text>
+            {selectedBudgetPct !== null ? (
+              <Text
+                style={[
+                  styles.readoutBadge,
+                  selectedPoint.isOverBudget && styles.readoutBadgeOver,
+                ]}
+                numberOfLines={1}
+              >
+                {selectedPoint.isOverBudget
+                  ? `${selectedBudgetPct}% · Over ${formatCents(selectedPoint.totalCents - selectedPoint.budgetCents, currencyCode)}`
+                  : `${selectedBudgetPct}% of cap`}
+              </Text>
+            ) : null}
+          </View>
+          {selectedPositiveMembers.length > 0 ? (
+            <View style={styles.readoutMembersRow}>
+              {selectedPositiveMembers.map((slice) => {
+                const pal = getMemberSummaryColors(slice);
+                const sharePct =
+                  selectedMemberPositiveSum > 0
+                    ? Math.round(
+                        (slice.totalCents / selectedMemberPositiveSum) * 100,
+                      )
+                    : 0;
+                const isFocused = effectiveFocusedMemberId === slice.memberId;
+                return (
+                  <Pressable
+                    key={slice.memberId}
+                    onPress={() => {
+                      void Haptics.selectionAsync().catch(() => undefined);
+                      setFocusedMemberId((prev) =>
+                        prev === slice.memberId ? null : slice.memberId,
+                      );
+                    }}
+                    style={[
+                      styles.readoutMemberChip,
+                      isFocused && {
+                        borderColor: pal.color,
+                        backgroundColor: pal.softBg,
+                      },
+                    ]}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: isFocused }}
+                    accessibilityLabel={`${slice.displayName}: ${formatCents(slice.totalCents, currencyCode)}, ${sharePct}% of month spend`}
+                  >
+                    <View
+                      style={[
+                        styles.memberLegendDot,
+                        { backgroundColor: pal.color },
+                      ]}
+                    />
+                    <Text style={styles.readoutMemberName} numberOfLines={1}>
+                      {slice.displayName}
+                    </Text>
+                    <Text
+                      style={[styles.readoutMemberVal, { color: pal.color }]}
+                      numberOfLines={1}
+                    >
+                      {formatCents(slice.totalCents, currencyCode)} · {sharePct}%
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          ) : null}
+        </View>
+      ) : null}
     </View>
   );
 });
@@ -883,10 +1056,12 @@ const styles = StyleSheet.create({
     borderBottomLeftRadius: 4,
     borderBottomRightRadius: 4,
   },
-  barStacked: {
-    flexDirection: "column-reverse",
+  barClipped: {
     overflow: "hidden",
     position: "relative",
+  },
+  barStacked: {
+    flexDirection: "column-reverse",
   },
   stackSeg: {
     width: "100%",
@@ -924,6 +1099,100 @@ const styles = StyleSheet.create({
   monthLabelActive: {
     color: COLORS.ink,
     fontWeight: "700",
+  },
+  monthLabelDot: {
+    width: 12,
+    height: 2.5,
+    borderRadius: 1.25,
+    backgroundColor: COLORS.ink,
+    marginTop: 3,
+  },
+  readoutCard: {
+    backgroundColor: COLORS.surfaceMuted,
+    borderRadius: RADIUS.md,
+    paddingHorizontal: SPACING.md,
+    paddingVertical: 10,
+    gap: 5,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: COLORS.border,
+  },
+  readoutTop: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: SPACING.sm,
+  },
+  readoutTitleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    flex: 1,
+    minWidth: 0,
+  },
+  readoutMonth: {
+    fontSize: 13.5,
+    fontWeight: "700",
+    color: COLORS.ink,
+  },
+  readoutAmount: {
+    fontSize: 14.5,
+    fontWeight: "700",
+    color: COLORS.ink,
+    fontVariant: ["tabular-nums"],
+  },
+  readoutAmountOver: {
+    color: COLORS.danger,
+  },
+  readoutAmountCredit: {
+    color: COLORS.success,
+  },
+  readoutMetaRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    flexWrap: "wrap",
+    gap: 6,
+  },
+  readoutMeta: {
+    fontSize: 12,
+    color: COLORS.inkMuted,
+    fontVariant: ["tabular-nums"],
+  },
+  readoutBadge: {
+    fontSize: 11.5,
+    fontWeight: "600",
+    color: COLORS.inkSecondary,
+    fontVariant: ["tabular-nums"],
+  },
+  readoutBadgeOver: {
+    color: COLORS.danger,
+  },
+  readoutMembersRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 6,
+    marginTop: 2,
+  },
+  readoutMemberChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    backgroundColor: COLORS.surface,
+    borderRadius: RADIUS.pill,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+  },
+  readoutMemberName: {
+    fontSize: 11.5,
+    fontWeight: "600",
+    color: COLORS.inkPrimary,
+  },
+  readoutMemberVal: {
+    fontSize: 11.5,
+    fontWeight: "700",
+    fontVariant: ["tabular-nums"],
   },
   edgeCue: {
     position: "absolute",

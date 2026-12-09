@@ -50,6 +50,8 @@ interface MonthStripProps {
   dataMonths?: ReadonlyArray<string>;
   /** Optional horizontal padding to align with screen gutters. */
   horizontalPadding?: number;
+  /** Hides the trailing 4-digit year in the pill label when a sibling year stepper is shown. */
+  hideYearInLabel?: boolean;
 }
 
 /**
@@ -64,6 +66,7 @@ export const MonthStrip = memo(function MonthStrip({
   currentMonth,
   dataMonths,
   horizontalPadding = SPACING.lg,
+  hideYearInLabel = false,
 }: MonthStripProps) {
   const anchorMonth = currentMonth ?? months[0] ?? selectedMonth;
   const range = useMemo(
@@ -165,7 +168,9 @@ export const MonthStrip = memo(function MonthStrip({
               importantForAccessibility="no"
             />
             <Text style={styles.selectorText} numberOfLines={1}>
-              {formatMonthLabel(selectedMonth)}
+              {hideYearInLabel
+                ? formatMonthLabel(selectedMonth).replace(/\s+\d{4}$/, "")
+                : formatMonthLabel(selectedMonth)}
             </Text>
             <Ionicons
               name="chevron-down"
