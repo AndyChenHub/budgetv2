@@ -129,7 +129,7 @@ export const RecentTransactionsCard = memo(function RecentTransactionsCard({
             const payerColor = payer ? getMemberSummaryColors(payer).color : null;
             const isIncome = isIncomeTransaction(tx);
             const subtitle = [
-              isIncome ? "Income" : vis.shortLabel,
+              isIncome ? "Income" : vis.label,
               payerLabel,
               showScopeBadge && tx.budgetScope === "together" ? "Together" : null,
               isRefund && !isIncome ? "Refund" : null,

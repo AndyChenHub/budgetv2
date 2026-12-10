@@ -1572,9 +1572,11 @@ export function TriageDeckScreen({
                         styles.chipLabel,
                         isSuggested && styles.chipLabelActive,
                       ]}
-                      numberOfLines={1}
+                      numberOfLines={vis.label.includes(" ") ? 2 : 1}
+                      adjustsFontSizeToFit
+                      minimumFontScale={0.72}
                     >
-                      {vis.shortLabel}
+                      {vis.label}
                     </Text>
                   </Pressable>
                 );
@@ -2090,7 +2092,8 @@ const styles = StyleSheet.create({
     opacity: 0.88,
   },
   chipLabel: {
-    fontSize: 11.5,
+    fontSize: 10.5,
+    lineHeight: 12.5,
     fontWeight: "600",
     color: COLORS.inkPrimary,
     textAlign: "center",

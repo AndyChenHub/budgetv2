@@ -390,15 +390,15 @@ function makeVisual(
  */
 const CATEGORY_VISUALS: Record<string, CategoryVisual> = {
   GROCERIES: makeVisual("Groceries", "Groceries", "basket-outline", "green"),
-  "DINING OUT": makeVisual("Dining Out", "Dining", "restaurant-outline", "orange"),
+  "DINING OUT": makeVisual("Dining Out", "Dining Out", "restaurant-outline", "orange"),
   SHOPPING: makeVisual("Shopping", "Shopping", "bag-handle-outline", "pink"),
   TRAVEL: makeVisual("Travel", "Travel", "airplane-outline", "sky"),
   AUTO: makeVisual("Auto", "Auto", "car-outline", "indigo"),
-  ENTERTAINMENT: makeVisual("Entertainment", "Fun", "film-outline", "purple"),
-  "PERSONAL CARE": makeVisual("Personal Care", "Care", "sparkles-outline", "teal"),
+  ENTERTAINMENT: makeVisual("Entertainment", "Entertainment", "film-outline", "purple"),
+  "PERSONAL CARE": makeVisual("Personal Care", "Personal Care", "sparkles-outline", "teal"),
   UNCATEGORISED: makeVisual(
     "Uncategorised",
-    "Other",
+    "Uncategorised",
     "ellipsis-horizontal-circle-outline",
     "slate",
   ),
@@ -546,7 +546,7 @@ export function getDefaultCategoryVisual(
   const swatch = pickCustomPalette(upper);
   return {
     label: titled,
-    shortLabel: titled.length > 10 ? `${titled.slice(0, 9)}…` : titled,
+    shortLabel: titled,
     icon: "pricetag-outline",
     color: swatch.color,
     darkColor: swatch.darkColor,

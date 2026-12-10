@@ -220,6 +220,8 @@ export const DonutChart = memo(function DonutChart({
           <Text
             style={[styles.centerLabel, accentColor && styles.centerLabelActive]}
             numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.72}
           >
             {centerLabel}
           </Text>

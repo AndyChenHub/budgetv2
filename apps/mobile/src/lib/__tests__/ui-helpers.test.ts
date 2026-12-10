@@ -99,6 +99,7 @@ describe("UI & analytics helpers", () => {
     expect(getCategoryVisual("AUTO").icon).toBe("car-outline");
     const customVis = getCategoryVisual("PET SUPPLIES");
     expect(customVis.label).toBe("Pet Supplies");
+    expect(customVis.shortLabel).toBe("Pet Supplies");
     expect(customVis.icon).toBe("pricetag-outline");
     expect(customVis.darkColor).toMatch(/^#[0-9A-F]{6}$/);
     expect(getCategoryVisual("PET SUPPLIES")).toEqual(customVis);
@@ -113,6 +114,14 @@ describe("UI & analytics helpers", () => {
       "PERSONAL CARE",
       "UNCATEGORISED",
     ];
+    for (const key of [...canonical, "INCOME"]) {
+      const vis = getCategoryVisual(key);
+      expect(vis.shortLabel).toBe(vis.label);
+    }
+    expect(getCategoryVisual("ENTERTAINMENT").shortLabel).toBe("Entertainment");
+    expect(getCategoryVisual("DINING OUT").shortLabel).toBe("Dining Out");
+    expect(getCategoryVisual("PERSONAL CARE").shortLabel).toBe("Personal Care");
+    expect(getCategoryVisual("UNCATEGORISED").shortLabel).toBe("Uncategorised");
     const darkHexes = canonical.map((key) => getCategoryVisual(key).darkColor);
     for (const hex of darkHexes) {
       expect(hex).toMatch(/^#[0-9A-F]{6}$/);
