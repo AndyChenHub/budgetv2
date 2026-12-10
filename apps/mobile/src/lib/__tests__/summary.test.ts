@@ -29,7 +29,7 @@ import {
   getYearMonthKeysDesc,
   matchesBudgetViewScope,
   pickDefaultMonthForYear,
-  sortCategoriesByOverBudget,
+  sortCategoriesBySpendDesc,
 } from "../summary";
 import { getCurrentMonthKey } from "../id";
 
@@ -639,7 +639,7 @@ describe("summary helpers", () => {
     expect(pickDefaultMonthForYear(2024, history, "2027-01")).toBe("2024-12");
   });
 
-  it("sorts category breakdown from most over budget to least, leaving unused rows last", () => {
+  it("sorts category breakdown from biggest spend to smallest, leaving unused rows last", () => {
     const makeRow = (
       category: string,
       totalCents: number,
@@ -658,24 +658,26 @@ describe("summary helpers", () => {
       byMember: [],
     });
 
-    const sorted = sortCategoriesByOverBudget([
+    const sorted = sortCategoriesBySpendDesc([
       makeRow("UNUSED_A", 0, 0, 0),
-      makeRow("UNDER_PLENTY", 5_000, 50_000),
-      makeRow("OVER_ZERO_CAP", 12_000, 0),
-      makeRow("UNDER_TIGHT", 28_000, 30_000),
-      makeRow("OVER_BIG", 45_000, 30_000),
-      makeRow("EXACT_CAP", 10_000, 10_000),
-      makeRow("REFUND", -3_000, 0),
+      makeRow("SMALL_SPEND", 5_000, 50_000),
+      makeRow("MID_ZERO_CAP", 12_000, 0),
+      makeRow("ZERO_WITH_CAP", 0, 20_000, 0),
+      makeRow("BIG_UNDER_CAP", 28_000, 30_000),
+      makeRow("BIGGEST_SPEND", 45_000, 30_000),
+      makeRow("REFUND_SMALL", -3_000, 0),
+      makeRow("REFUND_BIG", -8_000, 0),
       makeRow("UNUSED_B", 0, 0, 0),
     ]);
 
     expect(sorted.map((r) => r.category)).toEqual([
-      "OVER_BIG",
-      "OVER_ZERO_CAP",
-      "EXACT_CAP",
-      "UNDER_TIGHT",
-      "UNDER_PLENTY",
-      "REFUND",
+      "BIGGEST_SPEND",
+      "BIG_UNDER_CAP",
+      "MID_ZERO_CAP",
+      "SMALL_SPEND",
+      "ZERO_WITH_CAP",
+      "REFUND_SMALL",
+      "REFUND_BIG",
       "UNUSED_A",
       "UNUSED_B",
     ]);

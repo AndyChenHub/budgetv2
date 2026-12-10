@@ -622,22 +622,23 @@ export function pickDefaultMonthForYear(
 }
 
 /**
- * Sorts category breakdown rows from most over budget to least over budget:
- * 1. Over-budget rows (`totalCents > budgetCents`) by largest dollar overrun first
- *    (ties broken by highest `%` of cap, highest spend, then name).
- * 2. On/under-budget rows with non-negative net spend and a cap or activity, by
- *    smallest remaining headroom first (`leftToSpendCents` ascending).
- * 3. Net-credit (refund) rows (`totalCents < 0`) by smallest net credit first.
+ * Sorts category breakdown rows from highest spend to lowest spend so the
+ * stacked mix bar reads widest-to-narrowest (left to right) and the rows below
+ * mirror the exact same sequence:
+ * 1. Active positive-spend rows (`totalCents > 0`) by `totalCents` descending.
+ * 2. Active/capped zero-spend rows (`totalCents === 0 && (budgetCents > 0 || count > 0)`)
+ *    by `budgetCents` descending.
+ * 3. Net-credit (refund) rows (`totalCents < 0`) by `totalCents` descending.
  * 4. Completely unused rows (`totalCents === 0 && budgetCents === 0 && count === 0`)
  *    at the bottom, preserving their incoming relative order.
  */
-export function sortCategoriesByOverBudget(
+export function sortCategoriesBySpendDesc(
   rows: ReadonlyArray<CategoryBreakdown>,
 ): CategoryBreakdown[] {
   const tierOf = (r: CategoryBreakdown): number => {
-    if (r.isOverBudget) return 0;
+    if (r.totalCents > 0) return 0;
+    if (r.totalCents === 0 && (r.budgetCents > 0 || r.count > 0)) return 1;
     if (r.totalCents < 0) return 2;
-    if (r.budgetCents > 0 || r.totalCents > 0 || r.count > 0) return 1;
     return 3;
   };
   return rows
@@ -646,18 +647,11 @@ export function sortCategoriesByOverBudget(
       const tierDiff = tierOf(a.row) - tierOf(b.row);
       if (tierDiff !== 0) return tierDiff;
       if (tierOf(a.row) === 3) return a.index - b.index;
-      const overA = a.row.totalCents - a.row.budgetCents;
-      const overB = b.row.totalCents - b.row.budgetCents;
-      if (overB !== overA) return overB - overA;
-      const pctA =
-        a.row.budgetPercent ??
-        (a.row.isOverBudget ? Number.POSITIVE_INFINITY : -1);
-      const pctB =
-        b.row.budgetPercent ??
-        (b.row.isOverBudget ? Number.POSITIVE_INFINITY : -1);
-      if (pctB !== pctA) return pctB - pctA;
       if (b.row.totalCents !== a.row.totalCents) {
         return b.row.totalCents - a.row.totalCents;
+      }
+      if (b.row.budgetCents !== a.row.budgetCents) {
+        return b.row.budgetCents - a.row.budgetCents;
       }
       return a.row.category.localeCompare(b.row.category);
     })

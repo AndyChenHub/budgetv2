@@ -62,7 +62,7 @@ import {
   getYearMonthKeysDesc,
   matchesBudgetViewScope,
   pickDefaultMonthForYear,
-  sortCategoriesByOverBudget,
+  sortCategoriesBySpendDesc,
 } from "../../lib/summary";
 import {
   canChangeBudgetScope,
@@ -416,7 +416,7 @@ export default function SummaryScreen() {
       : 0;
 
   const sortedCategories = useMemo(
-    () => sortCategoriesByOverBudget(summary.byCategory),
+    () => sortCategoriesBySpendDesc(summary.byCategory),
     [summary.byCategory],
   );
 
@@ -1748,7 +1748,7 @@ export default function SummaryScreen() {
                 Category Breakdown
               </Text>
               <Text style={styles.sectionSubHint}>
-                Most over budget first · Tap bar or row
+                Highest spend first · Tap bar or row
               </Text>
             </View>
             <Pressable
@@ -3603,6 +3603,7 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   mixSeg: {
+    flexBasis: 0,
     height: 12,
     minWidth: 6,
   },
