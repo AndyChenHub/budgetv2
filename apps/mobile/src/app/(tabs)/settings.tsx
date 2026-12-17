@@ -912,8 +912,8 @@ export default function SettingsScreen() {
     const noun = count === 1 ? "change" : "changes";
     const message =
       count > 0
-        ? `You have ${count} unsynced ${noun}. ${count === 1 ? "It stays" : "They stay"} saved on this phone and will sync next time you sign in.`
-        : "You'll need to sign back in to view and sync your household budget.";
+        ? `You have ${count} unsynced ${noun}. ${count === 1 ? "It stays" : "They stay"} saved on this phone and will sync next time you sign in. Your Apple Pay Shortcut will also keep logging new taps while you're signed out.`
+        : "You'll need to sign back in to view and sort your household budget. Your Apple Pay Shortcut will keep logging new taps to your private To Sort inbox in the background.";
     const confirmed = await confirmAction({
       title: "Sign out?",
       message,

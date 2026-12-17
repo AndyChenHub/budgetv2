@@ -322,4 +322,59 @@ describe("ingest-apple-pay Edge Function handler", () => {
     const body = (await res.json()) as { transaction: { amount_cents: number } };
     expect(body.transaction.amount_cents).toBe(50);
   });
+
+  it("preserves original local tap date and deduplicates delayed offline WAL replays by client_event_id", async () => {
+    const activeHash = await sha256Hex(validToken);
+    const fake = makeFakeRepo([
+      {
+        id: "00000000-0000-4000-8000-000000000010",
+        householdId: "00000000-0000-4000-8000-000000000001",
+        isActive: true,
+        ingestTokenHash: activeHash,
+      },
+    ]);
+    // Flush happens 2 days after the offline tap occurred.
+    const handler = createIngestHandler({
+      repo: fake.repo,
+      now: () => new Date("2026-12-17T10:00:00+11:00"),
+    });
+
+    const makeReplay = () =>
+      new Request("https://example.supabase.co/functions/v1/ingest-apple-pay", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Ingest-Token": validToken,
+        },
+        body: JSON.stringify({
+          merchant: "Woolworths Basement",
+          amount: "$42.10",
+          occurred_at: "2026-12-15T23:45:00+11:00",
+          timezone: "Australia/Sydney",
+          client_event_id: "tap-550e8400-e29b-41d4-a716-446655440000",
+        }),
+      });
+
+    const first = await handler(makeReplay());
+    expect(first.status).toBe(201);
+    const body1 = (await first.json()) as {
+      deduplicated: boolean;
+      transaction: { id: string; tx_date: string; status: string; amount_cents: number };
+    };
+    expect(body1.deduplicated).toBe(false);
+    expect(body1.transaction.status).toBe("inbox");
+    expect(body1.transaction.tx_date).toBe("2026-12-15");
+    expect(body1.transaction.amount_cents).toBe(4210);
+
+    // Concurrent retry with the same client_event_id deduplicates cleanly.
+    const second = await handler(makeReplay());
+    expect(second.status).toBe(200);
+    const body2 = (await second.json()) as {
+      deduplicated: boolean;
+      transaction: { id: string };
+    };
+    expect(body2.deduplicated).toBe(true);
+    expect(body2.transaction.id).toBe(body1.transaction.id);
+    expect(fake.getRowCount()).toBe(1);
+  });
 });

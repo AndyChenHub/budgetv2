@@ -12,7 +12,7 @@ Repeat these steps once on **each household member's iPhone** (about 2 minutes p
 
 ## Easiest Setup — Built-In `Log Apple Pay Tap` Action (`v1.5.0+`, ~20 seconds)
 
-Starting in **`v1.5.0`**, Budget App exposes a native iOS `AppIntent` (**`Log Apple Pay Tap`**) backed by your iPhone's **Keychain** (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`, cleared automatically on Sign Out). **No URL, no token, no headers, and no JSON** needed inside Shortcuts:
+Starting in **`v1.5.0`**, Budget App exposes a native iOS `AppIntent` (**`Log Apple Pay Tap`**) backed by your iPhone's **Keychain** (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`) and a local Write-Ahead Log (`pending-taps.json`). Your private key stays unchanged in Keychain (and on the server) even if you sign out of the app so taps keep logging to your private `To Sort` inbox until you sign back in to categorise them. If your iPhone is offline or has poor reception when you pay, taps are queued locally on-device with a deterministic `client_event_id` and sync automatically on your next tap or whenever Budget App opens (even before signing in). Keychain credentials are only cleared if a different household member signs in on the same iPhone (after flushing your queued taps first) or if you tap **Remove key from this iPhone** under Troubleshooting. **No URL, no token, no headers, and no JSON** needed inside Shortcuts:
 
 1. In Budget App, open **Settings → Apple Wallet & Shortcuts → Connect Apple Wallet** and tap **Generate Personal Token** (automatically saved into your iPhone Keychain).
 2. Open Apple **Shortcuts → Automation → `+` → Transaction** (or **Wallet**), pick your cards, choose **Run Immediately**, tap **Next**, then **New Blank Automation**.

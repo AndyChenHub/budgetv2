@@ -124,6 +124,9 @@ function RootNavigator() {
     openWalletConnectModal,
     closeWalletConnectModal,
     rotateMyIngestToken,
+    saveWalletKeyToKeychain,
+    clearWalletKeyFromKeychain,
+    walletKeychainRevision,
     sendWalletTestTap,
     simulateApplePayTap,
   } = useBudget();
@@ -405,8 +408,11 @@ function RootNavigator() {
         memberName={activeMember?.displayName ?? "your account"}
         webhookUrl={ingestWebhookUrl}
         connection={walletConnection}
+        keychainRevision={walletKeychainRevision}
         onClose={closeWalletConnectModal}
         onRotateToken={rotateMyIngestToken}
+        onSaveKeyToKeychain={saveWalletKeyToKeychain}
+        onClearKeyFromKeychain={clearWalletKeyFromKeychain}
         onSendTestTap={sendWalletTestTap}
         onRefreshTransactions={refresh}
         onOpenSortingDeck={() => {

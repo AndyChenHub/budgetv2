@@ -34,7 +34,13 @@ import { setActiveCategoryStyles } from "../lib/categories";
 import { generateUuid } from "../lib/id";
 import {
   clearWalletShortcutCredentials,
+  flushPendingWalletTaps,
+  reconcileWalletShortcutOwner,
+  recordWalletShortcutOwnerIfMissing,
+  removeWalletShortcutOwnerUid,
   saveWalletShortcutCredentials,
+  writeWalletShortcutOwnerUid,
+  type WalletShortcutNativeStatus,
 } from "../lib/walletShortcutNative";
 import {
   MAX_TRANSIENT_QUEUE_ATTEMPTS,
@@ -219,6 +225,12 @@ interface BudgetContextValue {
     rotatedAt: string;
     keychainSaved: boolean;
   }>;
+  /** Saves an existing manual `X-Ingest-Token` to iPhone Keychain and binds ownership to the signed-in account. */
+  saveWalletKeyToKeychain: (token: string) => Promise<WalletShortcutNativeStatus>;
+  /** Explicitly removes the stored `X-Ingest-Token` from iPhone Keychain on this device. */
+  clearWalletKeyFromKeychain: () => Promise<boolean>;
+  /** Increments whenever Keychain credentials are saved or cleared so setup UI stays in sync. */
+  walletKeychainRevision: number;
   sendWalletTestTap: (token?: string) => Promise<
     | { ok: true; deduplicated: boolean; isDemo: boolean }
     | { ok: false; error: string }
@@ -280,6 +292,8 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
   const [authStatus, setAuthStatus] = useState<AuthStatus>(
     isDemo ? "demo" : "loading",
   );
+  const authStatusRef = useRef<AuthStatus>(authStatus);
+  authStatusRef.current = authStatus;
   const [authUser, setAuthUser] = useState<AuthUserInfo | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -310,10 +324,14 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
   );
   const [walletPrefsLoaded, setWalletPrefsLoaded] = useState(false);
   const [walletModalOpen, setWalletModalOpen] = useState(false);
+  const [walletKeychainRevision, setWalletKeychainRevision] = useState(0);
   const [setupWizardOpen, setSetupWizardOpen] = useState(false);
   const fetchSeqRef = useRef(0);
   const sessionEpochRef = useRef(0);
   const walletEpochRef = useRef(0);
+  const walletShortcutEpochRef = useRef(0);
+  const linkedAuthUidRef = useRef<string | null>(null);
+  const switchedFromUidRef = useRef<string | null>(null);
   const prevAuthUidRef = useRef<string | null>(null);
   const lastSessionVerifiedAtRef = useRef<number>(0);
   const drainPromiseRef = useRef<Promise<void> | null>(null);
@@ -406,9 +424,7 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
         const nextEmail = user.email ?? null;
         const previousUid = prevAuthUidRef.current;
         if (previousUid !== user.id) {
-          if (previousUid !== null) {
-            void clearWalletShortcutCredentials().catch(() => undefined);
-          }
+          switchedFromUidRef.current = previousUid;
           prevAuthUidRef.current = user.id;
           resetSessionState(opts);
           setLoading(true);
@@ -424,6 +440,8 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
         );
         setAuthStatus("signed_in");
       } else {
+        walletShortcutEpochRef.current += 1;
+        switchedFromUidRef.current = null;
         prevAuthUidRef.current = null;
         resetSessionState(opts);
         setAuthUser(null);
@@ -881,10 +899,44 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
+  // Flush any offline Apple Pay Shortcut taps queued on this iPhone on launch
+  // and foreground resume — even while signed out — so wallet taps never stay stuck.
+  const drainNativePendingWalletTaps = useCallback(async () => {
+    if (isDemo || Platform.OS !== "ios") return;
+    const res = await flushPendingWalletTaps();
+    if (!mountedRef.current || !res.supported) return;
+    if (res.flushed > 0 || res.dropped > 0) {
+      setWalletKeychainRevision((r) => r + 1);
+    }
+    if (res.flushed > 0 && authStatusRef.current === "signed_in") {
+      if (syncingQueueRef.current) {
+        realtimeDirtyRef.current = true;
+      } else {
+        void fetchLatestTransactions().catch(() => undefined);
+      }
+    }
+  }, [isDemo, fetchLatestTransactions]);
+
+  useEffect(() => {
+    if (isDemo || Platform.OS !== "ios") return;
+    void drainNativePendingWalletTaps();
+    const sub = AppState.addEventListener("change", (nextState) => {
+      if (nextState === "active") {
+        void drainNativePendingWalletTaps();
+      }
+    });
+    return () => {
+      sub.remove();
+    };
+  }, [isDemo, drainNativePendingWalletTaps]);
+
   // Only load data & open Realtime subscription in Demo Mode or after sign-in.
   useEffect(() => {
     if (authStatus !== "demo" && authStatus !== "signed_in") {
       return;
+    }
+    if (authStatus === "signed_in") {
+      void drainNativePendingWalletTaps();
     }
     void loadAll(false).then(() => {
       if (queue && queue.getItems().length > 0) {
@@ -908,11 +960,22 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
         void fetchLatestTransactions().catch(() => undefined);
       }, 300);
     });
+    let lastAppState = AppState.currentState;
     const appStateSub =
       Platform.OS !== "web"
         ? AppState.addEventListener("change", (nextState) => {
-            if (nextState === "active" && queue && queue.getItems().length > 0) {
+            const cameFromBackground = lastAppState === "background";
+            lastAppState = nextState;
+            if (nextState !== "active") return;
+            if (queue && queue.getItems().length > 0) {
               void drainQueueRef.current?.(true);
+            }
+            if (cameFromBackground) {
+              if (syncingQueueRef.current) {
+                realtimeDirtyRef.current = true;
+              } else {
+                void fetchLatestTransactions().catch(() => undefined);
+              }
             }
           })
         : null;
@@ -933,7 +996,15 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
       webWindow?.removeEventListener?.("online", handleOnline);
       unsub();
     };
-  }, [authStatus, authUser?.id, loadAll, repo, queue, fetchLatestTransactions]);
+  }, [
+    authStatus,
+    authUser?.id,
+    loadAll,
+    repo,
+    queue,
+    fetchLatestTransactions,
+    drainNativePendingWalletTaps,
+  ]);
 
   const signInWithPassword = useCallback(
     async (rawEmail: string, password: string) => {
@@ -955,10 +1026,20 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
 
   const signOut = useCallback(async () => {
     if (!supabase) return;
-    // Invalidate any active queue flush before revoking credentials so in-flight
-    // failures stay preserved safely in per-user AsyncStorage.
+    // Invalidate any active queue flush before revoking session credentials so
+    // in-flight failures stay preserved safely in per-user AsyncStorage.
+    // Intentionally preserve iPhone Keychain Apple Pay Shortcut credentials so
+    // background NFC taps keep logging into the member's private To Sort inbox
+    // while signed out; another account signing in later clears them automatically.
     sessionEpochRef.current += 1;
-    await clearWalletShortcutCredentials().catch(() => false);
+    walletShortcutEpochRef.current += 1;
+    const ownerUid = linkedAuthUidRef.current;
+    if (ownerUid) {
+      await recordWalletShortcutOwnerIfMissing({
+        storage: AsyncStorage,
+        authUserId: ownerUid,
+      }).catch(() => false);
+    }
     try {
       const { error: signOutErr } = await supabase.auth.signOut();
       if (signOutErr) {
@@ -1025,6 +1106,55 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
     }
     return { activeMember: null, memberLinkStatus: "unlinked" };
   }, [isDemo, members, demoMemberId, authStatus, loading, authUser?.id]);
+
+  linkedAuthUidRef.current =
+    !isDemo && authStatus === "signed_in" && activeMember && authUser?.id
+      ? authUser.id
+      : null;
+
+  const otherMemberDisplayNames = useMemo(
+    () =>
+      activeMember
+        ? members
+            .filter((m) => m.id !== activeMember.id)
+            .map((m) => m.displayName)
+        : undefined,
+    [members, activeMember],
+  );
+
+  // Keep iPhone Keychain Apple Pay Shortcut credentials unchanged across
+  // sign-out/sign-in for the same account, and flush + clear them automatically
+  // if a different household member signs in on the same device.
+  useEffect(() => {
+    if (isDemo || authStatus !== "signed_in" || !authUser?.id) return;
+    const epoch = ++walletShortcutEpochRef.current;
+    const previousAuthUserId = switchedFromUidRef.current;
+    const isStale = () =>
+      !mountedRef.current || walletShortcutEpochRef.current !== epoch;
+    void reconcileWalletShortcutOwner({
+      storage: AsyncStorage,
+      authUserId: authUser.id,
+      previousAuthUserId,
+      memberDisplayName: activeMember?.displayName ?? null,
+      otherMemberDisplayNames,
+      isStale,
+    }).then((outcome) => {
+      if (isStale()) return;
+      if (outcome !== "clear_failed") {
+        switchedFromUidRef.current = null;
+      }
+      if (outcome === "cleared") {
+        setWalletKeychainRevision((r) => r + 1);
+      }
+    });
+  }, [
+    isDemo,
+    authStatus,
+    authUser?.id,
+    activeMember?.id,
+    activeMember?.displayName,
+    otherMemberDisplayNames,
+  ]);
 
   const createManual = useCallback(
     async (values: SaveValues) => {
@@ -1563,10 +1693,17 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
     if (!activeMember) {
       throw new Error("No active household member linked to this account.");
     }
+    const sessionEpoch = sessionEpochRef.current;
+    const ownerUid = authUser?.id ?? null;
     const { token, tokenHash } = await generateIngestTokenPair();
     const res = await repo.rotateMyIngestToken(tokenHash);
     let keychainSaved = false;
-    if (!isDemo && ingestWebhookUrl.toLowerCase().startsWith("https://")) {
+    if (
+      !isDemo &&
+      sessionEpoch === sessionEpochRef.current &&
+      ingestWebhookUrl.toLowerCase().startsWith("https://")
+    ) {
+      const keychainEpoch = ++walletShortcutEpochRef.current;
       try {
         const status = await saveWalletShortcutCredentials({
           webhookUrl: ingestWebhookUrl,
@@ -1574,6 +1711,17 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
           memberName: activeMember.displayName,
         });
         keychainSaved = status.configured;
+        if (
+          keychainSaved &&
+          ownerUid &&
+          walletShortcutEpochRef.current === keychainEpoch
+        ) {
+          await writeWalletShortcutOwnerUid(AsyncStorage, ownerUid);
+          if (mountedRef.current) {
+            setWalletKeychainRevision((r) => r + 1);
+          }
+          void drainNativePendingWalletTaps();
+        }
       } catch {
         keychainSaved = false;
       }
@@ -1584,7 +1732,65 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
       updatedAt: res.rotatedAt,
     }));
     return { token, rotatedAt: res.rotatedAt, keychainSaved };
-  }, [isDemo, authStatus, activeMember, repo, ingestWebhookUrl, persistWalletPrefs]);
+  }, [
+    isDemo,
+    authStatus,
+    authUser?.id,
+    activeMember,
+    repo,
+    ingestWebhookUrl,
+    persistWalletPrefs,
+    drainNativePendingWalletTaps,
+  ]);
+
+  const saveWalletKeyToKeychain = useCallback(
+    async (token: string): Promise<WalletShortcutNativeStatus> => {
+      if (isDemo || authStatus !== "signed_in" || !authUser?.id || !activeMember) {
+        throw new Error("Sign in to your household account first.");
+      }
+      const keychainEpoch = ++walletShortcutEpochRef.current;
+      const status = await saveWalletShortcutCredentials({
+        webhookUrl: ingestWebhookUrl,
+        token,
+        memberName: activeMember.displayName,
+      });
+      if (
+        status.configured &&
+        walletShortcutEpochRef.current === keychainEpoch
+      ) {
+        await writeWalletShortcutOwnerUid(AsyncStorage, authUser.id);
+        if (mountedRef.current) {
+          setWalletKeychainRevision((r) => r + 1);
+        }
+        void drainNativePendingWalletTaps();
+      }
+      return status;
+    },
+    [
+      isDemo,
+      authStatus,
+      authUser?.id,
+      activeMember,
+      ingestWebhookUrl,
+      drainNativePendingWalletTaps,
+    ],
+  );
+
+  const clearWalletKeyFromKeychain = useCallback(async (): Promise<boolean> => {
+    const keychainEpoch = ++walletShortcutEpochRef.current;
+    // Best-effort deliver any queued offline taps before wiping Keychain so
+    // disconnecting this device never drops an unsynced purchase.
+    await flushPendingWalletTaps().catch(() => undefined);
+    if (walletShortcutEpochRef.current !== keychainEpoch) return false;
+    const cleared = await clearWalletShortcutCredentials();
+    if (cleared && walletShortcutEpochRef.current === keychainEpoch) {
+      await removeWalletShortcutOwnerUid(AsyncStorage);
+      if (mountedRef.current) {
+        setWalletKeychainRevision((r) => r + 1);
+      }
+    }
+    return cleared;
+  }, []);
 
   const simulateApplePayTap = useMemo(() => {
     if (!repo.simulateApplePayTap || !activeMember) return null;
@@ -1729,11 +1935,21 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
   );
 
   const refresh = useCallback(async () => {
+    if (!isDemo && Platform.OS === "ios") {
+      const flushRes = await flushPendingWalletTaps().catch(() => null);
+      if (
+        mountedRef.current &&
+        flushRes?.supported &&
+        (flushRes.flushed > 0 || flushRes.dropped > 0)
+      ) {
+        setWalletKeychainRevision((r) => r + 1);
+      }
+    }
     if (activeMember) {
       await flushOfflineQueue(true);
     }
     await loadAll(true);
-  }, [activeMember, flushOfflineQueue, loadAll]);
+  }, [isDemo, activeMember, flushOfflineQueue, loadAll]);
 
   const triggerFlushOfflineQueue = useCallback(
     () => flushOfflineQueue(true),
@@ -1804,6 +2020,9 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
       openWalletConnectModal,
       closeWalletConnectModal,
       rotateMyIngestToken,
+      saveWalletKeyToKeychain,
+      clearWalletKeyFromKeychain,
+      walletKeychainRevision,
       sendWalletTestTap,
       simulateApplePayTap,
     }),
@@ -1870,6 +2089,9 @@ export function BudgetProvider({ children }: { children: ReactNode }) {
       openWalletConnectModal,
       closeWalletConnectModal,
       rotateMyIngestToken,
+      saveWalletKeyToKeychain,
+      clearWalletKeyFromKeychain,
+      walletKeychainRevision,
       sendWalletTestTap,
       simulateApplePayTap,
     ],

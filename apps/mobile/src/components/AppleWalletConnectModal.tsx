@@ -46,12 +46,15 @@ interface AppleWalletConnectModalProps {
   memberName: string;
   webhookUrl: string;
   connection: WalletConnectionStatus;
+  keychainRevision?: number;
   onClose: (outcome?: "dismissed" | "completed") => Promise<void> | void;
   onRotateToken: () => Promise<{
     token: string;
     rotatedAt: string;
     keychainSaved?: boolean;
   }>;
+  onSaveKeyToKeychain?: (token: string) => Promise<WalletShortcutNativeStatus>;
+  onClearKeyFromKeychain?: () => Promise<boolean>;
   onSendTestTap: (token?: string) => Promise<
     | { ok: true; deduplicated: boolean; isDemo: boolean }
     | { ok: false; error: string }
@@ -83,8 +86,11 @@ export function AppleWalletConnectModal({
   memberName,
   webhookUrl,
   connection,
+  keychainRevision = 0,
   onClose,
   onRotateToken,
+  onSaveKeyToKeychain,
+  onClearKeyFromKeychain,
   onSendTestTap,
   onRefreshTransactions,
   onOpenSortingDeck,
@@ -107,6 +113,7 @@ export function AppleWalletConnectModal({
   const [nativeShortcut, setNativeShortcut] =
     useState<WalletShortcutNativeStatus>(FALLBACK_WALLET_SHORTCUT_STATUS);
   const [savingKeychain, setSavingKeychain] = useState(false);
+  const [clearingKeychain, setClearingKeychain] = useState(false);
   const [testing, setTesting] = useState(false);
   const [checkingIncoming, setCheckingIncoming] = useState(false);
   const [serverTestPassed, setServerTestPassed] = useState(false);
@@ -165,6 +172,7 @@ export function AppleWalletConnectModal({
       setIncludeTokenInPrompt(false);
       setShowServerTest(false);
       setSavingKeychain(false);
+      setClearingKeychain(false);
       setTesting(false);
       setCheckingIncoming(false);
       setServerTestPassed(false);
@@ -181,6 +189,16 @@ export function AppleWalletConnectModal({
       })
       .catch(() => undefined);
   }, [visible]);
+
+  useEffect(() => {
+    if (!visible || keychainRevision === 0) return;
+    const epoch = openEpochRef.current;
+    void readWalletShortcutStatus()
+      .then((st) => {
+        if (!isStale(epoch)) setNativeShortcut(st);
+      })
+      .catch(() => undefined);
+  }, [visible, keychainRevision]);
 
   const liveTapReceived =
     !testing && connection.shortcutTxCount > baselineTapCount;
@@ -324,11 +342,13 @@ export function AppleWalletConnectModal({
     setRotateError(null);
     setKeychainSaveFailed(false);
     try {
-      const st = await saveWalletShortcutCredentials({
-        webhookUrl,
-        token: trimmed,
-        memberName,
-      });
+      const st = onSaveKeyToKeychain
+        ? await onSaveKeyToKeychain(trimmed)
+        : await saveWalletShortcutCredentials({
+            webhookUrl,
+            token: trimmed,
+            memberName,
+          });
       if (isStale(epoch)) return;
       setNativeShortcut(st);
       await Haptics.notificationAsync(
@@ -343,6 +363,35 @@ export function AppleWalletConnectModal({
       );
     } finally {
       if (!isStale(epoch)) setSavingKeychain(false);
+    }
+  }
+
+  async function handleRemoveKeyFromKeychain() {
+    if (clearingKeychain || !onClearKeyFromKeychain) return;
+    const epoch = openEpochRef.current;
+    const confirmed = await confirmAction({
+      title: "Remove key from this iPhone?",
+      message:
+        "Background Apple Pay taps using the Log Apple Pay Tap Shortcut will stop logging from this iPhone until you save or create a key again.",
+      confirmLabel: "Remove key",
+      cancelLabel: "Cancel",
+      destructive: true,
+    });
+    if (!confirmed || isStale(epoch)) return;
+    setClearingKeychain(true);
+    setShortcutNotice(null);
+    try {
+      await onClearKeyFromKeychain();
+      const updated = await readWalletShortcutStatus();
+      if (isStale(epoch)) return;
+      setNativeShortcut(updated);
+      setShortcutNotice("Removed private key from this iPhone's Keychain.");
+    } catch {
+      if (!isStale(epoch)) {
+        setShortcutNotice("Could not remove key from iPhone Keychain.");
+      }
+    } finally {
+      if (!isStale(epoch)) setClearingKeychain(false);
     }
   }
 
@@ -430,6 +479,9 @@ export function AppleWalletConnectModal({
     try {
       await onRefreshTransactions();
       if (isStale(epoch)) return;
+      const latestNative = await readWalletShortcutStatus();
+      if (isStale(epoch)) return;
+      setNativeShortcut(latestNative);
       await Haptics.selectionAsync().catch(() => undefined);
       if (isStale(epoch)) return;
       if (shortcutTxCountRef.current > baselineTapCountRef.current) {
@@ -1303,12 +1355,42 @@ export function AppleWalletConnectModal({
                     {showTroubleshooting ? (
                       <View style={styles.troubleshootingBody}>
                         {nativeShortcut.supported ? (
-                          <Text style={styles.tokenFootnote}>
-                            Keychain status:{" "}
-                            {nativeShortcut.configured
-                              ? `Saved (${nativeShortcut.tokenHint})`
-                              : "Not saved yet"}
-                          </Text>
+                          <View style={styles.keychainStatusBlock}>
+                            <Text style={styles.tokenFootnote}>
+                              Keychain status:{" "}
+                              {nativeShortcut.configured
+                                ? `Saved (${nativeShortcut.tokenHint}) · stays active even when signed out`
+                                : "Not saved yet"}
+                              {nativeShortcut.pendingTapCount > 0
+                                ? ` · ${nativeShortcut.pendingTapCount} queued offline`
+                                : ""}
+                            </Text>
+                            {mode === "supabase" &&
+                            nativeShortcut.configured &&
+                            onClearKeyFromKeychain ? (
+                              <Pressable
+                                onPress={() => void handleRemoveKeyFromKeychain()}
+                                disabled={clearingKeychain}
+                                style={({ pressed }) => [
+                                  styles.dangerLinkBtn,
+                                  pressed && !clearingKeychain && styles.pressed,
+                                  clearingKeychain && styles.btnDisabled,
+                                ]}
+                                accessibilityRole="button"
+                                accessibilityLabel="Remove private key from this iPhone"
+                                accessibilityState={{
+                                  disabled: clearingKeychain,
+                                  busy: clearingKeychain,
+                                }}
+                              >
+                                <Text style={styles.dangerLinkText}>
+                                  {clearingKeychain
+                                    ? "Removing key…"
+                                    : "Remove key from this iPhone"}
+                                </Text>
+                              </Pressable>
+                            ) : null}
+                          </View>
                         ) : null}
 
                         <Pressable
@@ -1864,6 +1946,25 @@ export function AppleWalletConnectModal({
                       )}
                     </>
                   )}
+
+                  {mode !== "demo" && nativeShortcut.pendingTapCount > 0 ? (
+                    <View style={styles.infoNoteBox} accessibilityRole="status">
+                      <Ionicons
+                        name="cloud-upload-outline"
+                        size={16}
+                        color={COLORS.info}
+                      />
+                      <Text style={styles.infoNoteText}>
+                        {nativeShortcut.pendingTapCount} Apple Pay tap
+                        {nativeShortcut.pendingTapCount === 1 ? "" : "s"} saved
+                        on this iPhone waiting to sync. Tap Check for incoming
+                        tap once online
+                        {nativeShortcut.configured
+                          ? "."
+                          : " after saving your private key on Step 1."}
+                      </Text>
+                    </View>
+                  ) : null}
 
                   {testFeedback ? (
                     <View
@@ -2489,6 +2590,19 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: "500",
     color: COLORS.inkMuted,
+  },
+  keychainStatusBlock: {
+    gap: 6,
+  },
+  dangerLinkBtn: {
+    alignSelf: "flex-start",
+    minHeight: 36,
+    justifyContent: "center",
+  },
+  dangerLinkText: {
+    fontSize: 13,
+    fontWeight: "600",
+    color: COLORS.danger,
   },
   pressed: {
     opacity: 0.72,
